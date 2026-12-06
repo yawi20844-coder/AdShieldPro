@@ -52,7 +52,7 @@ New package `com.adshield.pro.core` — 15 platform-free modules, ~3,500 lines:
 ### 1.4 Test evidence — actually executed
 ```
 $ tools/build-standalone.sh
-SUMMARY passed=35 failed=0
+SUMMARY passed=40 failed=0
 ```
 Full record: `docs/verification/CORE_TEST_RUN.md`.
 
@@ -74,11 +74,27 @@ parsers agree on every tag and value (`docs/verification/AXML_CROSSCHECK.md`).
 
 ---
 
+### 1.6 Addendum — closing the "did we do all 43 parts" question
+After the first report I checked the specification against the tree instead of trusting my own
+summary. Three real gaps surfaced:
+
+1. `core/intel/ThreatEngine.kt` referenced `docs/INTELLIGENCE_ARCHITECTURE.md`, which did not exist
+   — the document is now written.
+2. **Part 29 (event orchestration)** had an agent coordinator but no event schema, correlation,
+   de-duplication or response policy. Implemented: `core/events/SecurityEventBus.kt`.
+3. **Part 25 (fusion and prediction)** had metrics but nothing predictive. Implemented:
+   `core/eval/PredictiveIntelligence.kt` (Poisson log-linear trend with a likelihood-ratio test,
+   Beta-posterior reliability) with tests that assert it *refuses* to see a trend in noise.
+
+The per-part ledger in `docs/specification/PART_STATUS.md` now states, for all 43 parts, whether
+each has a spec, code, tests, integration and documentation. Summary: **43/43 adopted, 24 with
+real code, 22 with passing tests, 5 running in the app.**
+
 ## 2. Honest status
 
 | Claim | Status |
 |---|---|
-| Core suite passes (35 tests) | **TRUE — executed** |
+| Core suite passes (40 tests) | **TRUE — executed** |
 | Manifest fixture is genuine AXML | **TRUE — independently parsed** |
 | Android app compiles | **NOT VERIFIED HERE** — no JDK/Android SDK in sandbox; Gradle untouched so regression risk is limited to new files |
 | Core modules wired into the running app | **NOT YET** — this cycle is foundation + audit (Part 38) |

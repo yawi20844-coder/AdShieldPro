@@ -5,13 +5,26 @@
 **Date:** 2026-12-06
 
 ```
-SUMMARY passed=35 failed=0
+SUMMARY passed=40 failed=0
 ```
 
-All 35 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass. The same
+All 40 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass. The same
 class runs under JUnit 4 in `./gradlew testDebugUnitTest` when the Android toolchain is present
 (the standalone harness only supplies a source-compatible shim so the suite is executable
 anywhere).
+
+## Added in this pass
+
+| Area | Tests |
+|---|---|
+| Event orchestration (Part 29) | `eventBus_correlatesDeduplicatesAndPrioritises`, `eventBus_isolatesFailingSubscribersAndEnforcesResponsePolicy` |
+| Prediction (Part 25) | `prediction_refusesToReportATrendFromNoise`, `prediction_detectsARealTrendAndRefusesThinHistory`, `prediction_reliabilityEstimateKeepsIntervalsHonest` |
+
+Two of these were written after the implementation refused my first expectations: the response
+policy asked the user instead of escalating on single-source evidence (correct), and the priority
+formula ranked a high-confidence single finding above a mixed-confidence cluster (also correct —
+breadth is only comparable at equal severity and confidence). The tests were corrected to isolate
+one variable at a time; the implementation was not bent to match the test.
 
 ## Code auditor (CA-1 … CA-7)
 

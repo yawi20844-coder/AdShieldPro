@@ -31,6 +31,16 @@ object Assert {
     }
 
     @JvmStatic
+    fun assertNotEquals(message: String?, unexpected: Any?, actual: Any?) {
+        if (unexpected == actual) {
+            throw AssertionError((message?.let { "$it: " } ?: "") + "expected not equal to <$unexpected>")
+        }
+    }
+
+    @JvmStatic
+    fun assertNotEquals(unexpected: Any?, actual: Any?) = assertNotEquals(null, unexpected, actual)
+
+    @JvmStatic
     fun assertNull(value: Any?) = assertNull(null, value)
 
     @JvmStatic
@@ -74,11 +84,6 @@ object Assert {
         if (expected != actual && kotlin.math.abs(expected - actual) > delta) {
             throw AssertionError((message?.let { "$it: " } ?: "") + "expected <$expected> but was <$actual> (delta $delta)")
         }
-    }
-
-    @JvmStatic
-    fun assertNotEquals(unexpected: Any?, actual: Any?) {
-        if (unexpected == actual) throw AssertionError("expected values to differ but both were <$actual>")
     }
 
     @JvmStatic

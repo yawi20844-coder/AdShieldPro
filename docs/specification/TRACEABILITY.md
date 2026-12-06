@@ -7,7 +7,7 @@ For every shipped capability: requirement → threat/weakness addressed → veri
 
 | Requirement | Weakness addressed | Verification | Result |
 |---|---|---|---|
-| P3 DNS response validation | forged/malformed answers, cache poisoning, rebinding | `adversarialLab_allInvariantsHold`, `dnsValidator_acceptsLegitimateResponseAndRejectsForgeries` | PASS (35/35 suite green) |
+| P3 DNS response validation | forged/malformed answers, cache poisoning, rebinding | `adversarialLab_allInvariantsHold`, `dnsValidator_acceptsLegitimateResponseAndRejectsForgeries` | PASS (40/40 suite green) |
 | P3 DNS anomaly detection | beaconing, tunneling, DGA, volume spikes | `anomalyDetector_findsBeaconingButRefusesThinEvidence`, `anomalyDetector_detectsTunnelingIncludingKnownCdnExemption`, `anomalyDetector_rebindingAndNxdomain` | PASS |
 | P8 CNAME cloaking | first-party tracker deception | `cnameAnalyzer_detectsCloakingAndAttributesVendor` | PASS |
 | P5 phishing/URL analysis | credential lures, userinfo tricks, punycode | `urlInspector_detectsRealPhishingStructures`, `threatEngine_separatesPositivesFromNegatives` | PASS on 24-sample labelled set (explicitly below the 100-sample reporting bar) |
@@ -19,6 +19,8 @@ For every shipped capability: requirement → threat/weakness addressed → veri
 | P20 supply chain / SBOM | vulnerable dependencies, license risk | `sbomEngine_parsesCatalogMatchesAdvisoriesAndComparesVersions` | PASS |
 | P24 adversarial lab | parser robustness | `adversarialLab_allInvariantsHold` (DNS fuzz, URL fuzz, domain fuzz, boundary) | PASS |
 | P25/P31 measurable detection | unmeasured accuracy claims | `DetectionMetrics` + notes forcing "insufficient data" | PASS (mechanism); accuracy report pending a 100+ sample corpus |
+| P29 event orchestration | uncorrelated noise, unauthorised responses, one bad subscriber killing delivery | `eventBus_correlatesDeduplicatesAndPrioritises`, `eventBus_isolatesFailingSubscribersAndEnforcesResponsePolicy` | PASS |
+| P25 prediction | fabricated trends from noise, false precision | `prediction_refusesToReportATrendFromNoise`, `prediction_detectsARealTrendAndRefusesThinHistory`, `prediction_reliabilityEstimateKeepsIntervalsHonest` | PASS |
 | P26/27 static audit automation | undocumented regressions | `codeAuditor_securityInvariantsHoldInRepository` (CA-1…CA-7) | PASS |
 | P16 evidence provenance | unattributed conclusions | `evidenceMath_*`, `Finding.observedCount/derivedCount/hypothesisCount`, `toJson()` | PASS |
 

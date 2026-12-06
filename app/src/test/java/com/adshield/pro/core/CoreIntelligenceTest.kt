@@ -37,6 +37,7 @@ import com.adshield.pro.core.util.CanonicalJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -978,6 +979,166 @@ class CoreIntelligenceTest {
             failures.isEmpty()
         )
         assertTrue("at least 6 audit rules must be evaluated: ${report.summary()}", report.passed >= 6)
+    }
+
+    // ---------------------------------------------------------------- Part 29 event orchestration
+
+    @Test
+    fun eventBus_correlatesDeduplicatesAndPrioritises() {
+        com.adshield.pro.core.events.EventBus.reset()
+        val now = 1_700_000_000_000L
+        fun event(subject: String, producer: String, sev: com.adshield.pro.core.evidence.Severity,
+                  conf: Double, scenario: String = "") = com.adshield.pro.core.events.SecurityEvent(
+            id = "E-" + subject + producer,
+            kind = com.adshield.pro.core.events.EventKind.THREAT_MATCH,
+            subjectKey = subject,
+            subjectLabel = subject,
+            severity = sev,
+            confidence = conf,
+            records = listOf(
+                com.adshield.pro.core.evidence.EvidenceRecord(
+                    kind = com.adshield.pro.core.evidence.EvidenceKind.OBSERVED,
+                    source = com.adshield.pro.core.evidence.EvidenceSource.DNS_OBSERVATION,
+                    summary = "observed", detail = "detail", observedAtMs = now
+                )
+            ),
+            producer = producer,
+            occurredAtMs = now,
+            scenario = scenario
+        )
+
+        val bus = com.adshield.pro.core.events.EventBus
+        val first = bus.publish(event("evil.example", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now)
+        assertNotNull(first)
+
+        // Same producer+kind+subject+scenario within the window = duplicate.
+        val duplicate = bus.publish(event("evil.example", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 1000)
+        assertNull("identical event should be deduplicated", duplicate)
+        assertEquals(1, bus.snapshot().duplicatesDropped)
+
+        // A different producer about the same subject must correlate into the same incident.
+        val second = bus.publish(event("evil.example", "PHANTOM", com.adshield.pro.core.evidence.Severity.MEDIUM, 0.5), now + 2000)
+        assertNotNull(second)
+        assertEquals("same subject must correlate", first!!.id, second!!.id)
+        assertEquals(2, second.size)
+
+        // A subdomain of the same site correlates too.
+        val sub = bus.publish(event("cdn.evil.example", "AETHER", com.adshield.pro.core.evidence.Severity.LOW, 0.4), now + 3000)
+        assertEquals("subdomain must correlate", first.id, sub!!.id)
+        assertEquals(3, sub.size)
+
+        // An unrelated subject opens a new incident.
+        val other = bus.publish(event("other.test", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.9), now + 4000)
+        assertNotNull(other)
+        assertNotEquals(first.id, other!!.id)
+
+        // Breadth must only be tested like-for-like: same severity and confidence. Comparing a
+        // high-confidence single finding against a mixed-confidence cluster would test confidence,
+        // not breadth.
+        val strongSingle = bus.publish(event("solo.test", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 5000)
+        val sameStrengthCluster = bus.publish(event("cluster.test", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 6000)
+        bus.publish(event("cluster.test", "PHANTOM", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 7000)
+        bus.publish(event("cluster.test", "AETHER", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 8000)
+        assertTrue(
+            "with equal severity and confidence, independent producers must raise priority",
+            sameStrengthCluster!!.priority() > strongSingle!!.priority()
+        )
+        assertTrue(first.narrative().contains("does not establish causation"))
+    }
+
+    @Test
+    fun eventBus_isolatesFailingSubscribersAndEnforcesResponsePolicy() {
+        com.adshield.pro.core.events.EventBus.reset()
+        val now = 2_000_000_000_000L
+        val bus = com.adshield.pro.core.events.EventBus
+        var delivered = 0
+        bus.subscribe(com.adshield.pro.core.events.EventBus.Subscriber("exploding") { error("boom") })
+        bus.subscribe(com.adshield.pro.core.events.EventBus.Subscriber("counting") { delivered++ })
+        val ev = com.adshield.pro.core.events.SecurityEvent(
+            id = "E1",
+            kind = com.adshield.pro.core.events.EventKind.CRYPTO_FINDING,
+            subjectKey = "crypto.local",
+            subjectLabel = "crypto.local",
+            severity = com.adshield.pro.core.evidence.Severity.HIGH,
+            confidence = 0.88,
+            records = listOf(
+                com.adshield.pro.core.evidence.EvidenceRecord(
+                    kind = com.adshield.pro.core.evidence.EvidenceKind.OBSERVED,
+                    source = com.adshield.pro.core.evidence.EvidenceSource.CRYPTO_AUDIT,
+                    summary = "MD5 in use", detail = "d", observedAtMs = now
+                )
+            ),
+            producer = "AUDITOR",
+            occurredAtMs = now
+        )
+        bus.publish(ev, now)
+        assertEquals("a failing subscriber must not stop the healthy one", 1, delivered)
+        assertEquals(1, bus.snapshot().subscriberFailures)
+
+        // One supporting record is below the containment threshold: the policy must ask, not act.
+        val singleEvidence = com.adshield.pro.core.events.ResponsePolicy.decide(ev)
+        assertEquals(
+            "a single evidence record must not escalate past a user prompt",
+            com.adshield.pro.core.events.ResponsePolicy.ResponseAction.PROMPT_USER,
+            singleEvidence.action
+        )
+
+        // Two independent supporting records lift it to a prepared rule - still not containment,
+        // because this event class always requires a user decision.
+        val twoSources = ev.copy(records = ev.records + ev.records.first().copy(
+            source = com.adshield.pro.core.evidence.EvidenceSource.AGENT_CROSS_CHECK,
+            summary = "second independent source"
+        ))
+        val decision = com.adshield.pro.core.events.ResponsePolicy.decide(twoSources)
+        assertTrue("crypto findings must not auto-contain", decision.requiresApproval)
+        assertEquals(com.adshield.pro.core.events.ResponsePolicy.ResponseAction.SUGGEST_RULE, decision.action)
+
+        // Low severity must never produce an action.
+        val low = ev.copy(severity = com.adshield.pro.core.evidence.Severity.LOW)
+        assertEquals(com.adshield.pro.core.events.ResponsePolicy.ResponseAction.OBSERVE, com.adshield.pro.core.events.ResponsePolicy.decide(low).action)
+    }
+
+    // ---------------------------------------------------------------- Part 25 prediction
+
+    @Test
+    fun prediction_refusesToReportATrendFromNoise() {
+        val flat = listOf(3, 5, 2, 4, 6, 3, 2, 5, 4, 3, 6, 2, 3, 4).mapIndexed {
+                i, c -> com.adshield.pro.core.eval.PredictiveIntelligence.DayCount(i, c)
+        }
+        val forecast = com.adshield.pro.core.eval.PredictiveIntelligence.forecast(flat)
+        assertTrue("must be available with 14 days", forecast.available)
+        assertEquals(
+            "random-looking counts must not be called a trend",
+            com.adshield.pro.core.eval.PredictiveIntelligence.Direction.STABLE,
+            forecast.direction
+        )
+    }
+
+    @Test
+    fun prediction_detectsARealTrendAndRefusesThinHistory() {
+        val rising = (0 until 21).map {
+            com.adshield.pro.core.eval.PredictiveIntelligence.DayCount(it, 2 + it * 2)
+        }
+        val forecast = com.adshield.pro.core.eval.PredictiveIntelligence.forecast(rising)
+        assertEquals(com.adshield.pro.core.eval.PredictiveIntelligence.Direction.RISING, forecast.direction)
+        assertTrue("forecast should exceed the last observation", forecast.expected > 40.0)
+        assertTrue("interval must be reported and ordered", forecast.highBound > forecast.lowBound)
+
+        val thin = (0 until 5).map { com.adshield.pro.core.eval.PredictiveIntelligence.DayCount(it, it * 10) }
+        val refused = com.adshield.pro.core.eval.PredictiveIntelligence.forecast(thin)
+        assertFalse("thin history must be refused", refused.available)
+        assertTrue(refused.describe().contains("required"))
+    }
+
+    @Test
+    fun prediction_reliabilityEstimateKeepsIntervalsHonest() {
+        val thin = com.adshield.pro.core.eval.PredictiveIntelligence.InternetReliability.estimate(3, 4)
+        assertFalse("4 probes cannot support a quoted rate", thin.usable)
+
+        val solid = com.adshield.pro.core.eval.PredictiveIntelligence.InternetReliability.estimate(95, 100)
+        assertTrue(solid.usable)
+        assertTrue(solid.lowBound < solid.successRate && solid.successRate < solid.highBound)
+        assertTrue("interval must be reported, not just a point", solid.highBound - solid.lowBound > 0.0)
     }
 
 }

@@ -32,7 +32,7 @@ executable evidence for the intelligence core; Gradle tasks provide the Android 
 | 11 | Battery and power intelligence | existing `engine/optimizer`, OPTIMIZER agent |
 | 12 | AI and multi-agent system | `core/agents/AgentRuntime.kt` |
 | 13 | Autonomous security monitor | `core/agents` + WorkManager integration |
-| 14 | NEXUS knowledge graph | `core/intel/CnameAnalyzer.kt` relationships, graph UI |
+| 14 | NEXUS knowledge graph | `core/intel/CnameAnalyzer.kt` relationships, `docs/INTELLIGENCE_ARCHITECTURE.md` |
 | 15 | Zero-trust X and app integrity | `core/crypto/CryptoInventory.kt`, AUDITOR agent |
 | 16 | Digital forensics | `core/evidence/Evidence.kt`, FORENSIC agent |
 | 17 | Formal verification | `docs/verification/FORMAL_VERIFICATION.md` |
@@ -43,11 +43,11 @@ executable evidence for the intelligence core; Gradle tasks provide the Android 
 | 22 | Self-heal and fault isolation | `core/agents` coordinator isolation |
 | 23 | Disaster recovery | recovery module, `docs/audit` |
 | 24 | Adversarial robustness lab | `core/eval/AdversarialLab.kt` |
-| 25 | Intelligence fusion and prediction | `core/eval/DetectionMetrics.kt`, PREDICTOR |
+| 25 | Intelligence fusion and prediction | `core/eval/PredictiveIntelligence.kt`, `core/eval/DetectionMetrics.kt`, PREDICTOR |
 | 26 | Security research and standards monitor | `docs/research/STANDARDS_MONITOR.md` |
 | 27 | Advanced testing and QA | `app/src/test`, `tools/build-standalone.sh` |
 | 28 | Infinity evolution engine | `docs/evolution/EVOLUTION_BACKLOG.md` |
-| 29 | Security orchestration and events | `core/agents/AgentRuntime.kt` |
+| 29 | Security orchestration and events | `core/events/SecurityEventBus.kt`, `core/agents/AgentRuntime.kt` |
 | 30 | Interface and visualization | §30 below |
 | 31 | Measurable intelligence and performance | `core/eval/DetectionMetrics.kt` |
 | 32 | Android platform limitations | `docs/audit/FEASIBILITY.md` |
@@ -62,6 +62,9 @@ executable evidence for the intelligence core; Gradle tasks provide the Android 
 | 41 | Interface continuity (forbidden redesigns) | §30 below |
 | 42 | Evidence and reproducibility standard | `docs/specification/EVIDENCE_STANDARD.md` |
 | 43 | Traceability matrix | `docs/specification/TRACEABILITY.md` |
+
+**Current completion per part:** `docs/specification/PART_STATUS.md` (spec / code / test /
+integrated / doc per part, with the gap stated explicitly).
 
 ---
 
@@ -98,6 +101,12 @@ emerald palette in `ui/theme/Theme.kt`, the existing card layout and navigation 
 intelligence surfaces inside existing screens using the existing component vocabulary
 (`Card`, `Surface`, `Text`, existing colour tokens). The NEXUS graph is an abstract technical
 network visualisation (nodes, edges, zoom), never a geographic map.
+
+## §36 Reporting rule
+
+Every cycle ends with a report in `docs/reports/` that states, separately: what was built, what was
+tested **and actually executed**, what was not run, and what is still missing. A part is never
+described as complete because a document about it exists.
 
 ## §37 Working rules
 
