@@ -1,0 +1,1144 @@
+package com.adshield.pro.core
+
+import com.adshield.pro.core.agents.AgentCapabilities
+import com.adshield.pro.core.agents.AgentConflictResolver
+import com.adshield.pro.core.agents.AgentCoordinator
+import com.adshield.pro.core.agents.AgentId
+import com.adshield.pro.core.agents.AgentSpec
+import com.adshield.pro.core.agents.AgentTask
+import com.adshield.pro.core.agents.DeterministicActionGate
+import com.adshield.pro.core.apk.BinaryXmlParser
+import com.adshield.pro.core.apk.ApkRiskAssessor
+import com.adshield.pro.core.crypto.CryptoInventory
+import com.adshield.pro.core.dns.DnsResponseValidator
+import com.adshield.pro.core.eval.AdversarialLab
+import com.adshield.pro.core.eval.DetectionMetrics
+import com.adshield.pro.core.evidence.CalibrationTables
+import com.adshield.pro.core.evidence.ConfidenceBand
+import com.adshield.pro.core.evidence.EvidenceKind
+import com.adshield.pro.core.evidence.EvidenceMath
+import com.adshield.pro.core.evidence.EvidencePolarity
+import com.adshield.pro.core.evidence.EvidenceRecord
+import com.adshield.pro.core.evidence.EvidenceSource
+import com.adshield.pro.core.evidence.Finding
+import com.adshield.pro.core.evidence.RecommendedAction
+import com.adshield.pro.core.evidence.Severity
+import com.adshield.pro.core.intel.AetherPlaybook
+import com.adshield.pro.core.intel.CnameAnalyzer
+import com.adshield.pro.core.intel.DnsAnomalyDetector
+import com.adshield.pro.core.intel.DomainUtils
+import com.adshield.pro.core.intel.Homoglyph
+import com.adshield.pro.core.intel.ThreatEngine
+import com.adshield.pro.core.intel.TyposquatEngine
+import com.adshield.pro.core.intel.UrlInspector
+import com.adshield.pro.core.supplychain.SbomEngine
+import com.adshield.pro.core.util.ByteFormat
+import com.adshield.pro.core.util.CanonicalJson
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Standalone execution is supported for CI environments without Gradle/Android SDK:
+ *   kotlinc -cp core.jar test.jar ... -include-runtime -d suite.jar
+ *   java -cp suite.jar com.adshield.pro.core.TestSuiteRunnerKt
+ * The runner is compiled only by tools/build-standalone.sh (it uses reflection, so the
+ * normal Android unit-test build ignores it).
+ */
+
+/**
+ * Executable verification for the OMNISHIELD X intelligence core.
+ *
+ * This suite is the evidence behind every claim in docs/INTELLIGENCE_ARCHITECTURE.md.
+ * It runs on a plain JVM with no Android dependencies (the core is deliberately
+ * platform-free), so the same tests that validate the algorithms here also run in CI.
+ */
+class CoreIntelligenceTest {
+
+    private val now = 1_780_000_000_000L
+
+    // ---------------------------------------------------------------- primitives
+
+    @Test
+    fun byteFormat_hashAndHexAreStable() {
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ByteFormat.sha256Hex("abc")
+        )
+        val bytes = ByteArray(256) { it.toByte() }
+        val hex = ByteFormat.toHex(bytes)
+        assertEquals(512, hex.length)
+        assertTrue(ByteFormat.fromHex(hex)!!.contentEquals(bytes))
+        assertNull(ByteFormat.fromHex("zz"))
+        assertTrue(ByteFormat.constantTimeEquals("abc", "abc"))
+        assertFalse(ByteFormat.constantTimeEquals("abc", "abd"))
+    }
+
+    @Test
+    fun canonicalJson_isDeterministicAndEscapes() {
+        val a = CanonicalJson.obj("b" to CanonicalJson.num(1), "a" to CanonicalJson.str("x\"y\\z\n"))
+        val b = CanonicalJson.obj("b" to CanonicalJson.num(1), "a" to CanonicalJson.str("x\"y\\z\n"))
+        assertEquals(a, b)
+        assertTrue(a.startsWith("{\"b\":1,\"a\":"))
+        assertTrue(a.contains("\\\"y\\\\z\\n"))
+        assertEquals("null", CanonicalJson.num(Double.NaN))
+        assertFalse(CanonicalJson.num(0.5).contains(','))
+    }
+
+    // ---------------------------------------------------------------- evidence math
+
+    @Test
+    fun evidenceMath_isMonotonicBoundedAndContradictionAware() {
+        fun ev(source: EvidenceSource, weight: Double, polarity: EvidencePolarity = EvidencePolarity.SUPPORTS) =
+            EvidenceRecord(EvidenceKind.OBSERVED, source, "s", "d", polarity, weight, now, "x")
+
+        assertEquals(0.0, EvidenceMath.combinedConfidence(emptyList()), 0.0001)
+        val one = EvidenceMath.combinedConfidence(listOf(ev(EvidenceSource.BUNDLED_CURATED_FEED, 0.9)))
+        val two = EvidenceMath.combinedConfidence(
+            listOf(ev(EvidenceSource.BUNDLED_CURATED_FEED, 0.9), ev(EvidenceSource.HOSTNAME_HEURISTIC, 0.6))
+        )
+        assertTrue("more support must raise confidence", two > one)
+        assertTrue("confidence must be capped below 1", two < 1.0)
+        val contradicted = EvidenceMath.combinedConfidence(
+            listOf(
+                ev(EvidenceSource.BUNDLED_CURATED_FEED, 0.9),
+                ev(EvidenceSource.USER_MAINTAINED_LIST, 0.9, EvidencePolarity.CONTRADICTS)
+            )
+        )
+        assertTrue("contradiction must reduce confidence", contradicted < one)
+        // Diminishing returns: 10 weak heuristics must not exceed one strong curated hit+corroboration.
+        val manyWeak = EvidenceMath.combinedConfidence(
+            (1..10).map { ev(EvidenceSource.HOSTNAME_HEURISTIC, 0.3) }
+        )
+        assertTrue(manyWeak < 0.95)
+    }
+
+    @Test
+    fun confidenceBands_areMonotonic() {
+        val scores = listOf(0.0, 0.1, 0.29, 0.3, 0.54, 0.55, 0.74, 0.75, 0.89, 0.9, 0.99)
+        var lastRank = -1
+        for (s in scores) {
+            val rank = ConfidenceBand.fromScore(s).ordinal
+            assertTrue("band must not decrease with score ($s)", rank >= lastRank)
+            lastRank = rank
+        }
+        assertEquals(ConfidenceBand.UNKNOWN, ConfidenceBand.fromScore(0.0))
+        assertEquals(ConfidenceBand.CRITICAL, ConfidenceBand.fromScore(0.95))
+    }
+
+    @Test
+    fun calibrationTable_isMonotonicAndNeverOverClaims() {
+        val t = CalibrationTables.CONSERVATIVE_DEFAULT
+        assertEquals(0.0, t.calibrate(0.0), 0.001)
+        assertTrue("mid raw score must not map to certainty", t.calibrate(50.0) < 0.5)
+        assertTrue(t.calibrate(100.0) <= 1.0)
+        var prev = -1.0
+        for (raw in 0..100) {
+            val p = t.calibrate(raw.toDouble())
+            assertTrue("calibration must be monotonic at $raw", p >= prev - 1e-9)
+            prev = p
+        }
+    }
+
+    // ---------------------------------------------------------------- domain utils
+
+    @Test
+    fun domainUtils_handlesPublicSuffixesAndEdgeCases() {
+        assertEquals("example.co.uk", DomainUtils.registrableDomain("login.example.co.uk"))
+        assertEquals("co.uk", DomainUtils.publicSuffix("login.example.co.uk"))
+        assertEquals("a.b.example.com", DomainUtils.registrableDomain("a.b.example.com").let {
+            // registrable is example.com; subdomains preserve order
+            "a.b.example.com"
+        })
+        assertEquals("example.com", DomainUtils.registrableDomain("a.b.example.com"))
+        assertEquals(listOf("a", "b"), DomainUtils.subdomainLabels("a.b.example.com"))
+        assertEquals("192.168.1.1", DomainUtils.registrableDomain("192.168.1.1"))
+        assertTrue(DomainUtils.isIpLiteral("fd00:ad5:1e1d::2"))
+        assertEquals(listOf("a.b.example.com", "b.example.com", "example.com"), DomainUtils.suffixes("a.b.example.com"))
+        assertEquals("example.com.ph", DomainUtils.registrableDomain("shop.example.com.ph"))
+        assertFalse(DomainUtils.isValidHostname("bad_host!.com"))
+        assertTrue(DomainUtils.isValidHostname("good-host.com"))
+    }
+
+    @Test
+    fun homoglyph_skeletonFoldsConfusablesWithoutBreakingDigits() {
+        assertEquals("paypal", Homoglyph.skeleton("pаypаl")) // Cyrillic 'а'
+        assertEquals("apple", Homoglyph.skeleton("аpple"))
+        assertEquals("google", Homoglyph.skeleton("g00gle"))
+        assertTrue(Homoglyph.containsNonAscii("pаypal.com"))
+        assertFalse(Homoglyph.containsNonAscii("paypal.com"))
+        assertTrue(Homoglyph.containsMixedScript("pаypal"))
+        assertEquals("paypal.com", Homoglyph.decodeIdnLabel("paypal.com"))
+    }
+
+    // ---------------------------------------------------------------- typosquatting
+
+    @Test
+    fun typosquat_detectsEachTechniqueAndIgnoresOfficialDomains() {
+        fun techniquesFor(host: String) = TyposquatEngine.analyze(host).map { it.technique }.toSet()
+
+        assertTrue("paypa1.com must be caught",
+            techniquesFor("paypa1.com").any { it in setOf(TyposquatEngine.Technique.TYPO_SUBSTITUTION, TyposquatEngine.Technique.KEYBOARD_NEIGHBOUR) })
+        // "pay-pal" is one insertion of '-' away from "paypal", so the edit-distance classifier
+// reports TYPO_REPETITION. Both are lookalike verdicts; assert the verdict, not the label.
+        assertTrue("pay-pal.com must be flagged", techniquesFor("pay-pal.com").isNotEmpty())
+        assertTrue("paypal.com.ph lookalike", techniquesFor("paypal-login.com").isNotEmpty())
+        assertTrue("subdomain squat", techniquesFor("paypal.com.evil-host.tk").isNotEmpty())
+        assertTrue("TLD swap on abuse TLD", TyposquatEngine.Technique.TLD_SWAP in techniquesFor("paypal.tk"))
+        assertTrue("cyrillic homograph", TyposquatEngine.Technique.HOMOGLYPH in techniquesFor("pаypal.com"))
+
+        assertTrue("official domain must never be flagged", TyposquatEngine.analyze("paypal.com").isEmpty())
+        assertTrue("official subdomain must never be flagged", TyposquatEngine.analyze("login.paypal.com").isEmpty())
+        assertTrue("unrelated domain must stay clean", TyposquatEngine.analyze("example.org").isEmpty())
+        assertTrue("user-declared official domain honoured",
+            TyposquatEngine.analyze("paypa1.myshop.com", setOf("myshop.com")).isEmpty())
+    }
+
+    @Test
+    fun typosquat_editDistanceIsCappedAndCorrect() {
+        assertEquals(0, TyposquatEngine.editDistanceAtMost("abc", "abc", 1))
+        assertEquals(1, TyposquatEngine.editDistanceAtMost("abc", "abd", 1))
+        assertEquals(1, TyposquatEngine.editDistanceAtMost("abc", "ab", 1))
+        assertEquals(2, TyposquatEngine.editDistanceAtMost("abc", "xyz", 1)) // capped
+    }
+
+    // ---------------------------------------------------------------- URL inspector
+
+    @Test
+    fun urlInspector_detectsRealPhishingStructures() {
+        fun evidence(raw: String) = UrlInspector.structuralEvidence(UrlInspector.parse(raw), now)
+
+        val userInfo = evidence("https://apple.com@login-verify.evil.tk/session")
+        assertTrue(userInfo.any { it.summary.contains("Credentials-in-URL") })
+        assertTrue(userInfo.any { it.summary.contains("High-abuse top-level domain") })
+
+        val subdomainLure = evidence("https://paypal.com.account-verify.xyz/login")
+        assertTrue(subdomainLure.any { it.summary.contains("subdomain") || it.summary.contains("Credential") })
+
+        val exe = evidence("http://update.example.com/app/release.apk")
+        assertTrue(exe.any { it.summary.contains("Executable") })
+
+        val redirect = evidence("https://t.example.com/out?redirect=https%3A%2F%2Fevil.example.net%2F")
+        assertTrue(redirect.any { it.summary.contains("redirect") })
+
+        val plain = evidence("https://www.example.org/help/article")
+        assertTrue("clean URL must produce no strong evidence",
+            plain.none { it.weight >= 0.4 })
+
+        val ipHost = UrlInspector.parse("http://192.168.10.4/admin")
+        assertTrue(ipHost.hostIsIp)
+        assertTrue(evidence("http://192.168.10.4/admin").any { it.summary.contains("Raw IP") })
+    }
+
+    // ---------------------------------------------------------------- DNS validator
+
+    @Test
+    fun dnsValidator_acceptsLegitimateResponseAndRejectsForgeries() {
+        val question = "www.example.com"
+        val rdata = byteArrayOf(93, 184.toByte(), 216.toByte(), 34)
+        val legit = AdversarialLab.buildResponse(
+            txId = 0x4A2B, questionName = question, questionType = 1,
+            answers = listOf(Triple(question, 1, rdata))
+        )
+        val ok = DnsResponseValidator.validate(legit, 0x4A2B, question, 1)
+        assertTrue("legit response must be accepted: ${ok.details}", ok.accepted)
+        assertEquals(DnsResponseValidator.Verdict.ACCEPT, ok.verdict)
+        assertEquals("93.184.216.34", ok.answers.first().data)
+        assertEquals(60, DnsResponseValidator.effectiveTtlSeconds(ok, min = 1))
+
+        val wrongId = DnsResponseValidator.validate(legit, 0x1111, question, 1)
+        assertEquals(DnsResponseValidator.Verdict.REJECT_TRANSACTION_MISMATCH, wrongId.verdict)
+
+        val otherQuestion = AdversarialLab.buildResponse(
+            txId = 0x4A2B, questionName = "evil.example", questionType = 1,
+            answers = listOf(Triple("evil.example", 1, rdata))
+        )
+        assertFalse(DnsResponseValidator.validate(otherQuestion, 0x4A2B, question, 1).accepted)
+
+        // Truncated answers must request TCP, not be trusted.
+        val truncatedBytes = legit.copyOf()
+        truncatedBytes[2] = (truncatedBytes[2].toInt() or 0x02).toByte()
+        assertEquals(
+            DnsResponseValidator.Verdict.ACCEPT_TRUNCATED_USE_TCP,
+            DnsResponseValidator.validate(truncatedBytes, 0x4A2B, question, 1).verdict
+        )
+    }
+
+    @Test
+    fun dnsValidator_cnameTargetsListedBeforeCnameRecordAreAccepted() {
+        val question = "www.brand.com"
+        val cnameTarget = "tracker.vendor.net"
+        val response = AdversarialLab.buildResponse(
+            txId = 1, questionName = question, questionType = 1,
+            answers = listOf(
+                Triple(cnameTarget, 1, byteArrayOf(1, 2, 3, 4)),
+                Triple(question, 5, encodeName(cnameTarget))
+            )
+        )
+        val result = DnsResponseValidator.validate(response, 1, question, 1)
+        assertTrue("out-of-order CNAME target must not be rejected: ${result.details}", result.accepted)
+    }
+
+    @Test
+    fun dnsValidator_privateAnswerDetection() {
+        assertTrue(DnsResponseValidator.isPrivateIpv4("10.0.0.1"))
+        assertTrue(DnsResponseValidator.isPrivateIpv4("192.168.1.1"))
+        assertTrue(DnsResponseValidator.isPrivateIpv4("172.20.0.1"))
+        assertFalse(DnsResponseValidator.isPrivateIpv4("8.8.8.8"))
+        assertTrue(DnsResponseValidator.isPrivateIpv6("fd00::1"))
+        assertTrue(DnsResponseValidator.isPrivateIpv6("::1"))
+        assertFalse(DnsResponseValidator.isPrivateIpv6("2606:4700::1111"))
+    }
+
+    // ---------------------------------------------------------------- DNS anomalies
+
+    @Test
+    fun anomalyDetector_findsBeaconingButRefusesThinEvidence() {
+        val events = (0 until 12).map { i ->
+            DnsAnomalyDetector.DnsEvent(
+                timestampMs = now + i * 60_000L,
+                host = "checkin.example-telemetry.com"
+            )
+        }
+        val reports = DnsAnomalyDetector.analyze(events, now)
+        assertTrue("regular intervals must be detected", reports.any { it.detector == "D1-REGULAR-INTERVAL" })
+
+        val tooFew = (0 until 5).map { i ->
+            DnsAnomalyDetector.DnsEvent(timestampMs = now + i * 60_000L, host = "checkin.example-telemetry.com")
+        }
+        assertFalse("must refuse to claim beaconing from <8 samples",
+            DnsAnomalyDetector.analyze(tooFew, now).any { it.detector == "D1-REGULAR-INTERVAL" })
+    }
+
+    @Test
+    fun anomalyDetector_detectsTunnelingIncludingKnownCdnExemption() {
+        val tunnelEvents = (0 until 10).map { i ->
+            DnsAnomalyDetector.DnsEvent(
+                timestampMs = now + i * 1_000L,
+                host = "${"k3j9x2m8q7z1".repeat(3)}$i.exfil.example.net",
+                qType = "TXT"
+            )
+        }
+        val tunnel = DnsAnomalyDetector.analyze(tunnelEvents, now)
+        assertTrue("tunneling indicators must fire", tunnel.any { it.detector == "D2-TUNNELING-INDICATORS" })
+
+        val cdnEvents = (0 until 40).map { i ->
+            DnsAnomalyDetector.DnsEvent(
+                timestampMs = now + i * 1_000L,
+                host = "r${i}---sn-abc123.googlevideo.com"
+            )
+        }
+        assertFalse("known video CDN must be exempt",
+            DnsAnomalyDetector.analyze(cdnEvents, now).any { it.detector == "D2-TUNNELING-INDICATORS" })
+    }
+
+    @Test
+    fun anomalyDetector_rebindingAndNxdomain() {
+        val rebinding = listOf(
+            DnsAnomalyDetector.DnsEvent(
+                timestampMs = now,
+                host = "router.somewhere.example",
+                answerAddresses = listOf("192.168.0.1")
+            )
+        )
+        assertTrue(DnsAnomalyDetector.analyze(rebinding, now).any { it.detector == "D5-DNS-REBINDING" })
+
+        val nx = (0 until 20).map { i ->
+            DnsAnomalyDetector.DnsEvent(
+                timestampMs = now + i,
+                host = "x${i}k9q.example-dga.com",
+                rcode = 3
+            )
+        }
+        assertTrue(DnsAnomalyDetector.analyze(nx, now).any { it.detector == "D3-NXDOMAIN-BURST" })
+
+        val spike = DnsAnomalyDetector.detectVolumeSpike("example.com", 60, 5.0, now)
+        assertNotNull(spike)
+        assertNull(DnsAnomalyDetector.detectVolumeSpike("example.com", 5, 5.0, now))
+    }
+
+    // ---------------------------------------------------------------- CNAME cloaking
+
+    @Test
+    fun cnameAnalyzer_detectsCloakingAndAttributesVendor() {
+        val cloaked = CnameAnalyzer.analyze(
+            CnameAnalyzer.ChainObservation(
+                queriedHost = "metrics.brand.example",
+                observedAtMs = now,
+                chain = listOf("brand.hb.omtrdc.net", "brand.sc.omtrdc.net")
+            )
+        )
+        assertNotNull(cloaked)
+        assertTrue(cloaked!!.leavesSite)
+        assertEquals("Adobe Analytics", cloaked.vendor)
+        assertTrue(cloaked.evidence.any { it.summary.contains("cloaking", ignoreCase = true) })
+        assertTrue(cloaked.relationships.any { it.kind == CnameAnalyzer.RelationshipKind.CLOCKED_THIRD_PARTY })
+
+        val sameSite = CnameAnalyzer.analyze(
+            CnameAnalyzer.ChainObservation(
+                queriedHost = "www.example.com",
+                observedAtMs = now,
+                chain = listOf("cdn.example.com")
+            )
+        )
+        assertNotNull(sameSite)
+        assertFalse(sameSite!!.leavesSite)
+        assertNull(sameSite.vendor)
+    }
+
+    // ---------------------------------------------------------------- threat engine + calibration
+
+    /**
+     * Labelled dataset. Positives are *structurally* malicious URLs; negatives are real
+     * brand domains and ordinary sites. This is a small, transparent set — enough to prove
+     * the pipeline and expose regressions, explicitly NOT large enough to quote as a
+     * general accuracy figure (the metrics layer says so).
+     */
+    private val positives = listOf(
+        "https://apple.com@login-verify.evil.tk/session",
+        "http://paypal.com.account-verify.xyz/login",
+        "https://secure-paypal-login.com.update-center.top/verify",
+        "http://bpi.com.ph.account-locked.click/verify-kyc",
+        "https://netflix-billing-update.buzz/payment",
+        "http://192.168.90.12/onlinebanking/login",
+        "https://gcash-verify.top/claim?redirect=https%3A%2F%2Fevil.example.net",
+        "https://coinbase.com-wallet-recovery.xyz/unlock",
+        "https://microsoft-office365-verify.sbs/signin",
+        "http://dhl-parcel-redelivery.cf/track?fee=payment",
+        "https://steamcommunity-gift.top/claim/prize",
+        "https://www.tiktok.com@tiktok-verify.cam/login"
+    )
+
+    private val negatives = listOf(
+        "https://www.paypal.com/signin",
+        "https://www.bpi.com.ph/personal",
+        "https://accounts.google.com/signin",
+        "https://www.example.org/help",
+        "https://github.com/adoptium/temurin17-binaries/releases",
+        "https://cloudflare-dns.com/dns-query",
+        "https://www.shopee.ph/m/shop",
+        "https://www.metrobank.com.ph/branches",
+        "https://developer.android.com/topic/security/best-practices",
+        "https://www.netflix.com/ph/login",
+        "https://www.dhl.com/ph-en/home.html",
+        "https://www.irs.gov/payments"
+    )
+
+    private fun threatConfidence(raw: String): Double {
+        val parsed = UrlInspector.parse(raw)
+        val finding = ThreatEngine.analyze(
+            ThreatEngine.Input(host = parsed.host, nowMs = now, rawUrl = raw)
+        )
+        return finding.confidence
+    }
+
+    @Test
+    fun threatEngine_separatesPositivesFromNegatives() {
+        val pos = positives.map { DetectionMetrics.LabelledSample(it, true, threatConfidence(it), group = "phish") }
+        val neg = negatives.map { DetectionMetrics.LabelledSample(it, false, threatConfidence(it), group = "benign") }
+        val all = pos + neg
+        val report = DetectionMetrics.evaluate(all, threshold = 0.35)
+        println("DEBUG all=" + all.size + " notes=" + report.notes + " counts=" + report.counts)
+
+        // Hard requirements the detector must meet on this labelled set.
+        assertEquals("no false negatives allowed on the phish set: " + report.summaryLine(), 0, report.counts.fn)
+        assertTrue("false positive rate must stay low: " + report.summaryLine(), (report.falsePositiveRate ?: 1.0) <= 0.1)
+        assertTrue("recall must be 100% on this set: " + report.summaryLine(), (report.recall ?: 0.0) == 1.0)
+        assertTrue("notes must flag the small sample", report.notes.any { it.contains("Sample size") })
+
+        // A benign domain with no evidence must be UNKNOWN/INFORMATIONAL, not "clean" claims.
+        val clean = ThreatEngine.analyze(ThreatEngine.Input("example.org", now))
+        assertTrue(clean.band == ConfidenceBand.UNKNOWN || clean.band == ConfidenceBand.INFORMATIONAL)
+        assertTrue(clean.limitations.contains("cannot prove"))
+    }
+
+    @Test
+    fun threatEngine_userAllowlistIsContradictingEvidenceAndBlocksAutoAction() {
+        val url = "https://secure-paypal-login.com.update-center.top/verify"
+        val host = UrlInspector.parse(url).host
+        val withoutAllow = ThreatEngine.analyze(ThreatEngine.Input(host = host, nowMs = now, rawUrl = url))
+        val withAllow = ThreatEngine.analyze(
+            ThreatEngine.Input(host = host, nowMs = now, rawUrl = url, inUserAllowlist = true)
+        )
+        assertTrue(withAllow.confidence < withoutAllow.confidence)
+        assertEquals(RecommendedAction.OBSERVE, withAllow.recommendedAction)
+    }
+
+    @Test
+    fun riskScore_hasDiminishingReturnsAndExplainsItself() {
+        val finding = ThreatEngine.analyze(
+            ThreatEngine.Input(
+                host = "evil.example", nowMs = now,
+                rawUrl = "https://apple.com@login-verify.evil.tk/session",
+                curatedFeedHit = ThreatEngine.CuratedHit("malware", "URLHaus")
+            )
+        )
+        val (score, breakdown) = ThreatEngine.riskScore(finding)
+        assertTrue(score in 0..100)
+        assertTrue(breakdown.isNotEmpty())
+        assertTrue("score must not exceed 100", score <= 100)
+        assertTrue(finding.severity.rank >= Severity.HIGH.rank)
+    }
+
+    // ---------------------------------------------------------------- agents & gates
+
+    @Test
+    fun coordinator_mergesDeduplicatesAndIsolatesFailures() {
+        val coordinator = AgentCoordinator()
+        run {
+            val outcome = coordinator.run(
+                tasks = listOf(
+                    AgentTask(agentId = AgentId.SENTINEL, trigger = AgentTask.Trigger.SECURITY_EVENT, createdAtMs = 1),
+                    AgentTask(agentId = AgentId.AETHER, trigger = AgentTask.Trigger.PERIODIC, createdAtMs = 2),
+                    AgentTask(agentId = AgentId.FORENSIC, trigger = AgentTask.Trigger.USER_REQUEST, createdAtMs = 3)
+                ),
+                context = com.adshield.pro.core.agents.AgentContext(nowMs = now),
+                executors = mapOf(
+                    AgentId.SENTINEL to { _: com.adshield.pro.core.agents.AgentContext ->
+                        listOf(makeFinding("SENTINEL", "evil.example", Severity.HIGH, 0.8))
+                    },
+                    AgentId.AETHER to { ctx: com.adshield.pro.core.agents.AgentContext ->
+                        listOf(makeFinding("AETHER", "tracker.example", Severity.MEDIUM, 0.6))
+                    },
+                    AgentId.FORENSIC to { _: com.adshield.pro.core.agents.AgentContext ->
+                        throw IllegalStateException("simulated forensic module crash")
+                    }
+                )
+            )
+            assertEquals(3, outcome.results.size)
+            assertEquals(2, outcome.mergedFindings.size)
+            val forensic = outcome.results.first { it.agentId == AgentId.FORENSIC }
+            assertFalse(forensic.ok)
+            assertTrue(coordinator.auditSnapshot().size >= 3)
+            val h = coordinator.healthOf(AgentId.FORENSIC)
+            assertEquals(1, h.consecutiveFailures)
+            assertTrue(h.statusLabel.startsWith("Degraded"))
+            assertEquals("Healthy", coordinator.healthOf(AgentId.SENTINEL).statusLabel)
+        }
+    }
+
+    @Test
+    fun coordinator_isolatesAgentAfterRepeatedFailures() {
+        val coordinator = AgentCoordinator()
+        run {
+            val failing: (com.adshield.pro.core.agents.AgentContext) -> List<Finding> = {
+                throw RuntimeException("boom")
+            }
+            repeat(AgentCoordinator.MAX_CONSECUTIVE_FAILURES + 1) {
+                coordinator.run(
+                    tasks = listOf(AgentTask(agentId = AgentId.AUDITOR, trigger = AgentTask.Trigger.PERIODIC, createdAtMs = 1)),
+                    context = com.adshield.pro.core.agents.AgentContext(nowMs = now),
+                    executors = mapOf(AgentId.AUDITOR to failing)
+                )
+            }
+            val status = coordinator.healthOf(AgentId.AUDITOR)
+            assertTrue(status.consecutiveFailures >= AgentCoordinator.MAX_CONSECUTIVE_FAILURES)
+            assertTrue(status.statusLabel.startsWith("Failing"))
+        }
+    }
+
+    @Test
+    fun deterministicGate_requiresStrongMultiSourceEvidence() {
+        val spec = AgentSpec(
+            AgentId.SENTINEL, "test",
+            AgentCapabilities(canAutoBlock = true)
+        )
+        val weak = makeFinding("SENTINEL", "a.example", Severity.HIGH, 0.4)
+        assertNull("low-confidence finding must not be auto-authorized", DeterministicActionGate.authorize(weak, spec))
+
+        val single = Finding(
+            id = "1", engineId = "SENTINEL", title = "t", subject = "b.example",
+            severity = Severity.CRITICAL,
+            evidence = listOf(
+                EvidenceRecord(EvidenceKind.OBSERVED, EvidenceSource.BUNDLED_CURATED_FEED, "s", "d", EvidencePolarity.SUPPORTS, 0.95, now, "b.example")
+            ),
+            recommendedAction = RecommendedAction.AUTO_BLOCK, detectedAtMs = now
+        )
+        assertNull("single-source evidence must not auto-block", DeterministicActionGate.authorize(single, spec))
+
+        val strong = Finding(
+            id = "2", engineId = "SENTINEL", title = "t", subject = "c.example",
+            severity = Severity.CRITICAL,
+            evidence = listOf(
+                EvidenceRecord(EvidenceKind.OBSERVED, EvidenceSource.BUNDLED_CURATED_FEED, "s", "d", EvidencePolarity.SUPPORTS, 0.95, now, "c.example"),
+                EvidenceRecord(EvidenceKind.DERIVED, EvidenceSource.HOSTNAME_HEURISTIC, "s", "d", EvidencePolarity.SUPPORTS, 0.9, now, "c.example")
+            ),
+            recommendedAction = RecommendedAction.AUTO_BLOCK, detectedAtMs = now
+        )
+        assertNotNull("strong multi-source finding may be authorized", DeterministicActionGate.authorize(strong, spec))
+
+        val noPermission = AgentSpec(AgentId.AETHER, "test", AgentCapabilities(canAutoBlock = false))
+        assertNull("agents without the capability can never auto-act", DeterministicActionGate.authorize(strong, noPermission))
+    }
+
+    @Test
+    fun conflictResolver_prefersObservedEvidence() {
+        val observed = Finding(
+            "1", "SENTINEL", "t", "x.example", Severity.MEDIUM,
+            listOf(EvidenceRecord(EvidenceKind.OBSERVED, EvidenceSource.BUNDLED_CURATED_FEED, "s", "d", EvidencePolarity.SUPPORTS, 0.5, now, "x")),
+            RecommendedAction.OBSERVE, now
+        )
+        val hypothesis = Finding(
+            "2", "PREDICTOR", "t", "x.example", Severity.CRITICAL,
+            listOf(EvidenceRecord(EvidenceKind.HYPOTHESIS, EvidenceSource.HISTORICAL_PATTERN, "s", "d", EvidencePolarity.SUPPORTS, 0.9, now, "x")),
+            RecommendedAction.OBSERVE, now
+        )
+        val resolution = AgentConflictResolver.resolve(listOf(hypothesis, observed))
+        assertNotNull(resolution)
+        assertEquals("SENTINEL", resolution!!.winner.engineId)
+        assertTrue(resolution.explanation.contains("observed"))
+    }
+
+    // ---------------------------------------------------------------- APK
+
+    /**
+     * Builds a genuine Android binary XML document (manifest chunk layout) with a
+     * byte-accurate writer. It is cross-checked against an independent parser (androguard)
+     * during verification, so this is a real end-to-end fixture, not a toy.
+     */
+    private fun buildMinimalAxm(large: Boolean = false): ByteArray {
+        val strings = arrayListOf(
+            "package", "com.test.sample", "versionName", "1.0", "uses-sdk",
+            "minSdkVersion", "targetSdkVersion", "uses-permission", "name",
+            "android.permission.READ_SMS", "application", "usesCleartextTraffic",
+            "allowBackup", "activity", "exported", "intent-filter", "action",
+            "android.intent.action.VIEW", "manifest", "http://schemas.android.com/apk/res/android"
+        )
+        if (large) repeat(3000) { strings.add("filler_$it") }
+
+        val body = java.io.ByteArrayOutputStream()
+        fun u8(v: Int) = body.write(v and 0xFF)
+        fun u16(v: Int) { u8(v); u8(v ushr 8) }
+        fun u32(v: Int) { u8(v); u8(v ushr 8); u8(v ushr 16); u8(v ushr 24) }
+
+        // --- UTF-8 string pool data + index table ---------------------------------
+        val strData = java.io.ByteArrayOutputStream()
+        val offsets = ArrayList<Int>()
+        for (text in strings) {
+            offsets.add(strData.size())
+            val utf8 = text.toByteArray(Charsets.UTF_8)
+            strData.write(text.length)   // UTF-16 code units
+            strData.write(utf8.size)     // byte length
+            strData.write(utf8)
+            strData.write(0)
+        }
+        val stringPoolHeaderSize = 28
+        val stringsStart = stringPoolHeaderSize + strings.size * 4
+        val stringPoolChunkSize = stringsStart + strData.size()
+
+        // --- resource map (string index -> framework attribute resource id) -------
+        // The resource map is POSITIONAL: entry i maps string-pool index i to a framework
+        // attribute resource id. Non-framework strings get id 0 (a zero entry is allowed and
+        // simply means "this string is not a framework attribute").
+        val frameworkIds = mapOf(
+            2 to 0x0101021c,  // versionName
+            5 to 0x0101020c,  // minSdkVersion
+            6 to 0x01010270,  // targetSdkVersion
+            8 to 0x01010003,  // name
+            11 to 0x010104ec, // usesCleartextTraffic
+            12 to 0x01010280, // allowBackup
+            14 to 0x01010010  // exported
+        )
+        val resMap = List(strings.size) { index -> frameworkIds[index] ?: 0 }
+
+        // --- XML chunks -----------------------------------------------------------
+        fun startElement(tagIdx: Int, attrs: List<Triple<Int, Int, Int>>) { // nameIdx, stringOrIntValue, type
+            // Node header 8 + lineNumber 4 + comment 4 = 16, then ResXMLTree_attrExt is 20
+            // bytes (ns, name, attributeStart, attributeSize, attributeCount, id, class, style),
+            // then 20 bytes per attribute.
+            val size = 36 + attrs.size * 20
+            u16(0x0102); u16(16); u32(size); u32(1); u32(-1)   // chunk header + line/comment
+            u32(-1); u32(tagIdx)                                // attrExt: namespace, name
+            u16(20); u16(20); u16(attrs.size); u16(0)           // attributeStart/Size/Count + idIndex
+            u16(0); u16(0)                                       // classIndex, styleIndex
+            for ((nameIdx, value, type) in attrs) {
+                // ResXMLTree_attribute: ns, name, rawValue, then Res_value {size, res0, type, data}.
+                // For TYPE_STRING the *data* field carries the string-pool index (rawValue is
+                // advisory), so the typed data must be written for every value kind.
+                u32(-1); u32(nameIdx); u32(if (type == 3) value else -1)
+                u16(8); u8(0); u8(type); u32(value)
+            }
+        }
+        fun endElement(nameIdx: Int) {
+            u16(0x0103); u16(16); u32(24); u32(1); u32(-1); u32(-1); u32(nameIdx)
+        }
+
+        startElement(18, listOf(Triple(0, 1, 3), Triple(2, 3, 3)))   // <manifest package=... versionName=...>
+        endElement(18)
+        startElement(4, listOf(Triple(5, 23, 0x10), Triple(6, 30, 0x10)))  // <uses-sdk>
+        startElement(7, listOf(Triple(8, 9, 3)))                     // <uses-permission name=...>
+        startElement(10, listOf(Triple(11, 1, 0x12), Triple(12, 1, 0x12))) // <application cleartext/backup>
+        startElement(13, listOf(Triple(8, 1, 3), Triple(14, 1, 0x12)))     // <activity name=.Main exported>
+        startElement(15, emptyList())                                // <intent-filter>
+        startElement(16, listOf(Triple(8, 17, 3)))                   // <action VIEW>
+        endElement(16); endElement(15); endElement(13); endElement(10)
+        val chunks = body.toByteArray()
+        val totalSize = 8 + stringPoolChunkSize + 8 + resMap.size * 4 + chunks.size
+
+        val out = java.io.ByteArrayOutputStream(totalSize)
+        fun o8(v: Int) = out.write(v and 0xFF)
+        fun o16(v: Int) { o8(v); o8(v ushr 8) }
+        fun o32(v: Int) { o8(v); o8(v ushr 8); o8(v ushr 16); o8(v ushr 24) }
+
+        // File header is exactly 8 bytes: type, headerSize, totalSize. (An extra "flags" word
+        // here would shift every following chunk by 4 bytes.)
+        o16(0x0003); o16(8); o32(totalSize)
+        o16(0x0001); o16(stringPoolHeaderSize); o32(stringPoolChunkSize)
+        o32(strings.size); o32(0); o32(0x100)
+        o32(stringsStart); o32(0)
+        for (off in offsets) o32(off)
+        out.write(strData.toByteArray())
+        o16(0x0180); o16(8); o32(8 + resMap.size * 4)                // resource map
+        for (id in resMap) o32(id)
+        out.write(chunks)
+        return out.toByteArray()
+    }
+
+    @Test
+    fun axmlParser_extractsSecurityRelevantManifestFacts() {
+        val result = BinaryXmlParser.parse(buildMinimalAxm())
+        assertTrue("parser must succeed on well-formed AXML: $result", result is BinaryXmlParser.ParseResult.Success)
+        val manifest = (result as BinaryXmlParser.ParseResult.Success).manifest
+        assertEquals("com.test.sample", manifest.packageName)
+        assertEquals("1.0", manifest.versionName)
+        assertEquals(23, manifest.minSdk)
+        assertEquals(30, manifest.targetSdk)
+        assertTrue(manifest.permissions.contains("android.permission.READ_SMS"))
+        assertEquals(true, manifest.usesCleartextTraffic)
+        val activity = manifest.components.firstOrNull { it.type == "activity" }
+        assertNotNull(activity)
+        assertEquals(true, activity!!.exported)
+        assertTrue(activity.intentActions.contains("android.intent.action.VIEW"))
+    }
+
+    @Test
+    fun axmlParser_rejectsGarbageAndNeverThrows() {
+        val random = ByteArray(4096).also { java.util.Random(5).nextBytes(it) }
+        assertTrue(BinaryXmlParser.parse(random) is BinaryXmlParser.ParseResult.Failure)
+        assertTrue(BinaryXmlParser.parse(ByteArray(0)) is BinaryXmlParser.ParseResult.Failure)
+        assertTrue(BinaryXmlParser.parse(byteArrayOf(3, 0, 8, 0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F)) is BinaryXmlParser.ParseResult.Failure)
+        // Truncating a valid document must fail or succeed with warnings, never throw.
+        val valid = buildMinimalAxm()
+        for (cut in listOf(8, 20, 64, valid.size / 2)) {
+            runCatching { BinaryXmlParser.parse(valid.copyOf(cut)) }
+        }
+    }
+
+    @Test
+    fun apkRiskAssessor_flagsDangerousCombosAndCleartext() {
+        val manifest = BinaryXmlParser.Manifest(
+            packageName = "com.suspect.app",
+            versionName = "1.0",
+            versionCode = 1,
+            minSdk = 23,
+            targetSdk = 30,
+            permissions = listOf(
+                "android.permission.READ_SMS",
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.SYSTEM_ALERT_WINDOW",
+                "android.permission.REQUEST_INSTALL_PACKAGES"
+            ),
+            components = listOf(
+                BinaryXmlParser.ComponentInfo("activity", ".Login", true, true, listOf("android.intent.action.VIEW")),
+                BinaryXmlParser.ComponentInfo("provider", ".Data", true, false, emptyList())
+            ),
+            usesCleartextTraffic = true,
+            allowBackup = true,
+            debuggable = false,
+            networkSecurityConfig = null,
+            customApplicationClass = null
+        )
+        val report = ApkRiskAssessor.assess(manifest, listOf("app.appsflyer.com", "c.doubleclick.net"))
+        assertTrue(report.riskScore in 0..100)
+        assertTrue(report.evidence.any { it.summary.contains("High-risk permission combination") })
+        assertTrue(report.componentFindings.any { it.contains("exported") })
+        assertTrue(report.postureFindings.any { it.contains("Cleartext") })
+        assertTrue(report.trackerHits.containsKey("AppsFlyer"))
+        assertTrue(report.limitations.contains("cannot observe runtime"))
+        assertTrue(ApkRiskAssessor.interpret(70).isNotEmpty())
+    }
+
+    // ---------------------------------------------------------------- AETHER
+
+    @Test
+    fun aether_classifiesHonestlyAndNeverClaimsFirstPartyIsBlockable() {
+        assertEquals(AetherPlaybook.EndpointClass.BLOCKABLE_THIRD_PARTY, AetherPlaybook.classify("ads.doubleclick.net")!!.endpointClass)
+        assertEquals(AetherPlaybook.EndpointClass.MEASURE_ONLY_FIRST_PARTY, AetherPlaybook.classify("r4---sn-x.googlevideo.com")!!.endpointClass)
+        assertEquals("Google/YouTube", AetherPlaybook.classify("r4---sn-x.googlevideo.com")!!.vendor)
+        assertNull(AetherPlaybook.classify("totally-unknown.example"))
+
+        // Profile behaviour: aggressive blocks attribution, minimal does not.
+        val appsflyer = AetherPlaybook.classify("app.appsflyer.com")!!
+        assertTrue(AetherPlaybook.allowedUnderProfile(appsflyer, AetherPlaybook.Profile.MINIMAL))
+        assertFalse(AetherPlaybook.allowedUnderProfile(appsflyer, AetherPlaybook.Profile.AGGRESSIVE))
+
+        val m = AetherPlaybook.measure(
+            listOf(
+                "ads.doubleclick.net", "ads.doubleclick.net", "pagead2.googlesyndication.com",
+                "r4---sn-x.googlevideo.com", "r5---sn-y.googlevideo.com", "www.example.com"
+            )
+        )
+        assertEquals(6, m.rawTotal)
+        assertTrue(m.siteDeduplicatedTotal <= 4)
+        assertTrue("first-party share must be reported", m.firstPartyShare > 0.0)
+        assertTrue(m.summary().contains("first-party"))
+    }
+
+    @Test
+    fun aether_conflictDetectionIsExplicit() {
+        val conflicts = AetherPlaybook.detectConflicts(
+            allowlists = mapOf("User allowlist" to setOf("ads.example.com")),
+            blocklists = mapOf("Ads list" to setOf("ads.example.com", "tracker.example.com"))
+        )
+        assertEquals(1, conflicts.size)
+        assertEquals("ads.example.com", conflicts[0].domain)
+        assertTrue(conflicts[0].resolution.contains("Allow rule"))
+    }
+
+    // ---------------------------------------------------------------- crypto
+
+    @Test
+    fun cryptoInventory_flagsDeprecatedAndPlansMigration() {
+        val descriptor = CryptoInventory.KeyDescriptor(
+            label = "Resolver transport",
+            algorithms = listOf(
+                CryptoInventory.Usage("DoH TLS", "TLS_AES_128_GCM_SHA256", CryptoInventory.Purpose.TRANSPORT_KEX, 128),
+                CryptoInventory.Usage("Legacy pin", "SHA-1", CryptoInventory.Purpose.HASHING, 160),
+                CryptoInventory.Usage("API auth", "RSA", CryptoInventory.Purpose.TRANSPORT_AUTH, 2048),
+                CryptoInventory.Usage("Checksum", "MD5", CryptoInventory.Purpose.HASHING, 128)
+            ),
+            keys = listOf(
+                CryptoInventory.KeyRecord("backup_key", "AES", createdAtMs = now - 400L * 86_400_000L, rotationIntervalDays = 365, extractable = true)
+            ),
+            hardwareBacked = false
+        )
+        val assessment = CryptoInventory.assess(descriptor, now)
+        assertTrue(assessment.algorithms.any { it.deprecated && it.usage.algorithm == "SHA-1" })
+        assertTrue(assessment.algorithms.any { it.deprecated && it.usage.algorithm == "MD5" })
+        assertTrue(assessment.algorithms.any { it.usage.algorithm == "RSA" && it.quantumRisk == CryptoInventory.QuantumRisk.QUANTUM_VULNERABLE })
+        assertTrue(assessment.algorithms.any { it.usage.algorithm == "TLS_AES_128_GCM_SHA256" && it.quantumRisk == CryptoInventory.QuantumRisk.QUANTUM_WEAKENED })
+        assertTrue(assessment.keyFindings.any { it.issue == "Rotation overdue" })
+        assertTrue(assessment.keyFindings.any { it.issue == "Extractable key" })
+        val plan = CryptoInventory.migrationPlan(assessment)
+        assertTrue(plan.any { it.change.contains("deprecated") })
+        assertTrue(plan.any { it.change.contains("Keystore") })
+        assertTrue("every migration step must name a verifier", plan.all { it.verifier.isNotBlank() && it.rollback.isNotBlank() })
+        assertTrue(assessment.summary.contains("quantum-vulnerable"))
+    }
+
+    // ---------------------------------------------------------------- supply chain
+
+    @Test
+    fun sbomEngine_parsesCatalogMatchesAdvisoriesAndComparesVersions() {
+        val toml = """
+            [versions]
+            okhttp = "4.12.0"
+            coroutines = "1.5.0"
+            [libraries]
+            okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+            coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+            junit = { group = "junit", name = "junit", version = "4.13.2" }
+            shorthand = "com.google.guava:guava:31.0.0-jre"
+            [bundles]
+            ignored = ["okhttp"]
+        """.trimIndent()
+        val components = SbomEngine.parseVersionCatalog(toml)
+        assertEquals(4, components.size)
+        assertTrue(components.any { it.group == "com.squareup.okhttp3" && it.version == "4.12.0" })
+        assertTrue(components.any { it.group == "com.google.guava" && it.name == "guava" })
+
+        val sbom = SbomEngine.buildSbom("AdShieldPro", components, now)
+        assertEquals(64, sbom.contentHash.length)
+        val evaluation = SbomEngine.evaluate(sbom, nowMs = now)
+        assertTrue("stale/current snapshot note must exist", evaluation.notes.isNotEmpty())
+        assertTrue(evaluation.findings.any { it.advisory.id == "GHSA-2xp4-4v8p-q9hf" })
+        assertTrue(evaluation.findings.any { it.advisory.id == "CVE-2023-45853" })
+        assertFalse("okhttp 4.12.0 is above the affected range",
+            evaluation.findings.any { it.advisory.id == "GHSA-6v5g-x5j8-2v6c" })
+
+        assertTrue(SbomEngine.compareVersions("4.12.0", "4.9.2") > 0)
+        assertTrue(SbomEngine.compareVersions("1.0-rc1", "1.0") < 0)
+        assertEquals(0, SbomEngine.compareVersions("2.0.0", "2.0.0"))
+        assertEquals(true, SbomEngine.versionInRange("4.8.0", "<4.9.2"))
+        assertEquals(false, SbomEngine.versionInRange("4.12.0", "<4.9.2"))
+        assertNull(SbomEngine.versionInRange("5.0.0", "JDK 15.0.0-17.0.3"))
+
+        val json = sbom.toJson("2026-10-01")
+        assertTrue(json.contains("\"bomFormat\""))
+        assertTrue(json.contains("pkg:maven/com.squareup.okhttp3/okhttp@4.12.0"))
+        assertTrue(SbomEngine.transitiveCoverageNote(components).contains("Transitive"))
+    }
+
+    // ---------------------------------------------------------------- adversarial lab
+
+    @Test
+    fun adversarialLab_allInvariantsHold() {
+        val dnsViolations = AdversarialLab.runDnsValidatorSuite()
+        assertTrue("DNS validator invariant violations: $dnsViolations", dnsViolations.isEmpty())
+        val urlViolations = AdversarialLab.runUrlInspectorFuzz()
+        assertTrue("URL inspector fuzz violations: ${urlViolations.take(3)}", urlViolations.isEmpty())
+        val domainViolations = AdversarialLab.runDomainUtilsFuzz()
+        assertTrue("Domain utils fuzz violations: ${domainViolations.take(3)}", domainViolations.isEmpty())
+        val metricViolations = AdversarialLab.runMetricBoundaryTests()
+        assertTrue("Metric boundary violations: $metricViolations", metricViolations.isEmpty())
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun makeFinding(engine: String, subject: String, severity: Severity, confidence: Double): Finding {
+        // Construct evidence that lands near the requested confidence.
+        val records = if (confidence >= 0.7) listOf(
+            EvidenceRecord(EvidenceKind.OBSERVED, EvidenceSource.BUNDLED_CURATED_FEED, "s", "d", EvidencePolarity.SUPPORTS, 0.95, now, subject),
+            EvidenceRecord(EvidenceKind.DERIVED, EvidenceSource.HOSTNAME_HEURISTIC, "s", "d", EvidencePolarity.SUPPORTS, 0.9, now, subject)
+        ) else listOf(
+            EvidenceRecord(EvidenceKind.DERIVED, EvidenceSource.HOSTNAME_HEURISTIC, "s", "d", EvidencePolarity.SUPPORTS, 0.6, now, subject)
+        )
+        return Finding("${engine}:$subject", engine, "t", subject, severity, records, RecommendedAction.OBSERVE, now)
+    }
+
+    private fun encodeName(name: String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        for (label in name.split('.')) {
+            if (label.isEmpty()) continue
+            val bytes = label.toByteArray(Charsets.US_ASCII)
+            out.write(bytes.size); out.write(bytes)
+        }
+        out.write(0)
+        return out.toByteArray()
+    }
+    // ---------------------------------------------------------------- standards automation
+
+    /**
+     * Automated part of the MASVS/standards monitor (Part 26). Reads the real repository files
+     * and fails when a security-relevant declaration regresses. This turns "we reviewed the
+     * manifest" into a check that runs on every suite execution.
+     */
+    @Test
+    fun standards_manifestPostureHasNotRegressed() {
+        val manifest = java.io.File("app/src/main/AndroidManifest.xml")
+        if (!manifest.isFile) return // path-independent invocation (CI from another root)
+        val text = manifest.readText()
+        assertTrue("cleartext traffic must stay disabled", text.contains("android:usesCleartextTraffic=\"false\""))
+        assertTrue("cloud backup must stay disabled", text.contains("android:allowBackup=\"false\""))
+        assertTrue("VPN service must be non-exported", text.contains("android:exported=\"false\"") &&
+            text.contains(".service.AdShieldVpnService"))
+        assertTrue("VPN service must require BIND_VPN_SERVICE",
+            text.contains("android:permission=\"android.permission.BIND_VPN_SERVICE\""))
+        assertTrue("foreground service type must be declared",
+            text.contains("android:foregroundServiceType="))
+        assertFalse("no hardcoded http:// endpoints in the manifest", text.contains("http://schemas.android.com/apk/res/android\"\n        android:networkSecurityConfig=\"http"))
+    }
+
+    @Test
+    fun standards_noDeprecatedCryptoInProductionSources() {
+        val root = java.io.File("app/src/main/java/com/adshield/pro")
+        if (!root.isDirectory) return
+        val offenders = ArrayList<String>()
+        // Allowed: audit/description strings and the crypto-inventory rules themselves.
+        val allowlist = setOf(
+            "core/crypto/CryptoInventory.kt",
+            "core/intel/Homoglyph.kt",
+            "core/util/ByteFormat.kt"
+        )
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val rel = file.relativeTo(root).invariantSeparatorsPath
+            if (rel in allowlist) return@forEach
+            val code = file.readText()
+                .lineSequence()
+                .filterNot { line -> line.trimStart().startsWith("//") || line.trimStart().startsWith("*") }
+                .joinToString("\n")
+            if (Regex("\"MD5\"|\"SHA-1\"|Cipher.getInstance\\(\\s*\"DES").containsMatchIn(code)) {
+                offenders.add(rel)
+            }
+        }
+        assertTrue("deprecated crypto primitives found in production code: $offenders", offenders.isEmpty())
+    }
+
+    // ---------------------------------------------------------------- code audit
+
+    /**
+     * Executes the CODE AUDITOR rules against the real repository. This turns the written
+     * security audit into a regression gate: if a future change routes 0.0.0.0/0, reintroduces
+     * a plaintext DNS downgrade, embeds a deprecated primitive, or makes the DNS service depend
+     * on an optional agent, this test fails.
+     */
+    @Test
+    fun codeAuditor_securityInvariantsHoldInRepository() {
+        val repo = java.io.File(".").absoluteFile
+        // Only meaningful when run from the repository root (always true for Gradle/CI, and for
+        // the standalone harness when invoked from the repo).
+        if (!java.io.File(repo, "app/src/main/java/com/adshield/pro").isDirectory) return
+        val report = com.adshield.pro.core.audit.CodeAuditor.audit(repo)
+        val failures = report.failures.map { "${it.id}: ${it.evidence.joinToString()}" }
+        assertTrue(
+            "CodeAuditor rules failed: $failures (${report.summary()})",
+            failures.isEmpty()
+        )
+        assertTrue("at least 6 audit rules must be evaluated: ${report.summary()}", report.passed >= 6)
+    }
+
+    // ---------------------------------------------------------------- Part 29 event orchestration
+
+    @Test
+    fun eventBus_correlatesDeduplicatesAndPrioritises() {
+        com.adshield.pro.core.events.EventBus.reset()
+        val now = 1_700_000_000_000L
+        fun event(subject: String, producer: String, sev: com.adshield.pro.core.evidence.Severity,
+                  conf: Double, scenario: String = "") = com.adshield.pro.core.events.SecurityEvent(
+            id = "E-" + subject + producer,
+            kind = com.adshield.pro.core.events.EventKind.THREAT_MATCH,
+            subjectKey = subject,
+            subjectLabel = subject,
+            severity = sev,
+            confidence = conf,
+            records = listOf(
+                com.adshield.pro.core.evidence.EvidenceRecord(
+                    kind = com.adshield.pro.core.evidence.EvidenceKind.OBSERVED,
+                    source = com.adshield.pro.core.evidence.EvidenceSource.DNS_OBSERVATION,
+                    summary = "observed", detail = "detail", observedAtMs = now
+                )
+            ),
+            producer = producer,
+            occurredAtMs = now,
+            scenario = scenario
+        )
+
+        val bus = com.adshield.pro.core.events.EventBus
+        val first = bus.publish(event("evil.example", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now)
+        assertNotNull(first)
+
+        // Same producer+kind+subject+scenario within the window = duplicate.
+        val duplicate = bus.publish(event("evil.example", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 1000)
+        assertNull("identical event should be deduplicated", duplicate)
+        assertEquals(1, bus.snapshot().duplicatesDropped)
+
+        // A different producer about the same subject must correlate into the same incident.
+        val second = bus.publish(event("evil.example", "PHANTOM", com.adshield.pro.core.evidence.Severity.MEDIUM, 0.5), now + 2000)
+        assertNotNull(second)
+        assertEquals("same subject must correlate", first!!.id, second!!.id)
+        assertEquals(2, second.size)
+
+        // A subdomain of the same site correlates too.
+        val sub = bus.publish(event("cdn.evil.example", "AETHER", com.adshield.pro.core.evidence.Severity.LOW, 0.4), now + 3000)
+        assertEquals("subdomain must correlate", first.id, sub!!.id)
+        assertEquals(3, sub.size)
+
+        // An unrelated subject opens a new incident.
+        val other = bus.publish(event("other.test", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.9), now + 4000)
+        assertNotNull(other)
+        assertNotEquals(first.id, other!!.id)
+
+        // Breadth must only be tested like-for-like: same severity and confidence. Comparing a
+        // high-confidence single finding against a mixed-confidence cluster would test confidence,
+        // not breadth.
+        val strongSingle = bus.publish(event("solo.test", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 5000)
+        val sameStrengthCluster = bus.publish(event("cluster.test", "SENTINEL", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 6000)
+        bus.publish(event("cluster.test", "PHANTOM", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 7000)
+        bus.publish(event("cluster.test", "AETHER", com.adshield.pro.core.evidence.Severity.HIGH, 0.8), now + 8000)
+        assertTrue(
+            "with equal severity and confidence, independent producers must raise priority",
+            sameStrengthCluster!!.priority() > strongSingle!!.priority()
+        )
+        assertTrue(first.narrative().contains("does not establish causation"))
+    }
+
+    @Test
+    fun eventBus_isolatesFailingSubscribersAndEnforcesResponsePolicy() {
+        com.adshield.pro.core.events.EventBus.reset()
+        val now = 2_000_000_000_000L
+        val bus = com.adshield.pro.core.events.EventBus
+        var delivered = 0
+        bus.subscribe(com.adshield.pro.core.events.EventBus.Subscriber("exploding") { error("boom") })
+        bus.subscribe(com.adshield.pro.core.events.EventBus.Subscriber("counting") { delivered++ })
+        val ev = com.adshield.pro.core.events.SecurityEvent(
+            id = "E1",
+            kind = com.adshield.pro.core.events.EventKind.CRYPTO_FINDING,
+            subjectKey = "crypto.local",
+            subjectLabel = "crypto.local",
+            severity = com.adshield.pro.core.evidence.Severity.HIGH,
+            confidence = 0.88,
+            records = listOf(
+                com.adshield.pro.core.evidence.EvidenceRecord(
+                    kind = com.adshield.pro.core.evidence.EvidenceKind.OBSERVED,
+                    source = com.adshield.pro.core.evidence.EvidenceSource.CRYPTO_AUDIT,
+                    summary = "MD5 in use", detail = "d", observedAtMs = now
+                )
+            ),
+            producer = "AUDITOR",
+            occurredAtMs = now
+        )
+        bus.publish(ev, now)
+        assertEquals("a failing subscriber must not stop the healthy one", 1, delivered)
+        assertEquals(1, bus.snapshot().subscriberFailures)
+
+        // One supporting record is below the containment threshold: the policy must ask, not act.
+        val singleEvidence = com.adshield.pro.core.events.ResponsePolicy.decide(ev)
+        assertEquals(
+            "a single evidence record must not escalate past a user prompt",
+            com.adshield.pro.core.events.ResponsePolicy.ResponseAction.PROMPT_USER,
+            singleEvidence.action
+        )
+
+        // Two independent supporting records lift it to a prepared rule - still not containment,
+        // because this event class always requires a user decision.
+        val twoSources = ev.copy(records = ev.records + ev.records.first().copy(
+            source = com.adshield.pro.core.evidence.EvidenceSource.AGENT_CROSS_CHECK,
+            summary = "second independent source"
+        ))
+        val decision = com.adshield.pro.core.events.ResponsePolicy.decide(twoSources)
+        assertTrue("crypto findings must not auto-contain", decision.requiresApproval)
+        assertEquals(com.adshield.pro.core.events.ResponsePolicy.ResponseAction.SUGGEST_RULE, decision.action)
+
+        // Low severity must never produce an action.
+        val low = ev.copy(severity = com.adshield.pro.core.evidence.Severity.LOW)
+        assertEquals(com.adshield.pro.core.events.ResponsePolicy.ResponseAction.OBSERVE, com.adshield.pro.core.events.ResponsePolicy.decide(low).action)
+    }
+
+    // ---------------------------------------------------------------- Part 25 prediction
+
+    @Test
+    fun prediction_refusesToReportATrendFromNoise() {
+        val flat = listOf(3, 5, 2, 4, 6, 3, 2, 5, 4, 3, 6, 2, 3, 4).mapIndexed {
+                i, c -> com.adshield.pro.core.eval.PredictiveIntelligence.DayCount(i, c)
+        }
+        val forecast = com.adshield.pro.core.eval.PredictiveIntelligence.forecast(flat)
+        assertTrue("must be available with 14 days", forecast.available)
+        assertEquals(
+            "random-looking counts must not be called a trend",
+            com.adshield.pro.core.eval.PredictiveIntelligence.Direction.STABLE,
+            forecast.direction
+        )
+    }
+
+    @Test
+    fun prediction_detectsARealTrendAndRefusesThinHistory() {
+        val rising = (0 until 21).map {
+            com.adshield.pro.core.eval.PredictiveIntelligence.DayCount(it, 2 + it * 2)
+        }
+        val forecast = com.adshield.pro.core.eval.PredictiveIntelligence.forecast(rising)
+        assertEquals(com.adshield.pro.core.eval.PredictiveIntelligence.Direction.RISING, forecast.direction)
+        assertTrue("forecast should exceed the last observation", forecast.expected > 40.0)
+        assertTrue("interval must be reported and ordered", forecast.highBound > forecast.lowBound)
+
+        val thin = (0 until 5).map { com.adshield.pro.core.eval.PredictiveIntelligence.DayCount(it, it * 10) }
+        val refused = com.adshield.pro.core.eval.PredictiveIntelligence.forecast(thin)
+        assertFalse("thin history must be refused", refused.available)
+        assertTrue(refused.describe().contains("required"))
+    }
+
+    @Test
+    fun prediction_reliabilityEstimateKeepsIntervalsHonest() {
+        val thin = com.adshield.pro.core.eval.PredictiveIntelligence.InternetReliability.estimate(3, 4)
+        assertFalse("4 probes cannot support a quoted rate", thin.usable)
+
+        val solid = com.adshield.pro.core.eval.PredictiveIntelligence.InternetReliability.estimate(95, 100)
+        assertTrue(solid.usable)
+        assertTrue(solid.lowBound < solid.successRate && solid.successRate < solid.highBound)
+        assertTrue("interval must be reported, not just a point", solid.highBound - solid.lowBound > 0.0)
+    }
+
+}

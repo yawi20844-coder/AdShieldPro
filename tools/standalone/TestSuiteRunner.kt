@@ -1,0 +1,79 @@
+package com.adshield.pro.core
+
+/**
+ * Standalone runner for the OMNISHIELD X core verification suite.
+ *
+ * Why this exists: the Android module's unit tests need the full Android Gradle toolchain.
+ * The intelligence core is platform-free, so it can be verified anywhere a Kotlin/JVM
+ * compiler exists. This runner discovers every public @Test method on the suite classes
+ * reflectively (so new tests are picked up automatically), executes them in a stable order,
+ * and prints a machine-readable summary.
+ *
+ * Exit code 0 = every test passed; 1 = at least one failure or error.
+ */
+
+private annotation class DiscoveredTest
+
+fun main(args: Array<String>) {
+    val displayArgs = args.toList()
+    var dumpPath: String? = null
+    val classNames = args.filter { a ->
+        if (a.startsWith("--dump=")) { dumpPath = a.removePrefix("--dump="); false } else true
+    }.ifEmpty { listOf("com.adshield.pro.core.CoreIntelligenceTest") }
+
+    var passed = 0
+    val failures = ArrayList<String>()
+    val started = System.currentTimeMillis()
+
+    for (className in classNames) {
+        val clazz = try {
+            Class.forName(className)
+        } catch (t: Throwable) {
+            failures.add("$className: class not found (${t.message})")
+            continue
+        }
+        val methods = clazz.declaredMethods
+            .filter { m -> m.parameterCount == 0 && m.annotations.any { it.annotationClass.java.simpleName == "Test" } }
+            .sortedBy { it.name }
+
+        // Support --dump=<file>: write the AXML fixture used by the manifest parser test so
+        // it can be cross-checked against independent implementations (androguard/pyaxmlparser).
+        if (dumpPath != null) {
+            val file = java.io.File(dumpPath!!)
+            val instance = clazz.getDeclaredConstructor().newInstance()
+            val builder = clazz.getDeclaredMethod("buildMinimalAxm", Boolean::class.javaPrimitiveType)
+            builder.isAccessible = true
+            val bytes = builder.invoke(instance, false) as ByteArray
+            file.writeBytes(bytes)
+            println("Dumped AXML fixture to ${file.absolutePath} (${bytes.size} bytes)")
+            return
+        }
+
+        for (method in methods) {
+            val instance = clazz.getDeclaredConstructor().newInstance()
+            method.isAccessible = true
+            val t0 = System.currentTimeMillis()
+            try {
+                method.invoke(instance)
+                passed++
+                println("PASS  ${clazz.simpleName}.${method.name} (${System.currentTimeMillis() - t0} ms)")
+            } catch (t: Throwable) {
+                val cause = t.cause ?: t
+                val msg = "${clazz.simpleName}.${method.name}: ${cause.javaClass.simpleName}: ${cause.message}"
+                failures.add(msg)
+                println("FAIL  $msg")
+                cause.stackTrace.take(6).forEach { println("        at $it") }
+            }
+        }
+        if (methods.isEmpty()) println("WARN  $className has no @Test methods")
+    }
+
+    val elapsed = System.currentTimeMillis() - started
+    println()
+    println("SUMMARY passed=$passed failed=${failures.size} elapsedMs=$elapsed")
+    if (failures.isNotEmpty()) {
+        println("FAILURES:")
+        failures.forEach { println(" - $it") }
+        kotlin.system.exitProcess(1)
+    }
+}
