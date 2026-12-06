@@ -1,0 +1,47 @@
+# Offline-capable verification gate for the intelligence core (Part 27).
+#
+# The core package (com.adshield.pro.core) is deliberately platform-free, so it can be verified
+# without Gradle or the Android SDK. This workflow mirrors `tools/build-standalone.sh` exactly:
+# same compiler entry point, same suite, same pass criteria. It intentionally does NOT attempt an
+# Android build (that requires the SDK and is tracked separately in docs/reports).
+name: core-verification
+
+on:
+  push:
+    paths:
+      - "app/src/main/java/com/adshield/pro/core/**"
+      - "app/src/test/java/com/adshield/pro/core/**"
+      - "tools/**"
+      - ".github/workflows/core-verification.yml"
+  pull_request:
+    paths:
+      - "app/src/main/java/com/adshield/pro/core/**"
+      - "app/src/test/java/com/adshield/pro/core/**"
+      - "tools/**"
+  workflow_dispatch:
+
+jobs:
+  core-suite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Kotlin compiler
+        run: |
+          curl -fsSL -o /tmp/kotlin.zip \
+            https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q /tmp/kotlin.zip -d /opt
+          echo "/opt/kotlinc/bin" >> "$GITHUB_PATH"
+
+      - name: Run core verification suite
+        run: tools/build-standalone.sh | tee /tmp/core-suite.log
+
+      - name: Assert suite result
+        run: |
+          grep -q "failed=0" /tmp/core-suite.log || { echo "Core suite reported failures"; exit 1; }
