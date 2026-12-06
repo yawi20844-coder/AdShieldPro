@@ -297,6 +297,14 @@ class FilterRuleEngine @Inject constructor() {
             working = working.removePrefix("@@")
         }
 
+        // Detect exact-match |domain| syntax (written by rule export so EXACT rules survive a round trip)
+        if (working.length >= 3 && working.startsWith("|") && !working.startsWith("||") && working.endsWith("|")) {
+            working = working.substring(1, working.length - 1)
+            if (detectedMatchType == null) {
+                detectedMatchType = RuleMatchType.EXACT
+            }
+        }
+
         // Detect Adblock ||domain^ syntax
         if (working.startsWith("||")) {
             working = working.removePrefix("||")

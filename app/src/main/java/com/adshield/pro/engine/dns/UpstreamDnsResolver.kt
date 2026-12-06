@@ -18,6 +18,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -229,6 +230,8 @@ class UpstreamDnsResolver @Inject constructor() {
      * Executes an RFC 8484 DNS-over-HTTPS wireformat POST query.
      */
     fun queryDoh(rawDnsQuery: ByteArray, dohUrl: String): ByteArray {
+        // Encrypted DNS must never fall back to a cleartext HTTP endpoint.
+        require(dohUrl.startsWith("https://", ignoreCase = true)) { "DoH endpoint must use https://" }
         val requestBody = rawDnsQuery.toRequestBody(DNS_MESSAGE_MEDIA_TYPE)
         val request = Request.Builder()
             .url(dohUrl)
@@ -254,14 +257,20 @@ class UpstreamDnsResolver @Inject constructor() {
      */
     fun queryDot(rawDnsQuery: ByteArray, config: DnsResolverConfig): ByteArray {
         val rawSocket = Socket()
-        currentProtector?.invoke(rawSocket)
-        val targetIp = InetAddress.getByName(config.activePrimaryIpv4)
-        rawSocket.connect(InetSocketAddress(targetIp, config.preset.dotPort), 3500)
-        rawSocket.soTimeout = 3500
-
-        val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val dotHost = config.activeDotHost
-        val sslSocket = sslFactory.createSocket(rawSocket, dotHost, config.preset.dotPort, true) as SSLSocket
+        val sslSocket: SSLSocket = try {
+            currentProtector?.invoke(rawSocket)
+            val targetIp = InetAddress.getByName(config.activePrimaryIpv4)
+            rawSocket.connect(InetSocketAddress(targetIp, config.preset.dotPort), 3500)
+            rawSocket.soTimeout = 3500
+
+            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            sslFactory.createSocket(rawSocket, dotHost, config.preset.dotPort, true) as SSLSocket
+        } catch (t: Throwable) {
+            // Do not leak the plain socket if setup fails before TLS takes ownership of it.
+            runCatching { rawSocket.close() }
+            throw t
+        }
         sslSocket.use { tls ->
             tls.startHandshake()
             val session = tls.session
@@ -323,13 +332,22 @@ class UpstreamDnsResolver @Inject constructor() {
             val requestPacket = DatagramPacket(rawDnsQuery, rawDnsQuery.size, address, 53)
             socket.send(requestPacket)
 
+            val expectedId = readTransactionId(rawDnsQuery)
             val receiveBuf = ByteArray(4096)
-            val responsePacket = DatagramPacket(receiveBuf, receiveBuf.size)
-            socket.receive(responsePacket)
-            if (responsePacket.length < 12) {
-                throw IllegalStateException("Short UDP DNS response (${responsePacket.length} bytes)")
+            // Ignore stray or spoofed datagrams: only accept a reply from the queried server
+            // whose transaction ID matches the query. Keep listening until the timeout expires.
+            val deadline = System.currentTimeMillis() + 2500L
+            while (true) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) throw SocketTimeoutException("No matching UDP DNS reply from $serverIp")
+                socket.soTimeout = remaining.toInt().coerceAtLeast(1)
+                val responsePacket = DatagramPacket(receiveBuf, receiveBuf.size)
+                socket.receive(responsePacket)
+                if (responsePacket.address != address || responsePacket.port != 53) continue
+                if (responsePacket.length < 12) continue
+                if (readTransactionId(receiveBuf) != expectedId) continue
+                return receiveBuf.copyOfRange(0, responsePacket.length)
             }
-            return receiveBuf.copyOfRange(0, responsePacket.length)
         }
     }
 
@@ -347,9 +365,15 @@ class UpstreamDnsResolver @Inject constructor() {
             if (len < 12) throw IllegalStateException("Short TCP DNS response: $len")
             val buf = ByteArray(len)
             input.readFully(buf)
+            if (readTransactionId(buf) != readTransactionId(rawDnsQuery)) {
+                throw IllegalStateException("TCP DNS response transaction ID mismatch")
+            }
             return buf
         }
     }
+
+    private fun readTransactionId(message: ByteArray): Int =
+        ((message[0].toInt() and 0xFF) shl 8) or (message[1].toInt() and 0xFF)
 
     companion object {
         private val DNS_MESSAGE_MEDIA_TYPE = "application/dns-message".toMediaType()

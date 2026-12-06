@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.InetAddress
@@ -203,6 +204,7 @@ class AdShieldVpnService : VpnService() {
         val outputStream = FileOutputStream(pfd.fileDescriptor)
         val packetBuffer = ByteArray(MAX_PACKET_SIZE)
 
+        var consecutiveReadErrors = 0
         try {
             while (serviceScope.isActive && vpnInterface != null) {
                 val length = try {
@@ -210,11 +212,23 @@ class AdShieldVpnService : VpnService() {
                 } catch (_: InterruptedIOException) {
                     break
                 } catch (e: Exception) {
-                    if (!serviceScope.isActive) break
+                    if (!serviceScope.isActive || vpnInterface !== pfd) break
+                    consecutiveReadErrors++
+                    if (consecutiveReadErrors >= MAX_CONSECUTIVE_READ_ERRORS) {
+                        failTunnelUnexpectedly("TUN read failed repeatedly: ${e.message ?: e.javaClass.simpleName}")
+                        break
+                    }
+                    delay(READ_ERROR_BACKOFF_MS)
                     continue
                 }
+                consecutiveReadErrors = 0
 
-                if (length <= 0) continue
+                // -1 means the TUN descriptor reached EOF (closed or revoked). Looping on it would spin a CPU core.
+                if (length < 0) {
+                    failTunnelUnexpectedly("VPN tunnel interface closed unexpectedly")
+                    break
+                }
+                if (length == 0) continue
 
                 val parsedPacket = IpPacketFraming.parseIpPacket(packetBuffer, length) ?: continue
 
@@ -239,6 +253,15 @@ class AdShieldVpnService : VpnService() {
             runCatching { inputStream.close() }
             runCatching { outputStream.close() }
         }
+    }
+
+    /**
+     * Reports a tunnel failure that was not requested by the user. Ignored when the tunnel is already
+     * being stopped or replaced, so deliberate shutdowns keep their DISCONNECTED status.
+     */
+    private fun failTunnelUnexpectedly(reason: String) {
+        if (tunnelJob?.isActive != true) return
+        repository.updateVpnStatus(status = VpnStatus.ERROR, error = reason)
     }
 
     private suspend fun handleUdpDnsPacket(
@@ -605,6 +628,8 @@ class AdShieldVpnService : VpnService() {
 
         private const val VPN_MTU = 1500
         private const val MAX_PACKET_SIZE = 32767
+        private const val MAX_CONSECUTIVE_READ_ERRORS = 20
+        private const val READ_ERROR_BACKOFF_MS = 10L
 
         const val VIRTUAL_IPV4_CLIENT = "10.215.173.1"
         const val VIRTUAL_IPV4_DNS = "10.215.173.2"

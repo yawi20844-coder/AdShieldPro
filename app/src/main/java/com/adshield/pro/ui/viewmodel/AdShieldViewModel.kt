@@ -17,6 +17,7 @@ import com.adshield.pro.domain.model.BatteryThermalSnapshot
 import com.adshield.pro.domain.model.CustomRule
 import com.adshield.pro.domain.model.DeviceHealthAssessment
 import com.adshield.pro.domain.model.DnsActivityRecord
+import com.adshield.pro.domain.model.DnsProviderPreset
 import com.adshield.pro.domain.model.DnsResolverConfig
 import com.adshield.pro.domain.model.DomainBlockCount
 import com.adshield.pro.domain.model.FilterEvaluationResult
@@ -442,6 +443,19 @@ class AdShieldViewModel @Inject constructor(
     // --- DNS Resolver Settings ---
 
     fun updateDnsResolverConfig(config: DnsResolverConfig) {
+        if (config.preset == DnsProviderPreset.CUSTOM) {
+            val dohUrl = config.customDohUrl.trim()
+            val validDoh = dohUrl.startsWith("https://", ignoreCase = true) &&
+                !runCatching { java.net.URI(dohUrl).host }.getOrNull().isNullOrBlank()
+            if (!validDoh) {
+                showFeedback("Custom DoH endpoint must be a valid https:// URL. Settings were not saved.")
+                return
+            }
+            if (config.customDotHost.isBlank()) {
+                showFeedback("Custom DoT hostname cannot be empty. Settings were not saved.")
+                return
+            }
+        }
         viewModelScope.launch {
             val prevIpv6 = settingsState.value.resolverConfig.enableIpv6
             preferencesRepository.updateResolverConfig(config)

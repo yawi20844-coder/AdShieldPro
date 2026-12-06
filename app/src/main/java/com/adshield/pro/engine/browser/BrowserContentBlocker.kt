@@ -79,9 +79,10 @@ class BrowserContentBlocker @Inject constructor(
         }
 
         // Evaluate URL path heuristics for known ad/tracker scripts when third-party
+        // Compare on label boundaries so "notexample.com" is not treated as a subdomain of "example.com".
         val isThirdParty = normalizedPageHost != null &&
-            !requestHost.endsWith(normalizedPageHost) &&
-            !normalizedPageHost.endsWith(requestHost)
+            !isSameOrSubdomain(requestHost, normalizedPageHost) &&
+            !isSameOrSubdomain(normalizedPageHost, requestHost)
 
         val lowerPath = (uri.rawPath ?: "").lowercase()
         if (isThirdParty && THIRD_PARTY_AD_PATH_PATTERNS.any { lowerPath.contains(it) }) {
@@ -165,13 +166,22 @@ class BrowserContentBlocker @Inject constructor(
 
         val combinedSelectors = (DEFAULT_COSMETIC_SELECTORS + customSelectors)
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.contains('<') && !it.contains('\'') && !it.contains('"') }
+            .filter { selector ->
+                // Reject anything that could break out of the selector list / CSS block or the JS template literal.
+                selector.isNotEmpty() && UNSAFE_SELECTOR_CHARS.none { selector.contains(it) }
+            }
             .distinct()
+
+        if (combinedSelectors.isEmpty()) return null
 
         val cssRuleString = combinedSelectors.joinToString(", ") +
             " { display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; pointer-events: none !important; }"
 
-        val escapedCss = cssRuleString.replace("\\", "\\\\").replace("`", "\\`")
+        // Escape for embedding inside a JS template literal: backslash, backtick and "${" must not be interpreted.
+        val escapedCss = cssRuleString
+            .replace("\\", "\\\\")
+            .replace("`", "\\`")
+            .replace("$", "\\$")
 
         return """
             (function() {
@@ -192,6 +202,9 @@ class BrowserContentBlocker @Inject constructor(
             })();
         """.trimIndent()
     }
+
+    private fun isSameOrSubdomain(host: String, parent: String): Boolean =
+        host == parent || host.endsWith(".$parent")
 
     fun isHostInExceptionSet(host: String, allowlistedSites: Set<String>): Boolean {
         val clean = host.lowercase().removePrefix("www.")
@@ -229,6 +242,8 @@ class BrowserContentBlocker @Inject constructor(
             "/show_ads.js",
             "/adsbygoogle.js"
         )
+
+        private val UNSAFE_SELECTOR_CHARS = listOf('<', '>', '\'', '"', '{', '}', ';', '\\', '`', '$', '\n', '\r')
 
         val DEFAULT_COSMETIC_SELECTORS = listOf(
             "ins.adsbygoogle",

@@ -313,6 +313,64 @@ class AdShieldEngineTestSuite {
     }
 
     @Test
+    fun regression_browserThirdPartyCheckRespectsLabelBoundaries() {
+        val engine = FilterRuleEngine()
+        val blocker = BrowserContentBlocker(engine)
+
+        // "notexample.com" is NOT a subdomain of "example.com", so the path heuristic must treat it as third-party.
+        val thirdParty = blocker.evaluateRequest(
+            requestUrl = "https://notexample.com/pagead/js/ad.js",
+            pageHost = "example.com",
+            allowlistedSites = emptySet()
+        )
+        assertTrue(thirdParty.shouldBlock)
+
+        // A real subdomain of the page host is first-party and must not be path-blocked.
+        val firstParty = blocker.evaluateRequest(
+            requestUrl = "https://cdn.example.com/pagead/js/ad.js",
+            pageHost = "example.com",
+            allowlistedSites = emptySet()
+        )
+        assertFalse(firstParty.shouldBlock)
+    }
+
+    @Test
+    fun regression_cosmeticScriptRejectsUnsafeSelectorsAndEscapesTemplateLiteral() {
+        val blocker = BrowserContentBlocker(FilterRuleEngine())
+
+        val script = blocker.buildCosmeticFilterScript(
+            pageHost = "news.example.com",
+            allowlistedSites = emptySet(),
+            customSelectors = setOf(".safe-slot", ".x{}body{display:none}", "\${alert(1)}", ".a;b")
+        )
+        assertNotNull(script)
+        assertTrue(script!!.contains(".safe-slot"))
+        // Selectors that could break out of the CSS block or the JS template literal are dropped.
+        assertFalse(script.contains(".x{"))
+        assertFalse(script.contains("alert(1)"))
+        assertFalse(script.contains(".a;b"))
+        // No raw, un-escaped template interpolation may survive into the generated script.
+        assertFalse(script.contains("\${"))
+    }
+
+    @Test
+    fun regression_exactRulesSurviveExportImportSyntax() {
+        val engine = FilterRuleEngine()
+
+        val exact = engine.validateAndParseRuleInput("|ads.example.com|").getOrThrow()
+        assertEquals(RuleMatchType.EXACT, exact.matchType)
+        assertEquals("ads.example.com", exact.normalizedPattern)
+
+        val exactAllow = engine.validateAndParseRuleInput("@@|safe.example.com|").getOrThrow()
+        assertEquals(RuleType.ALLOW, exactAllow.ruleType)
+        assertEquals(RuleMatchType.EXACT, exactAllow.matchType)
+
+        // Adblock-style inputs keep their existing meaning.
+        val subdomain = engine.validateAndParseRuleInput("||ads.example.com^").getOrThrow()
+        assertEquals(RuleMatchType.SUBDOMAIN, subdomain.matchType)
+    }
+
+    @Test
     fun testDatabaseMigrationVersion() {
         assertEquals(1, AdShieldDatabase.MIGRATION_1_2.startVersion)
         assertEquals(2, AdShieldDatabase.MIGRATION_1_2.endVersion)

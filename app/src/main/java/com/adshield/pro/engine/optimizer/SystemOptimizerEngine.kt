@@ -372,10 +372,8 @@ class SystemOptimizerEngine @Inject constructor(
         val candidates = mutableListOf<JunkCandidateItem>()
 
         fun isExcluded(file: File): Boolean {
+            if (isProtectedFromCleaning(file)) return true
             val path = file.absolutePath
-            // CRITICAL: Never touch active AdShield Room DB or compiled filter list rule caches!
-            if (path.contains("databases") || path.contains("datastore")) return true
-            if (file.parentFile?.name == "filter_cache" && file.extension == "txt") return true
             return excludedPaths.any { ex ->
                 ex.isNotBlank() && path.contains(ex.trim(), ignoreCase = true)
             }
@@ -413,7 +411,8 @@ class SystemOptimizerEngine @Inject constructor(
         val filterCacheDir = File(context.filesDir, "filter_cache")
         if (filterCacheDir.exists()) {
             filterCacheDir.listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.endsWith(".tmp") || file.name.endsWith(".bak") || file.name.endsWith(".log")) && !isExcluded(file)) {
+                // .bak files are the rollback copies used by the filter updater, so only stale .tmp/.log files are cleanable.
+                if (file.isFile && (file.name.endsWith(".tmp") || file.name.endsWith(".log")) && !isExcluded(file)) {
                     candidates.add(
                         JunkCandidateItem(
                             id = file.absolutePath,
@@ -542,6 +541,19 @@ class SystemOptimizerEngine @Inject constructor(
     }
 
     /**
+     * Files that must never be removed by junk cleaning: the Room database, DataStore preferences,
+     * active filter list caches and their rollback copies, and APKs downloaded for a pending update.
+     */
+    private fun isProtectedFromCleaning(file: File): Boolean {
+        val path = file.absolutePath
+        if (path.contains("databases") || path.contains("datastore")) return true
+        if (file.parentFile?.name == "filter_cache" && (file.extension == "txt" || file.extension == "bak")) return true
+        val updatesDir = File(context.cacheDir, "updates").absolutePath + File.separator
+        if (path.startsWith(updatesDir)) return true
+        return false
+    }
+
+    /**
      * Pure helper for SHA-256 duplicate file identification.
      * Groups files by identical size first, then computes SHA-256 digest and returns
      * secondary copies (preserving the first original file in each hash group).
@@ -599,6 +611,8 @@ class SystemOptimizerEngine @Inject constructor(
 
         for (item in eligible) {
             val file = File(item.absolutePath)
+            // Re-check protection at delete time: candidate lists can be stale or hand-edited.
+            if (isProtectedFromCleaning(file)) continue
             if (file.exists() && file.isFile) {
                 val len = file.length()
                 val deleted = runCatching { file.delete() }.getOrDefault(false)

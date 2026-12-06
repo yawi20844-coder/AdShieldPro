@@ -431,12 +431,18 @@ class AdShieldRepository @Inject constructor(
             appendLine("# AdShield Pro v2.0 Custom Rules Export")
             appendLine("# Exported at: ${Date()}")
             for (r in rules) {
-                val prefix = if (r.ruleType == RuleType.ALLOW.name) "@@||" else "||"
-                val suffix = if (r.matchType == RuleMatchType.SUBDOMAIN.name) "^" else ""
+                val allowPrefix = if (r.ruleType == RuleType.ALLOW.name) "@@" else ""
+                // Each match type needs its own syntax, otherwise re-importing widens or narrows the rule:
+                // EXACT -> |domain|, SUBDOMAIN -> ||domain^, WILDCARD -> ||pattern
+                val line = when (r.matchType) {
+                    RuleMatchType.EXACT.name -> "|${r.normalizedPattern}|"
+                    RuleMatchType.SUBDOMAIN.name -> "||${r.normalizedPattern}^"
+                    else -> "||${r.normalizedPattern}"
+                }
                 if (r.comment.isNotBlank()) {
                     appendLine("# ${r.comment}")
                 }
-                appendLine("$prefix${r.normalizedPattern}$suffix")
+                appendLine("$allowPrefix$line")
             }
         }
     }
@@ -540,7 +546,7 @@ class AdShieldRepository @Inject constructor(
                     val assetContent = readBundledDefaultBlocklist()
                     val parsed = filterEngine.parseFilterListContent(
                         assetContent,
-                        RuleCategory.valueOf(source.category),
+                        runCatching { RuleCategory.valueOf(source.category) }.getOrDefault(RuleCategory.ADS),
                         source.name
                     ).getOrNull()
                     if (parsed != null) {
@@ -575,10 +581,26 @@ class AdShieldRepository @Inject constructor(
                         if (!resp.isSuccessful) {
                             throw IllegalStateException("HTTP ${resp.code}")
                         }
-                        val bodyStr = resp.body?.string() ?: throw IllegalStateException("Empty response")
-                        if (bodyStr.length > 15_000_000) {
+                        val body = resp.body ?: throw IllegalStateException("Empty response")
+                        val maxBytes = 15L * 1000L * 1000L
+                        if (body.contentLength() > maxBytes) {
                             throw IllegalStateException("Filter list exceeds safe memory limit (15 MB)")
                         }
+                        // Enforce the limit while streaming so an unbounded response cannot exhaust memory.
+                        val rawBytes = body.byteStream().use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                if (out.size() + read > maxBytes) {
+                                    throw IllegalStateException("Filter list exceeds safe memory limit (15 MB)")
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                            out.toByteArray()
+                        }
+                        val bodyStr = String(rawBytes, Charsets.UTF_8)
                         val category = runCatching { RuleCategory.valueOf(source.category) }
                             .getOrDefault(RuleCategory.ADS)
                         val parsed = filterEngine.parseFilterListContent(bodyStr, category, source.name)
