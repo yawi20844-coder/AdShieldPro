@@ -4,6 +4,8 @@ import android.util.LruCache
 import com.adshield.pro.domain.model.DnsProtocol
 import com.adshield.pro.domain.model.DnsProviderPreset
 import com.adshield.pro.domain.model.DnsResolverConfig
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
@@ -35,7 +37,11 @@ import javax.net.ssl.SSLSocketFactory
  * - Thread-safe TTL-aware LRU DNS cache
  */
 @Singleton
-class UpstreamDnsResolver @Inject constructor() {
+class UpstreamDnsResolver @Inject constructor(
+    @ApplicationContext private val appContext: Context
+) {
+
+    private val cronetDoh: CronetDohClient by lazy { CronetDohClient(appContext) }
 
     data class UpstreamResult(
         val responseBytes: ByteArray,
@@ -173,18 +179,20 @@ class UpstreamDnsResolver @Inject constructor() {
 
         val startMs = System.currentTimeMillis()
 
-        // 2. Encrypted protocols may fail over to each other (DoH <-> DoT, same provider). Both stay
-        // encrypted, so this never downgrades to plaintext. UDP/TCP is only used when the user selects it.
+        // 2. Encrypted protocols may fail over to the next encrypted protocol on the same provider.
+        // Every step stays encrypted, so failover never downgrades to plaintext. UDP/TCP is only used
+        // when the user selects it explicitly.
         val (responseBytes, protocolUsed) = when (config.protocol) {
-            DnsProtocol.DOH, DnsProtocol.DOT -> {
-                val primary = config.protocol
-                val secondary = if (primary == DnsProtocol.DOH) DnsProtocol.DOT else DnsProtocol.DOH
-                tryEncryptedProtocol(query, config, primary)
-                    ?: tryEncryptedProtocol(query, config, secondary)?.let { (bytes, label) ->
-                        bytes to "$label (failover)"
-                    }
-                    ?: (DnsPacketCodec.buildServFailResponse(query) to
-                        if (primary == DnsProtocol.DOH) "SERVFAIL (DoH unavailable)" else "SERVFAIL (DoT unavailable)")
+            DnsProtocol.DOH, DnsProtocol.DOH3, DnsProtocol.DOT -> {
+                val chain = encryptedFailoverChain(config.protocol)
+                var outcome: Pair<ByteArray, String>? = null
+                for ((index, protocol) in chain.withIndex()) {
+                    val attempt = tryEncryptedProtocol(query, config, protocol) ?: continue
+                    outcome = if (index == 0) attempt else attempt.first to "${attempt.second} (failover)"
+                    break
+                }
+                outcome ?: (DnsPacketCodec.buildServFailResponse(query) to
+                    "SERVFAIL (${shortProtocolName(config.protocol)} unavailable)")
             }
             DnsProtocol.UDP_TCP -> {
                 val udpRes = runCatching { queryUdpOrTcp(query, config) }.getOrNull()
@@ -221,6 +229,20 @@ class UpstreamDnsResolver @Inject constructor() {
         )
     }
 
+    private fun encryptedFailoverChain(protocol: DnsProtocol): List<DnsProtocol> = when (protocol) {
+        DnsProtocol.DOH3 -> listOf(DnsProtocol.DOH3, DnsProtocol.DOH, DnsProtocol.DOT)
+        DnsProtocol.DOH -> listOf(DnsProtocol.DOH, DnsProtocol.DOT)
+        DnsProtocol.DOT -> listOf(DnsProtocol.DOT, DnsProtocol.DOH)
+        DnsProtocol.UDP_TCP -> emptyList()
+    }
+
+    private fun shortProtocolName(protocol: DnsProtocol): String = when (protocol) {
+        DnsProtocol.DOH -> "DoH"
+        DnsProtocol.DOH3 -> "DoH3"
+        DnsProtocol.DOT -> "DoT"
+        DnsProtocol.UDP_TCP -> "UDP/TCP"
+    }
+
     /** Runs one encrypted attempt; returns null on failure so the caller can fail over. */
     private fun tryEncryptedProtocol(
         query: DnsPacketCodec.ParsedDnsQuery,
@@ -229,6 +251,8 @@ class UpstreamDnsResolver @Inject constructor() {
     ): Pair<ByteArray, String>? = when (protocol) {
         DnsProtocol.DOH -> runCatching { queryDoh(query.rawPayload, config.activeDohUrl) }.getOrNull()
             ?.let { it to "DoH (${config.preset.displayName})" }
+        DnsProtocol.DOH3 -> runCatching { cronetDoh.query(query.rawPayload, config.activeDohUrl) }.getOrNull()
+            ?.let { it to "DoH3 (${config.preset.displayName})" }
         DnsProtocol.DOT -> runCatching { queryDot(query.rawPayload, config) }.getOrNull()
             ?.let { it to "DoT (${config.activeDotHost})" }
         DnsProtocol.UDP_TCP -> null

@@ -183,6 +183,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.okhttp)
+    // Embedded Chromium network stack for DNS-over-HTTP/3 (adds roughly 6 MB per ABI).
+    implementation(libs.cronet.embedded)
     implementation(libs.androidx.webkit)
 
     testImplementation(libs.junit)
