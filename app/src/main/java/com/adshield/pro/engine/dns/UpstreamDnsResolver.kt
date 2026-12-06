@@ -159,7 +159,9 @@ class UpstreamDnsResolver @Inject constructor(
         config: DnsResolverConfig
     ): UpstreamResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        val cacheKey = query.cacheKey
+        // Include the resolver identity so answers from one provider/protocol are never served after switching.
+        val cacheKey = "${config.protocol.name}|${config.activeDohUrl}|${config.activeDotHost}|" +
+            "${config.activePrimaryIpv4}|${query.cacheKey}"
 
         // 1. Check LRU TTL Cache
         val cached = synchronized(dnsCache) { dnsCache.get(cacheKey) }

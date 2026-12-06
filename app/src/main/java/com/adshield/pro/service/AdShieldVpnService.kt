@@ -61,11 +61,15 @@ class AdShieldVpnService : VpnService() {
     @Inject lateinit var upstreamDnsResolver: UpstreamDnsResolver
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var vpnInterface: ParcelFileDescriptor? = null
     private var tunnelJob: Job? = null
     private val tunWriteLock = Any()
     private data class AppAttribution(val packageName: String, val label: String)
     private val appAttributionByUid = ConcurrentHashMap<Int, AppAttribution>()
+
+    // Next server sequence number per stateless TCP DNS connection (keyed by client address and port).
+    private val tcpServerSeqBySession = ConcurrentHashMap<String, Long>()
 
     @Volatile
     private var isPaused: Boolean = false
@@ -84,6 +88,11 @@ class AdShieldVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Services started with startForegroundService must call startForeground promptly, so do it for every
+        // action except STOP (which tears the service down).
+        if (intent?.action != ACTION_STOP_VPN) {
+            startForegroundWithNotification()
+        }
         when (intent?.action) {
             ACTION_STOP_VPN -> {
                 serviceScope.launch {
@@ -117,7 +126,6 @@ class AdShieldVpnService : VpnService() {
                 return START_STICKY
             }
             else -> {
-                startForegroundWithNotification()
                 startVpnTunnel()
                 return START_STICKY
             }
@@ -286,9 +294,17 @@ class AdShieldVpnService : VpnService() {
         outputStream: FileOutputStream
     ) {
         val flags = tcpPacket.flags
-        if ((flags and IpPacketFraming.TCP_FLAG_RST) != 0) return
+        val sessionKey = tcpPacket.sourceAddress.joinToString(".") { (it.toInt() and 0xFF).toString() } +
+            ":" + tcpPacket.sourcePort
+        if ((flags and IpPacketFraming.TCP_FLAG_RST) != 0) {
+            tcpServerSeqBySession.remove(sessionKey)
+            return
+        }
 
         if ((flags and IpPacketFraming.TCP_FLAG_SYN) != 0 && (flags and IpPacketFraming.TCP_FLAG_ACK) == 0) {
+            if (tcpServerSeqBySession.size > MAX_TCP_SESSIONS) tcpServerSeqBySession.clear()
+            // The SYN-ACK consumes one sequence number, so the first data segment starts at 1001.
+            tcpServerSeqBySession[sessionKey] = 1001L
             val synAck = IpPacketFraming.buildTcpResponsePacket(
                 request = tcpPacket,
                 seqNum = 1000L,
@@ -312,13 +328,15 @@ class AdShieldVpnService : VpnService() {
                     tcpDnsPayload[1] = (dnsResp.size and 0xFF).toByte()
                     System.arraycopy(dnsResp, 0, tcpDnsPayload, 2, dnsResp.size)
 
+                    val serverSeq = tcpServerSeqBySession[sessionKey] ?: tcpPacket.acknowledgmentNumber
                     val respSegment = IpPacketFraming.buildTcpResponsePacket(
                         request = tcpPacket,
-                        seqNum = tcpPacket.acknowledgmentNumber,
+                        seqNum = serverSeq,
                         ackNum = (tcpPacket.sequenceNumber + tcpPacket.payload.size) and 0xFFFFFFFFL,
                         flags = IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK,
                         tcpPayload = tcpDnsPayload
                     )
+                    tcpServerSeqBySession[sessionKey] = (serverSeq + tcpDnsPayload.size) and 0xFFFFFFFFL
                     writeToTunSafe(outputStream, respSegment)
                 }
             }
@@ -327,7 +345,7 @@ class AdShieldVpnService : VpnService() {
         if ((flags and IpPacketFraming.TCP_FLAG_FIN) != 0) {
             val finAck = IpPacketFraming.buildTcpResponsePacket(
                 request = tcpPacket,
-                seqNum = tcpPacket.acknowledgmentNumber,
+                seqNum = tcpServerSeqBySession.remove(sessionKey) ?: tcpPacket.acknowledgmentNumber,
                 ackNum = (tcpPacket.sequenceNumber + tcpPacket.payload.size + 1L) and 0xFFFFFFFFL,
                 flags = IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK
             )
@@ -457,6 +475,9 @@ class AdShieldVpnService : VpnService() {
             }
 
             override fun onLost(network: Network) {
+                // Stop routing tunnel traffic through a network that is gone; null follows the system default.
+                val replacement = cm.activeNetwork?.takeIf { it != network }
+                runCatching { setUnderlyingNetworks(replacement?.let { arrayOf(it) }) }
                 val label = detectCurrentNetworkLabel()
                 if (vpnInterface != null && !isPaused) {
                     repository.updateVpnStatus(VpnStatus.CONNECTED, networkLabel = label)
@@ -630,6 +651,7 @@ class AdShieldVpnService : VpnService() {
         private const val MAX_PACKET_SIZE = 32767
         private const val MAX_CONSECUTIVE_READ_ERRORS = 20
         private const val READ_ERROR_BACKOFF_MS = 10L
+        private const val MAX_TCP_SESSIONS = 1024
 
         const val VIRTUAL_IPV4_CLIENT = "10.215.173.1"
         const val VIRTUAL_IPV4_DNS = "10.215.173.2"

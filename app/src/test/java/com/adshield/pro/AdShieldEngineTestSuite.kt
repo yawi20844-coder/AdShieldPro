@@ -371,6 +371,22 @@ class AdShieldEngineTestSuite {
     }
 
     @Test
+    fun regression_maxLengthDomainAcceptedInsideAdblockWrapper() {
+        val engine = FilterRuleEngine()
+        // 253-character domain (the DNS maximum). With the @@ and ||...^ wrapper the raw input is longer than 253.
+        val domain = listOf("a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61)).joinToString(".")
+        assertEquals(253, domain.length)
+
+        val rule = engine.validateAndParseRuleInput("@@||$domain^").getOrThrow()
+        assertEquals(domain, rule.normalizedPattern)
+        assertEquals(RuleType.ALLOW, rule.ruleType)
+
+        // A domain longer than 253 characters is still rejected after normalization.
+        val tooLong = domain + ".e"
+        assertTrue(engine.validateAndParseRuleInput(tooLong).isFailure)
+    }
+
+    @Test
     fun regression_controlDPresetsAreEncryptedEndpoints() {
         val ads = com.adshield.pro.domain.model.DnsResolverConfig(
             preset = com.adshield.pro.domain.model.DnsProviderPreset.CONTROLD_ADS,

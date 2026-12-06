@@ -442,28 +442,41 @@ class AdShieldRepository @Inject constructor(
                 if (r.comment.isNotBlank()) {
                     appendLine("# ${r.comment}")
                 }
+                // Disabled state is not part of the rule syntax, so it is recorded on a marker line before the rule.
+                if (!r.isEnabled) appendLine(RULE_DISABLED_MARKER)
                 appendLine("$allowPrefix$line")
             }
         }
     }
 
+    /**
+     * Imports rule lines and returns how many new rules were added. Rules that already exist (same pattern, type,
+     * and match type) are skipped, so importing the same export twice does not duplicate rules.
+     */
     suspend fun importRulesFromText(content: String): Int = withContext(Dispatchers.IO) {
-        var imported = 0
+        val seen = dao.getAllCustomRulesNow().mapTo(HashSet()) { ruleKey(it) }
         val toInsert = ArrayList<CustomRuleEntity>()
+        var nextRuleDisabled = false
         content.lineSequence().forEach { line ->
             val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) return@forEach
-            val parsed = filterEngine.validateAndParseRuleInput(trimmed).getOrNull()
-            if (parsed != null) {
-                toInsert.add(parsed.toEntity())
-                imported++
+            if (trimmed.startsWith("#")) {
+                if (trimmed == RULE_DISABLED_MARKER) nextRuleDisabled = true
+                return@forEach
+            }
+            if (trimmed.isEmpty() || trimmed.startsWith("!")) return@forEach
+            val entity = filterEngine.validateAndParseRuleInput(trimmed).getOrNull()?.let { parsed ->
+                parsed.copy(isEnabled = !nextRuleDisabled).toEntity()
+            }
+            nextRuleDisabled = false
+            if (entity != null && seen.add(ruleKey(entity))) {
+                toInsert.add(entity)
             }
         }
         if (toInsert.isNotEmpty()) {
             dao.insertCustomRules(toInsert)
             syncCustomRulesToEngine()
         }
-        imported
+        toInsert.size
     }
 
     private suspend fun syncCustomRulesToEngine() {
@@ -770,8 +783,7 @@ class AdShieldRepository @Inject constructor(
                 ).getOrNull()?.copy(isEnabled = rule.isEnabled)?.toEntity()
             }
 
-            dao.clearAllCustomRules()
-            dao.insertCustomRules(validEntities)
+            dao.replaceAllCustomRules(validEntities)
             syncCustomRulesToEngine()
 
             for (site in backup.browserSiteExceptions) {
@@ -1001,3 +1013,8 @@ class AdShieldRepository @Inject constructor(
         )
     }
 }
+
+private const val RULE_DISABLED_MARKER = "# @disabled"
+
+private fun ruleKey(rule: CustomRuleEntity): String =
+    "${rule.normalizedPattern}:${rule.ruleType}:${rule.matchType}"
