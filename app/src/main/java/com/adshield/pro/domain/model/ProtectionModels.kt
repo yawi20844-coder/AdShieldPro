@@ -130,6 +130,30 @@ enum class DnsProviderPreset(
         dohUrl = "https://dns.google/dns-query",
         dotHostname = "dns.google"
     ),
+    CONTROLD_ADS(
+        id = "controld_ads",
+        displayName = "Control D (Ads & Trackers)",
+        providerSummary = "Free Control D resolver that blocks malware, ads and trackers at the DNS level.",
+        privacyDisclosure = "Subject to Control D's privacy policy. Review it before relying on this resolver.",
+        primaryIpv4 = "76.76.2.2",
+        secondaryIpv4 = "76.76.10.2",
+        primaryIpv6 = "2606:1a40::2",
+        secondaryIpv6 = "2606:1a40:1::2",
+        dohUrl = "https://freedns.controld.com/p2",
+        dotHostname = "p2.freedns.controld.com"
+    ),
+    CONTROLD_UNFILTERED(
+        id = "controld_unfiltered",
+        displayName = "Control D (Unfiltered)",
+        providerSummary = "Free Control D resolver with no blocking, for plain encrypted resolution.",
+        privacyDisclosure = "Subject to Control D's privacy policy. Review it before relying on this resolver.",
+        primaryIpv4 = "76.76.2.0",
+        secondaryIpv4 = "76.76.10.0",
+        primaryIpv6 = "2606:1a40::",
+        secondaryIpv6 = "2606:1a40:1::",
+        dohUrl = "https://freedns.controld.com/p0",
+        dotHostname = "p0.freedns.controld.com"
+    ),
     CUSTOM(
         id = "custom",
         displayName = "Custom DNS Resolver",

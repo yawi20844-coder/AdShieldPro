@@ -57,7 +57,7 @@ AdShield Pro is built with **Kotlin, Jetpack Compose (Material 3), Clean Archite
   - **DNS-over-HTTPS (DoH, RFC 8484)** via `application/dns-message` wireformat POST with bootstrap DNS resolution.
   - **DNS-over-TLS (DoT, RFC 7858)** over port 853 with TLS SNI and hostname certificate verification.
   - **Protected UDP & TCP Port 53** with automatic TCP upgrade on truncated (`TC=1`) responses.
-  - **TTL-Aware LRU Cache** (`1024` entries) rewriting 2-byte Transaction IDs on cache hits for low-latency repeat lookups. When DoH or DoT fails, the resolver returns `SERVFAIL` instead of silently downgrading to plaintext; UDP/TCP is an explicit unencrypted mode.
+  - **TTL-Aware LRU Cache** (`1024` entries) rewriting 2-byte Transaction IDs on cache hits for low-latency repeat lookups. If DoH fails, the resolver tries DoT to the same provider (and the reverse); if both encrypted paths fail it returns `SERVFAIL` and never downgrades to plaintext. UDP/TCP is an explicit unencrypted mode. Built-in presets include Cloudflare, Quad9, AdGuard, Google, and two free Control D tiers (Ads & Trackers, Unfiltered).
 
 ### Layer 2 — High-Throughput Local VPN Service (`service/AdShieldVpnService.kt`)
 - **DNS-Only TUN Routing**: Routes only virtual DNS server addresses (`10.215.173.2/32` and `fd00:ad5:1e1d::2/128`) into the TUN interface. Non-DNS application traffic flows directly over the physical network interface at native OS speed.

@@ -371,6 +371,23 @@ class AdShieldEngineTestSuite {
     }
 
     @Test
+    fun regression_controlDPresetsAreEncryptedEndpoints() {
+        val ads = com.adshield.pro.domain.model.DnsResolverConfig(
+            preset = com.adshield.pro.domain.model.DnsProviderPreset.CONTROLD_ADS,
+            protocol = com.adshield.pro.domain.model.DnsProtocol.DOH
+        )
+        assertEquals("https://freedns.controld.com/p2", ads.activeDohUrl)
+        assertEquals("p2.freedns.controld.com", ads.activeDotHost)
+        assertEquals(853, ads.preset.dotPort)
+
+        val unfiltered = com.adshield.pro.domain.model.DnsResolverConfig(
+            preset = com.adshield.pro.domain.model.DnsProviderPreset.CONTROLD_UNFILTERED
+        )
+        assertTrue(unfiltered.activeDohUrl.startsWith("https://"))
+        assertEquals("76.76.2.0", unfiltered.activePrimaryIpv4)
+    }
+
+    @Test
     fun testDatabaseMigrationVersion() {
         assertEquals(1, AdShieldDatabase.MIGRATION_1_2.startVersion)
         assertEquals(2, AdShieldDatabase.MIGRATION_1_2.endVersion)

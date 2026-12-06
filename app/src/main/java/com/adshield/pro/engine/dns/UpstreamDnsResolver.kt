@@ -122,6 +122,7 @@ class UpstreamDnsResolver @Inject constructor() {
                 "dns.quad9.net" -> listOf("9.9.9.9", "149.112.112.112")
                 "unfiltered.adguard-dns.com", "dns.adguard-dns.com" -> listOf("94.140.14.140", "94.140.14.141")
                 "dns.google" -> listOf("8.8.8.8", "8.8.4.4")
+                "freedns.controld.com" -> listOf("76.76.2.11", "76.76.10.11")
                 else -> emptyList()
             }
             if (presetIps.isNotEmpty()) {
@@ -172,24 +173,18 @@ class UpstreamDnsResolver @Inject constructor() {
 
         val startMs = System.currentTimeMillis()
 
-        // 2. Use only the protocol selected by the user. Encrypted DNS must never silently
-        // downgrade to plaintext UDP/TCP when its upstream is unavailable.
+        // 2. Encrypted protocols may fail over to each other (DoH <-> DoT, same provider). Both stay
+        // encrypted, so this never downgrades to plaintext. UDP/TCP is only used when the user selects it.
         val (responseBytes, protocolUsed) = when (config.protocol) {
-            DnsProtocol.DOH -> {
-                val dohRes = runCatching { queryDoh(query.rawPayload, config.activeDohUrl) }.getOrNull()
-                if (dohRes != null) {
-                    dohRes to "DoH (${config.preset.displayName})"
-                } else {
-                    DnsPacketCodec.buildServFailResponse(query) to "SERVFAIL (DoH unavailable)"
-                }
-            }
-            DnsProtocol.DOT -> {
-                val dotRes = runCatching { queryDot(query.rawPayload, config) }.getOrNull()
-                if (dotRes != null) {
-                    dotRes to "DoT (${config.activeDotHost})"
-                } else {
-                    DnsPacketCodec.buildServFailResponse(query) to "SERVFAIL (DoT unavailable)"
-                }
+            DnsProtocol.DOH, DnsProtocol.DOT -> {
+                val primary = config.protocol
+                val secondary = if (primary == DnsProtocol.DOH) DnsProtocol.DOT else DnsProtocol.DOH
+                tryEncryptedProtocol(query, config, primary)
+                    ?: tryEncryptedProtocol(query, config, secondary)?.let { (bytes, label) ->
+                        bytes to "$label (failover)"
+                    }
+                    ?: (DnsPacketCodec.buildServFailResponse(query) to
+                        if (primary == DnsProtocol.DOH) "SERVFAIL (DoH unavailable)" else "SERVFAIL (DoT unavailable)")
             }
             DnsProtocol.UDP_TCP -> {
                 val udpRes = runCatching { queryUdpOrTcp(query, config) }.getOrNull()
@@ -224,6 +219,19 @@ class UpstreamDnsResolver @Inject constructor() {
             fromCache = false,
             latencyMs = latency
         )
+    }
+
+    /** Runs one encrypted attempt; returns null on failure so the caller can fail over. */
+    private fun tryEncryptedProtocol(
+        query: DnsPacketCodec.ParsedDnsQuery,
+        config: DnsResolverConfig,
+        protocol: DnsProtocol
+    ): Pair<ByteArray, String>? = when (protocol) {
+        DnsProtocol.DOH -> runCatching { queryDoh(query.rawPayload, config.activeDohUrl) }.getOrNull()
+            ?.let { it to "DoH (${config.preset.displayName})" }
+        DnsProtocol.DOT -> runCatching { queryDot(query.rawPayload, config) }.getOrNull()
+            ?.let { it to "DoT (${config.activeDotHost})" }
+        DnsProtocol.UDP_TCP -> null
     }
 
     /**
