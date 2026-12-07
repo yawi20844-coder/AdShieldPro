@@ -1,11 +1,11 @@
-# AdShield Pro 2.2.5 — Android DNS Ad & Tracker Protection
+# AdShield Pro 2.3.0 — Android DNS Ad & Tracker Protection
 
 AdShield Pro is a non-root Android app that filters DNS requests on-device and includes a built-in privacy browser and device-maintenance tools. It is built with Kotlin, Jetpack Compose (Material 3), Room, DataStore, WorkManager, Hilt, and Android `VpnService`.
 ## Website and downloads
 
 - **Project website:** [https://adshieldpro-docs.vercel.app](https://adshieldpro-docs.vercel.app/)
-- **Direct APK download — v2.2.5:** [AdShield-Pro-2.2.5.apk](https://github.com/hillman3948-cyber/AdShieldPro/releases/download/v2.2.5/AdShield-Pro-2.2.5.apk)
-- [Browse all GitHub releases](https://github.com/hillman3948-cyber/AdShieldPro/releases)
+- **Direct APK download — v2.2.5:** [AdShield-Pro-2.3.0.apk](https://github.com/yawi20844-coder/AdShieldPro/releases/download/v2.3.0/AdShield-Pro-2.3.0.apk)
+- [Browse all GitHub releases](https://github.com/yawi20844-coder/AdShieldPro/releases)
 
 ## App screenshots
 

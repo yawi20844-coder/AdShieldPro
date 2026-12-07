@@ -62,6 +62,7 @@ import com.adshield.pro.domain.model.RuleMatchType
 import com.adshield.pro.domain.model.RuleType
 import com.adshield.pro.domain.model.SourceEffectiveness
 import com.adshield.pro.domain.model.TimeBucketStat
+import com.adshield.pro.ui.components.V5SectionHeader
 import com.adshield.pro.ui.components.BarMeter
 import com.adshield.pro.ui.components.MetricReadout
 import com.adshield.pro.ui.components.RiskGauge
@@ -504,7 +505,7 @@ fun ActivityScreen(
         } else {
             items(filteredLogs, key = { it.id }) { record ->
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().animateItem(),
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
@@ -570,10 +571,10 @@ private fun LiveTopAppsCard(apps: List<AppDnsActivity>) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column {
-                Text("Live top apps", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("DNS requests seen in this app session", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            V5SectionHeader(
+                title = "Live top apps",
+                subtitle = "DNS requests seen in this app session"
+            )
             if (apps.isEmpty()) {
                 Text(
                     "Apps appear here as they make DNS requests through AdShield. Some encrypted-DNS traffic and Android shared-UID traffic may not be attributable to one app.",

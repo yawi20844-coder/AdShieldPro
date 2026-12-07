@@ -15,8 +15,23 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
@@ -27,6 +42,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -42,13 +58,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.adshield.pro.domain.model.RuleMatchType
+import com.adshield.pro.ui.components.AuroraBackground
 import com.adshield.pro.domain.model.VpnStatus
 import com.adshield.pro.ui.screens.ActivityScreen
 import com.adshield.pro.ui.screens.AdBlockerHubScreen
@@ -240,11 +261,29 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        bottomBar = {
+    Box(modifier = Modifier.fillMaxSize()) {
+        AuroraBackground(modifier = Modifier.fillMaxSize())
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
             if (!showAboutScreen) {
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
                 NavigationBar {
                     // Exactly the five original tabs. INTELLIGENCE is reachable from Home only,
                     // so the navigation bar stays byte-for-byte the same shape as before.
@@ -255,9 +294,22 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                             selected = currentTab == dest,
                             onClick = { currentTab = dest },
                             icon = {
+                                val navSelected = currentTab == dest
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (navSelected) 1.15f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    label = "nav_icon_scale"
+                                )
                                 Icon(
                                     imageVector = dest.icon,
-                                    contentDescription = dest.label
+                                    contentDescription = dest.label,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
                                 )
                             },
                             label = {
@@ -273,6 +325,7 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     }
                 }
             }
+            }
         }
     ) { innerPadding ->
         Box(
@@ -280,7 +333,24 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (currentTab) {
+            AnimatedContent(
+                targetState = currentTab,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = {
+                    val forward = targetState.ordinal > initialState.ordinal
+                    val direction = if (forward) 1 else -1
+                    (fadeIn(tween(280, delayMillis = 50)) +
+                        slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { width ->
+                            width / 12 * direction
+                        }) togetherWith
+                        (fadeOut(tween(150)) +
+                            slideOutHorizontally(tween(340, easing = FastOutSlowInEasing)) { width ->
+                                -width / 12 * direction
+                            })
+                },
+                label = "tab_transition"
+            ) { tab ->
+            when (tab) {
                 MainNavDestination.HOME -> HomeScreen(
                     vpnState = vpnState,
                     settings = settings,
@@ -429,6 +499,8 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     }
                 )
             }
+            }
         }
+    }
     }
 }

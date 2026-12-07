@@ -636,6 +636,7 @@ fun SettingsScreen(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filteredApps, key = { it.packageName }) { app ->
                             Card(
+                                modifier = Modifier.animateItem(),
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant
                                 )
