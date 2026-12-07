@@ -111,7 +111,7 @@ jobs:
           set +e
           ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/assemble.log
           STATUS=${PIPESTATUS[0]}
-          ERRORS=$(grep -E "^e: |error:|FAILURE:|Could not" /tmp/assemble.log | head -60)
+          ERRORS=$(grep -E "^e: |error:|FAILURE:|What went wrong|Could not|> " /tmp/assemble.log | head -60)
           {
             echo "## Assemble debug APK (exit $STATUS)"
             echo '```'
