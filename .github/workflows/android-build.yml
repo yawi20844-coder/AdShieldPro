@@ -103,14 +103,38 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Inspect the built APK
+        if: always()
+        run: |
+          {
+            echo "## Built APK"
+            echo '```'
+            ls -la app/build/outputs/apk/debug/ || echo "no debug output dir"
+            APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
+            if [ -n "$APK" ]; then
+              echo "APK: $APK"
+              echo "size: $(stat -c%s "$APK") bytes"
+              echo "sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
+              echo "--- verification ---"
+              echo "zip entries: $(unzip -l "$APK" | tail -1)"
+              unzip -l "$APK" | grep -E "classes.*dex|AndroidManifest" | head -5
+              echo "--- badging ---"
+              "$ANDROID_HOME/build-tools/"*/aapt2 dump badging "$APK" 2>/dev/null | head -8 || true
+            else
+              echo "NO APK PRODUCED"
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload debug APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: adshield-pro-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
+          overwrite: true
 
       - name: Upload test + lint reports
         if: always()
