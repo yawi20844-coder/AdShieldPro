@@ -123,9 +123,27 @@ object EvidenceMath {
         EvidenceSource.USER_REPORT -> 30.0
     }
 
-    /** Freshness multiplier in (0,1]: 1.0 at the moment of observation, 0.5 after one half-life. */
+    /** How far into the future an observation may be dated before it stops being trusted. */
+    const val MAX_FUTURE_SKEW_MS = 5L * 60_000L
+
+    /**
+     * Freshness multiplier in (0,1]: 1.0 at the moment of observation, 0.5 after one half-life.
+     *
+     * Future-dated observations are treated as maximally STALE, not maximally fresh. A wrong
+     * device clock - routine on Android after a battery pull or a failed NTP sync - timestamps
+     * new evidence in the future, and the old `coerceAtLeast(0L)` read that as age zero. Measured:
+     * evidence dated ten years ahead scored freshness 1.0 and full confidence, so a device with a
+     * forward clock would permanently exempt everything it observed from decay. An observation
+     * that claims to come from the future is not more credible than one from now; it is a
+     * timestamp we cannot interpret, so it must not earn trust.
+     *
+     * A small allowance covers ordinary clock jitter between the resolver and the analysis pass
+     * (the same tick can be observed by two components a few milliseconds apart).
+     */
     fun freshness(record: EvidenceRecord, nowMs: Long): Double {
-        val ageMs = (nowMs - record.observedAtMs).coerceAtLeast(0L)
+        val rawAge = nowMs - record.observedAtMs
+        if (rawAge < -MAX_FUTURE_SKEW_MS) return 0.0
+        val ageMs = rawAge.coerceAtLeast(0L)
         if (ageMs == 0L) return 1.0
         val halfLifeMs = halfLifeDays(record.source) * 86_400_000.0
         return Math.pow(0.5, ageMs / halfLifeMs)
