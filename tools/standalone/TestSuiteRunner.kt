@@ -41,7 +41,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.AetherPlaybookTest",
             "com.adshield.pro.core.DeterministicActionGateTest",
             "com.adshield.pro.core.CanonicalJsonNumberTest",
-            "com.adshield.pro.core.EvidenceFreshnessTest"
+            "com.adshield.pro.core.EvidenceFreshnessTest",
+            "com.adshield.pro.core.SbomEngineTest"
         )
     }
 
