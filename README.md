@@ -4,7 +4,7 @@ AdShield Pro is a non-root Android app that filters DNS requests on-device and i
 ## Website and downloads
 
 - **Project website:** [https://adshieldpro-docs.vercel.app](https://adshieldpro-docs.vercel.app/)
-- **Direct APK download — v2.2.5:** [AdShield-Pro-2.3.0.apk](https://github.com/yawi20844-coder/AdShieldPro/releases/download/v2.3.0/AdShield-Pro-2.3.0.apk)
+- **Direct APK download — v2.2.5:** [AdShieldPro-2.3.0.apk](https://github.com/yawi20844-coder/AdShieldPro/releases/download/v2.3.0/AdShieldPro-2.3.0.apk)
 - [Browse all GitHub releases](https://github.com/yawi20844-coder/AdShieldPro/releases)
 
 ## App screenshots
