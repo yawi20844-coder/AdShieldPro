@@ -210,17 +210,32 @@ class AdShieldViewModel @Inject constructor(
             trustCandidates = trustStates.size - policy.trustedNames.size - policy.revokedNames.size,
             acceptedAnswers = upstreamDnsResolver.acceptedAnswerCount(),
             rejectedAnswers = upstreamDnsResolver.rejectedAnswerCount(),
-            validationActive = upstreamDnsResolver.validateUpstreamAnswers
+            validationActive = upstreamDnsResolver.validateUpstreamAnswers,
+            qnameCaseRandomisationActive = upstreamDnsResolver.useQnameCaseRandomisation
         )
     }
 
-    /** User-visible switch for hostile-answer rejection. Turning it off is recorded in the UI. */
+    /**
+     * User-visible switch for hostile-answer rejection. The choice is persisted so it survives a
+     * restart; the UI must never show "Active" for a setting the resolver no longer honours.
+     */
     fun setAnswerValidationEnabled(enabled: Boolean) {
         upstreamDnsResolver.validateUpstreamAnswers = enabled
+        viewModelScope.launch { preferencesRepository.setAnswerValidationEnabled(enabled) }
         refreshIntelligenceState()
         showFeedback(
             if (enabled) "Hostile answer rejection enabled"
             else "Hostile answer rejection disabled - forged answers will not be rejected"
+        )
+    }
+
+    /** User-visible switch for DNS-0x20 QNAME case randomisation. Persisted like validation. */
+    fun setQnameCaseRandomisationEnabled(enabled: Boolean) {
+        upstreamDnsResolver.useQnameCaseRandomisation = enabled
+        viewModelScope.launch { preferencesRepository.setQnameCaseRandomisationEnabled(enabled) }
+        showFeedback(
+            if (enabled) "QNAME case randomisation enabled"
+            else "QNAME case randomisation disabled - spoofing detection weakened"
         )
     }
 
@@ -321,6 +336,15 @@ class AdShieldViewModel @Inject constructor(
     }
 
     init {
+        // Apply the persisted DNS security switches to the live resolver. Without this the resolver
+        // always started with validation ON, so a user who had turned it OFF was silently given a
+        // different configuration on every restart while the UI reported their (stale) choice.
+        viewModelScope.launch {
+            val persisted = preferencesRepository.getSettingsSnapshot()
+            upstreamDnsResolver.validateUpstreamAnswers = persisted.answerValidationEnabled
+            upstreamDnsResolver.useQnameCaseRandomisation = persisted.qnameCaseRandomisationEnabled
+            refreshIntelligenceState()
+        }
         viewModelScope.launch {
             customRules.collect {
                 refreshRuleConflicts()

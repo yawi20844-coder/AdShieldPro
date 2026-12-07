@@ -74,6 +74,7 @@ data class IntelligenceUiState(
     val rejectedAnswers: Long = 0,
     val acceptedAnswers: Long = 0,
     val validationActive: Boolean = true,
+    val qnameCaseRandomisationActive: Boolean = true,
     val trustedNames: Int = 0,
     val revokedNames: Int = 0,
     val trustCandidates: Int = 0,
@@ -367,6 +368,42 @@ fun IntelligenceScreen(
                     Switch(
                         checked = state.validationActive,
                         onCheckedChange = onToggleValidation
+                    )
+                }
+            }
+        }
+
+        // ---- QNAME 0x20 ------------------------------------------------------
+        item {
+            IntelligenceCard(
+                icon = Icons.Default.Shield,
+                tint = CyberCyan,
+                title = "QNAME 0x20 randomisation",
+                subtitle = "Sends each query with randomised letter case and requires the upstream " +
+                    "to echo it exactly. An off-path spoofer must guess the transaction ID and " +
+                    "every letter's case, so forged answers are refused even if TLS is terminated."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.qnameCaseRandomisationActive) "Active" else "Disabled",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (state.qnameCaseRandomisationActive) EmeraldGlow else WarningAmber
+                        )
+                        Text(
+                            text = "Case mismatch \u2192 SERVFAIL, never a trusted answer",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.qnameCaseRandomisationActive,
+                        onCheckedChange = onToggleQnameCase
                     )
                 }
             }

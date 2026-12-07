@@ -411,6 +411,7 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                 MainNavDestination.INTELLIGENCE -> IntelligenceScreen(
                     state = intelligenceState,
                     onToggleValidation = viewModel::setAnswerValidationEnabled,
+                    onToggleQnameCase = viewModel::setQnameCaseRandomisationEnabled,
                     onRunAnalysis = viewModel::runIntelligenceAnalysis,
                     onExportReceipts = {
                         viewModel.exportEvidenceReceipts { json ->

@@ -37,6 +37,10 @@ data class AppSettingsState(
     val darkThemeMode: DarkThemePreference = DarkThemePreference.DARK,
     val protectionMode: ProtectionMode = ProtectionMode.STANDARD,
     val resolverConfig: DnsResolverConfig = DnsResolverConfig(),
+    /** User switch for hostile upstream-answer rejection. Persisted; survives process death. */
+    val answerValidationEnabled: Boolean = true,
+    /** User switch for DNS-0x20 QNAME case randomisation. Persisted; survives process death. */
+    val qnameCaseRandomisationEnabled: Boolean = true,
     val detailedDnsLoggingEnabled: Boolean = true,
     val logRetentionDays: Int = 7,
     val autoUpdateFiltersEnabled: Boolean = true,
@@ -91,6 +95,8 @@ class UserPreferencesRepository @Inject constructor(
         val CUSTOM_IPV4_PRIMARY = stringPreferencesKey("custom_ipv4_primary")
         val CUSTOM_IPV4_SECONDARY = stringPreferencesKey("custom_ipv4_secondary")
         val ENABLE_IPV6 = booleanPreferencesKey("enable_ipv6")
+        val ANSWER_VALIDATION = booleanPreferencesKey("upstream_answer_validation")
+        val QNAME_0X20 = booleanPreferencesKey("qname_case_randomisation")
         val DETAILED_LOGGING = booleanPreferencesKey("detailed_dns_logging_enabled")
         val LOG_RETENTION_DAYS = intPreferencesKey("log_retention_days")
         val AUTO_UPDATE_FILTERS = booleanPreferencesKey("auto_update_filters")
@@ -166,6 +172,11 @@ class UserPreferencesRepository @Inject constructor(
                 customSecondaryIpv4 = prefs[Keys.CUSTOM_IPV4_SECONDARY] ?: "1.0.0.1",
                 enableIpv6 = prefs[Keys.ENABLE_IPV6] ?: true
             ),
+            // Hostile-answer validation and 0x20 QNAME randomisation are security switches the user
+            // can turn off. They MUST survive process death: a switch that silently flips back to ON
+            // after a restart tells the user something untrue about their own device.
+            answerValidationEnabled = prefs[Keys.ANSWER_VALIDATION] ?: true,
+            qnameCaseRandomisationEnabled = prefs[Keys.QNAME_0X20] ?: true,
             detailedDnsLoggingEnabled = prefs[Keys.DETAILED_LOGGING] ?: true,
             logRetentionDays = prefs[Keys.LOG_RETENTION_DAYS] ?: 7,
             autoUpdateFiltersEnabled = prefs[Keys.AUTO_UPDATE_FILTERS] ?: true,
@@ -221,6 +232,16 @@ class UserPreferencesRepository @Inject constructor(
             prefs[Keys.CUSTOM_IPV4_SECONDARY] = config.customSecondaryIpv4.trim()
             prefs[Keys.ENABLE_IPV6] = config.enableIpv6
         }
+    }
+
+    /** Persists the answer-validation switch so the UI never misreports it after a restart. */
+    suspend fun setAnswerValidationEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[Keys.ANSWER_VALIDATION] = enabled }
+    }
+
+    /** Persists the 0x20 QNAME randomisation switch. */
+    suspend fun setQnameCaseRandomisationEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[Keys.QNAME_0X20] = enabled }
     }
 
     suspend fun setDetailedDnsLogging(enabled: Boolean) {
