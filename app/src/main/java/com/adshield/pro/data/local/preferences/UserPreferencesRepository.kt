@@ -326,7 +326,7 @@ class UserPreferencesRepository @Inject constructor(
         nowMs: Long
     ) {
         if (host.isBlank()) return
-        val current = settings.value.updateDriftRecords
+        val current = getHotSettings().updateDriftRecords
         val index = current.indexOfFirst { it.packageName == packageName }
         val record = current.getOrNull(index)
         val updated: com.adshield.pro.domain.model.UpdateDriftRecord
@@ -371,7 +371,7 @@ class UserPreferencesRepository @Inject constructor(
      * churn are suppressed inside UpdateDriftDetector — never reported as drift.
      */
     suspend fun runUpdateDriftCheck(nowMs: Long): List<com.adshield.pro.domain.model.UpdateDriftNotice> {
-        val current = settings.value.updateDriftRecords
+        val current = getHotSettings().updateDriftRecords
         val notices = mutableListOf<com.adshield.pro.domain.model.UpdateDriftNotice>()
         var changed = false
         val next = current.map { record ->
