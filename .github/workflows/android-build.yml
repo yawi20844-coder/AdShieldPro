@@ -74,6 +74,22 @@ jobs:
       # The decisive step: this compiles every source file, including all
       # Compose UI and ViewModel code. If it passes, the app genuinely builds.
       # ---------------------------------------------------------------------
+      - name: Diagnose TLS / truststore / repository access
+        if: always()
+        run: |
+          {
+            echo "## Environment"
+            echo '```'
+            echo "JAVA_HOME=$JAVA_HOME"
+            "$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 | grep -iE "trustStore|keyStore|java.version" | head -10
+            echo "--- gradle.properties ---"; cat "$GRADLE_USER_HOME/gradle.properties" 2>/dev/null || cat ~/.gradle/gradle.properties 2>/dev/null || echo none
+            echo "--- repo reachability ---"
+            curl -sS -o /dev/null -w "mavenCentral:%{http_code}\n" https://repo1.maven.org/maven2/ || echo "central unreachable"
+            curl -sS -o /dev/null -w "googleMaven:%{http_code}\n" https://dl.google.com/dl/android/maven2/ || echo "google unreachable"
+            curl -sS -o /dev/null -w "gradleDist:%{http_code}\n" https://services.gradle.org/distributions/ || echo "gradle unreachable"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Diagnose Gradle project structure
         if: always()
         run: |
