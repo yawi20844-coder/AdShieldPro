@@ -88,7 +88,33 @@ object CryptoInventory {
     )
 
     private val DEPRECATED = setOf("md5", "sha1", "sha-1", "des", "3des", "rc2", "rc4", "blowfish")
-    private val CLASSIC_PUBLIC_KEY = setOf("rsa", "ecdsa", "ec", "ecdh", "dsa", "dh", "diffie-hellman", "x25519")
+
+    /**
+     * Post-quantum families must be recognised BEFORE any classic-name substring test runs.
+     *
+     * "SLH-DSA-SHA2-128s" and "ML-DSA-65" contain "dsa", so `alg.contains("dsa")` classified
+     * them as classic DSA and reported them as vulnerable to Shor's algorithm - the exact
+     * opposite of the truth, on the algorithms an operator would be migrating TO. The same
+     * collision would hit "ECDSA" vs "ML-DSA" in any future check.
+     */
+    private val POST_QUANTUM = setOf(
+        "ml-kem", "mlkem", "kyber", "ml-dsa", "mldsa", "dilithium",
+        "slh-dsa", "slhdsa", "sphincs", "falcon", "fndsa", "hqc", "bike", "mceliece"
+    )
+
+    private val CLASSIC_PUBLIC_KEY = setOf("rsa", "ecdsa", "ecdh", "dsa", "diffie-hellman", "x25519", "ed25519")
+
+    private fun isHashingAlgorithm(alg: String): Boolean =
+        alg.contains("md5") || alg.contains("md4") || alg.contains("sha1") || alg.contains("sha-1") ||
+            alg.contains("sha0") || alg.contains("ripemd") || alg.contains("whirlpool")
+
+    private fun isPublicKeyAlgorithm(alg: String): Boolean =
+        alg.contains("rsa") || alg.contains("dsa") || alg.contains("diffie") || alg.contains("dh") ||
+            alg.contains("ecdsa") || alg.contains("ecdh") || alg == "ec" || alg.contains("ed25519")
+
+    private fun isSymmetricCipher(alg: String): Boolean =
+        alg.contains("des") || alg.contains("rc2") || alg.contains("rc4") || alg.contains("blowfish") ||
+            alg.contains("aes") || alg.contains("chacha")
 
     fun classify(usage: Usage, todayMs: Long): AlgorithmAssessment {
         val alg = usage.algorithm.lowercase().replace("_", "-")
@@ -97,24 +123,42 @@ object CryptoInventory {
             (bits != null && alg.contains("rsa") && bits < 2048) ||
             (bits != null && alg.contains("ec") && bits < 256)
         val quantumRisk = when {
-            CLASSIC_PUBLIC_KEY.any { alg.contains(it) } || alg.contains("rsa") ->
-                if (alg == "x25519" || alg.startsWith("ml") || alg.contains("kyber")) {
-                    if (alg.startsWith("ml") || alg.contains("kyber")) QuantumRisk.QUANTUM_SAFE
-                    else QuantumRisk.QUANTUM_VULNERABLE
-                } else QuantumRisk.QUANTUM_VULNERABLE
-            alg.contains("ml-kem") || alg.contains("mlkem") || alg.contains("ml-dsa") || alg.contains("mldsa") ||
-                alg.contains("slh-dsa") || alg.contains("sphincs") || alg.contains("kyber") -> QuantumRisk.QUANTUM_SAFE
+            // Post-quantum first: these names contain classic substrings ("dsa", "ec") and would
+            // otherwise be reported as Shor-vulnerable.
+            POST_QUANTUM.any { alg.contains(it) } -> QuantumRisk.QUANTUM_SAFE
+            CLASSIC_PUBLIC_KEY.any { alg.contains(it) } ||
+                // "DH" is the standard abbreviation for finite-field Diffie-Hellman and must be
+                // matched as a word, not as a substring: "dh" inside other names would collide.
+                Regex("(^|[^a-z])dh([^a-z]|$)").containsMatchIn(alg) -> QuantumRisk.QUANTUM_VULNERABLE
             alg.contains("aes") -> if (bits != null && bits < 256) QuantumRisk.QUANTUM_WEAKENED else QuantumRisk.QUANTUM_SAFE
             alg.contains("chacha20") -> QuantumRisk.QUANTUM_SAFE
             alg.contains("sha-2") || alg.contains("sha256") || alg.contains("sha-256") ||
                 alg.contains("sha-3") || alg.contains("sha384") || alg.contains("sha-384") ||
                 alg.contains("sha512") || alg.contains("sha-512") -> QuantumRisk.QUANTUM_SAFE
-            deprecated -> QuantumRisk.NOT_CRYPTO
+            // A deprecated primitive is still a cryptographic primitive. Its quantum risk is
+            // "already broken classically", which dominates: it must never be described as
+            // "Not a cryptographic primitive", because that is a false statement about what the
+            // code does and it would read as "not our problem" in the inventory.
+            deprecated -> QuantumRisk.QUANTUM_WEAKENED
             else -> QuantumRisk.QUANTUM_WEAKENED
         }
+        // A recommendation must name a replacement of the SAME primitive class. The deprecated
+        // branch used to tell a hashing or signature user to "use AES-256-GCM", which is a
+        // confidentiality cipher: following it would replace SHA-1 with a cipher and RSA-1024
+        // with a symmetric key. The suggestion is now derived from what the algorithm actually
+        // does, so the operator is told something they can safely act on.
         val recommendation = when {
-            deprecated -> "Replace: deprecated algorithm. Use AES-256-GCM for confidentiality, " +
-                "SHA-256/384 for integrity, and RSA-3072+ or ECDSA P-256+ only where interoperability requires it."
+            deprecated && isHashingAlgorithm(alg) ->
+                "Replace: deprecated hash. Use SHA-256 or SHA-384 for integrity; if this is password " +
+                    "storage, use a memory-hard KDF (Argon2id / scrypt), never a plain hash."
+            deprecated && isPublicKeyAlgorithm(alg) ->
+                "Replace: deprecated key algorithm or key size. Use RSA-3072+ or ECDSA P-256+ " +
+                    "for signatures and key agreement; plan hybrid ML-KEM/ML-DSA where available."
+            deprecated && isSymmetricCipher(alg) ->
+                "Replace: deprecated cipher. Use AES-256-GCM (authenticated encryption) with a unique IV per message."
+            deprecated ->
+                "Replace: deprecated primitive. Confirm the replacement is the same class of primitive " +
+                    "(cipher, hash, MAC or key agreement) before swapping it in."
             alg.contains("aes") && bits != null && bits < 256 ->
                 "Upgrade to AES-256-GCM for a post-quantum symmetric margin."
             quantumRisk == QuantumRisk.QUANTUM_VULNERABLE && usage.purpose == Purpose.TRANSPORT_KEX ->
