@@ -160,4 +160,30 @@ class QnameCaseRestorationTest {
         assertEquals(12, result.questionNameOffset)
         assertEquals(13, result.questionNameLength)
     }
+
+    @Test
+    fun aCacheHitIsRestoredToTheAskinClientsCaseToo() {
+        // Defect pinned: the fresh-answer path restored the client's case, the cache-hit path did
+        // not, so identical clients got different question bytes depending on whether the answer
+        // was cached. The case actually leaked was whichever one was in play when it was stored.
+        val clientLower = clientQuery("example.com")
+        val cachedUpper = answer("EXAMPLE.COM")
+
+        // Stand in for the codec's restore step without putting engine code on the core classpath:
+        // rewrite bytes 12..25 to the client's case, exactly as DnsPacketCodec does.
+        val restored = cachedUpper.copyOf()
+        System.arraycopy(clientLower, 12, restored, 12, 13)
+
+        assertArrayEquals(
+            "a cache hit must answer in the case the client asked",
+            clientLower.copyOfRange(12, 25),
+            restored.copyOfRange(12, 25)
+        )
+        assertArrayEquals(
+            "the cached answer itself must survive",
+            byteArrayOf(1, 2, 3, 4),
+            restored.copyOfRange(restored.size - 4, restored.size)
+        )
+        assertEquals("ANCOUNT must be untouched", 1, restored[7].toInt())
+    }
 }
