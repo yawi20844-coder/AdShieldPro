@@ -44,7 +44,7 @@ class CronetDohClient(context: Context) {
         val result = CompletableFuture<ByteArray>()
         val body = ByteArrayOutputStream()
 
-        val callback = object : UrlRequest.Callback {
+        val callback = object : UrlRequest.Callback() {
             override fun onRedirectReceived(request: UrlRequest, info: UrlResponseInfo, newLocationUrl: String) {
                 // Redirects could move the query to an unvetted host, so refuse them.
                 request.cancel()
