@@ -96,8 +96,8 @@ DNS wire-format suite ............... success
 Assemble debug APK .................. success
 JVM unit tests ...................... success
 Inspect the built APK ............... success
-adshield-pro-debug-apk ...... 17,351,943 bytes
-sha256:05a87d9d78cd116489ed10db466771bc1362011b3a29f5a7c30ece15cd8e4609
+adshield-pro-debug-apk ...... 17,351,945 bytes
+sha256:9118c356398bad28ddab06b93d44015193976d0443029fe3744bbbdcb58872b7
 ```
 
 The SHA-256 above is the artifact digest GitHub recorded, not a locally computed value, so it can be
