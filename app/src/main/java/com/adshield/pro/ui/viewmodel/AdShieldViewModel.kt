@@ -882,10 +882,15 @@ class AdShieldViewModel @Inject constructor(
         viewModelScope.launch {
             val res = repository.restoreConfigurationFromJson(rawJson)
             res.fold(
-                onSuccess = { ruleCount ->
+                onSuccess = { outcome ->
                     upstreamDnsResolver.clearCache()
                     refreshRuleConflicts()
-                    showFeedback("Restored configuration backup ($ruleCount custom rules).")
+                    // Report what actually happened, including anything that was dropped. A bare
+                    // "restored N rules" hid data loss: N could be far below what the file held.
+                    val summary = "Restored ${outcome.restoredRules} custom rules."
+                    val dropped = if (outcome.rejectedRules.isEmpty()) "" else
+                        " ${outcome.rejectedRules.size} rule(s) could not be restored."
+                    showFeedback(summary + dropped)
                 },
                 onFailure = { err ->
                     showFeedback("Restore failed: ${err.message}")

@@ -281,6 +281,25 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
+    /**
+     * Replaces both exception sets atomically (one DataStore write).
+     *
+     * A restore must reproduce the file's state. Calling the per-item toggles could only ever ADD,
+     * so exceptions granted after the backup was taken survived the restore - the user was left
+     * with a state their file never described.
+     */
+    suspend fun replaceExceptionSets(browserSiteExceptions: Set<String>, excludedAppPackages: Set<String>) {
+        val normalizedSites = browserSiteExceptions
+            .map { it.trim().lowercase().removePrefix("www.") }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val normalizedPackages = excludedAppPackages.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        context.adShieldDataStore.edit { prefs ->
+            prefs[Keys.BROWSER_EXCEPTIONS] = normalizedSites
+            prefs[Keys.EXCLUDED_PACKAGES] = normalizedPackages
+        }
+    }
+
     suspend fun updateBrowserPrivacyOptions(
         cosmeticFiltering: Boolean,
         popupBlocking: Boolean,

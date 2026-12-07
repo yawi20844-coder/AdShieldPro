@@ -42,7 +42,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import com.adshield.pro.core.backup.RestorePlan
+import com.adshield.pro.core.backup.RestorePlanner
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -733,13 +742,69 @@ class AdShieldRepository @Inject constructor(
         jsonSerializer.encodeToString(backup)
     }
 
-    suspend fun restoreConfigurationFromJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
+    /**
+     * Applies a configuration backup.
+     *
+     * Order matters and is the whole point: the file is fully validated into a RestorePlan FIRST,
+     * and nothing is deleted until the plan is known to be applicable. The previous version cleared
+     * the rule table before validating, so a backup whose rules were all rejected left the user
+     * with no rules at all.
+     *
+     * Returns the number of rules restored, and the plan's notes so the caller can tell the user
+     * exactly what was dropped instead of showing a bare success count.
+     */
+    suspend fun restoreConfigurationFromJson(rawJson: String): Result<RestoreOutcome> = withContext(Dispatchers.IO) {
         runCatching {
-            val backup = jsonSerializer.decodeFromString<FullConfigurationBackup>(rawJson)
-            prefs.setProtectionMode(backup.protectionMode)
-            filterEngine.updateProtectionMode(backup.protectionMode)
+            val root = runCatching { jsonSerializer.parseToJsonElement(rawJson).jsonObject }
+                .getOrElse { throw IllegalArgumentException("Not a valid backup file: ${it.message}") }
 
-            val validEntities = backup.customRules.mapNotNull { rule ->
+            val incomingRules: List<RestorePlan.RuleInput?> =
+                (root["customRules"] as? JsonArray)?.map { element ->
+                    val obj = element as? JsonObject ?: return@map null
+                    val raw = obj["rawPattern"]?.jsonPrimitive?.contentOrNull ?: return@map null
+                    if (raw.isBlank()) return@map null
+                    RestorePlan.RuleInput(
+                        rawPattern = raw,
+                        ruleType = obj["ruleType"]?.jsonPrimitive?.contentOrNull,
+                        matchType = obj["matchType"]?.jsonPrimitive?.contentOrNull,
+                        comment = obj["comment"]?.jsonPrimitive?.contentOrNull,
+                        isEnabled = obj["isEnabled"]?.jsonPrimitive?.booleanOrNull ?: true
+                    )
+                } ?: emptyList()
+
+            fun readSet(key: String): Set<String> =
+                (root[key] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet() ?: emptySet()
+
+            val plan = RestorePlanner.plan(
+                incoming = RestorePlanner.Incoming(
+                    version = root["version"]?.jsonPrimitive?.intOrNull,
+                    rules = incomingRules,
+                    rulesArrayPresent = root.containsKey("customRules"),
+                    protectionMode = root["protectionMode"]?.jsonPrimitive?.contentOrNull,
+                    browserSiteExceptions = readSet("browserSiteExceptions"),
+                    excludedAppPackages = readSet("excludedAppPackages")
+                ),
+                validateRule = { rule ->
+                    filterEngine.validateAndParseRuleInput(
+                        rawInput = rule.rawPattern,
+                        explicitType = rule.ruleType,
+                        explicitMatchType = rule.matchType,
+                        comment = rule.comment
+                    ).isSuccess
+                },
+                presentProtectionModes = ProtectionMode.entries.map { it.name }.toSet()
+            )
+
+            if (!plan.applicable) {
+                // Nothing has been touched at this point - by design.
+                throw IllegalArgumentException(plan.fatalReason ?: "Backup rejected")
+            }
+
+            val mode = ProtectionMode.valueOf(plan.protectionMode!!)
+            prefs.setProtectionMode(mode)
+            filterEngine.updateProtectionMode(mode)
+
+            val validEntities = plan.validRules.mapNotNull { rule ->
                 filterEngine.validateAndParseRuleInput(
                     rawInput = rule.rawPattern,
                     explicitType = rule.ruleType,
@@ -752,15 +817,19 @@ class AdShieldRepository @Inject constructor(
             dao.insertCustomRules(validEntities)
             syncCustomRulesToEngine()
 
-            for (site in backup.browserSiteExceptions) {
-                prefs.toggleBrowserSiteException(site, true)
-            }
-            for (pkg in backup.excludedAppPackages) {
-                prefs.toggleExcludedAppPackage(pkg, true)
-            }
-            validEntities.size
+            // Replace, not merge: the restored state must be the file's state.
+            prefs.replaceExceptionSets(plan.browserSiteExceptions, plan.excludedAppPackages)
+
+            RestoreOutcome(restoredRules = validEntities.size, notes = plan.notes, rejectedRules = plan.rejectedRules)
         }
     }
+
+    /** Result of a restore, including everything the user must be told. */
+    data class RestoreOutcome(
+        val restoredRules: Int,
+        val notes: List<String>,
+        val rejectedRules: List<String>
+    )
 
     // --- Installed Apps & Per-App VPN Exclusions ---
 
