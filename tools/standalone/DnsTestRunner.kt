@@ -4,7 +4,9 @@ package com.adshield.pro.dns
 fun main() {
     val classNames = listOf(
         "com.adshield.pro.dns.DnsPacketWiringTest",
-        "com.adshield.pro.dns.CnameChainExtractorTest"
+        "com.adshield.pro.dns.CnameChainExtractorTest",
+        "com.adshield.pro.dns.Edns0Test",
+        "com.adshield.pro.dns.DnssecObservationTest"
     )
     var passed = 0
     val failures = mutableListOf<String>()

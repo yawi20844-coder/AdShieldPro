@@ -79,6 +79,11 @@ data class IntelligenceUiState(
     val cloakingObservations: Long = 0,
     /** Most recent such chain, if any, as "alias -> alias". Null until one is seen. */
     val lastCloakingChain: String? = null,
+    /** Answers that arrived carrying DNSSEC records. OBSERVATION, not verification. */
+    val dnssecBearingAnswers: Long = 0,
+    val edns0Active: Boolean = true,
+    /** True once an upstream answered NOTIMP to an OPT-bearing query and we fell back. */
+    val upstreamRejectedEdns: Boolean = false,
     val trustedNames: Int = 0,
     val revokedNames: Int = 0,
     val trustCandidates: Int = 0,
@@ -435,6 +440,37 @@ fun IntelligenceScreen(
                     )
                     Text(
                         text = state.lastCloakingChain ?: "Nothing to report — this is not evidence of safety.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // ---- EDNS0 / DNSSEC observation --------------------------------------
+        item {
+            IntelligenceCard(
+                icon = Icons.Default.Shield,
+                tint = CyberCyan,
+                title = "Modern DNS transport (EDNS0)",
+                subtitle = "Advertises a 1232-byte payload and asks upstreams for DNSSEC records. " +
+                    "Without this, large legitimate answers are truncated and signature data is " +
+                    "never returned at all."
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = when {
+                            !state.edns0Active -> "EDNS0 disabled"
+                            state.upstreamRejectedEdns -> "EDNS0 active — upstream refused it once, plain retry used"
+                            else -> "EDNS0 active"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (state.edns0Active) EmeraldGlow else WarningAmber
+                    )
+                    Text(
+                        text = "${state.dnssecBearingAnswers} answer(s) arrived with DNSSEC records. " +
+                            "This is observation only — signatures are NOT cryptographically verified here.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -349,6 +349,58 @@ object DnsPacketCodec {
         val expectedCasePattern: String
     )
 
+    // DNSSEC record types (RFC 4034 / 5155).
+    private const val TYPE_RRSIG = 46
+    private const val TYPE_DNSKEY = 48
+    private const val TYPE_NSEC = 47
+    private const val TYPE_NSEC3 = 50
+    private const val TYPE_DS = 43
+
+    /**
+     * True when the answer contains DNSSEC records (RRSIG/DNSKEY/NSEC/NSEC3/DS).
+     *
+     * This is **observation, not validation**. It proves the upstream sent signature data when we
+     * asked for it (DO bit), which lets the UI say something true: "this answer arrived with a
+     * signature" is not the same claim as "this answer's signature was verified". Local cryptographic
+     * validation would need a trust anchor, key rollover handling and a validator that walks from the
+     * root; none of that exists here, and pretending otherwise would be exactly the kind of
+     * fabricated assurance Parts 31/32/42 forbid.
+     */
+    fun answerCarriesDnssecRecords(response: ByteArray): Boolean {
+        if (response.size < 12) return false
+        val qdCount = u16At(response, 4)
+        val anCount = u16At(response, 6)
+        val nsCount = u16At(response, 8)
+        if (anCount == 0 && nsCount == 0) return false
+
+        var pos = 12
+        repeat(qdCount) {
+            val q = readNameAt(response, pos) ?: return false
+            pos = q.nextOffset + 4
+            if (pos > response.size) return false
+        }
+        repeat(anCount + nsCount) {
+            val owner = readNameAt(response, pos) ?: return false
+            var p = owner.nextOffset
+            if (p + 10 > response.size) return false
+            val type = u16At(response, p)
+            val rdLen = u16At(response, p + 8)
+            // The record must be COMPLETE before its type can be trusted: a packet whose RDLENGTH
+            // runs past the end is malformed, and reporting "signed" from a half-record would be
+            // exactly the kind of unfounded assurance this method exists to avoid.
+            p += 10 + rdLen
+            if (p > response.size) return false
+            if (type == TYPE_RRSIG || type == TYPE_DNSKEY || type == TYPE_NSEC ||
+                type == TYPE_NSEC3 || type == TYPE_DS
+            ) return true
+            pos = p
+        }
+        return false
+    }
+
+    private fun u16At(data: ByteArray, offset: Int): Int =
+        ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
+
     /**
      * Extracts a conservative cache TTL (in seconds) from an upstream DNS response, clamped to [15, 1800].
      *

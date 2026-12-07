@@ -213,6 +213,9 @@ class AdShieldViewModel @Inject constructor(
             validationActive = upstreamDnsResolver.validateUpstreamAnswers,
             qnameCaseRandomisationActive = upstreamDnsResolver.useQnameCaseRandomisation,
             cloakingObservations = upstreamDnsResolver.cloakingObservationCount(),
+            dnssecBearingAnswers = upstreamDnsResolver.dnssecBearingAnswerCount(),
+            edns0Active = upstreamDnsResolver.useEdns0,
+            upstreamRejectedEdns = upstreamDnsResolver.lastUpstreamRejectedEdns,
             lastCloakingChain = upstreamDnsResolver.lastCloakingObservation?.let { obs ->
                 obs.chain.joinToString(" -> ")
             }

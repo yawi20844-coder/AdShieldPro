@@ -78,6 +78,24 @@ class UpstreamDnsResolver @Inject constructor() {
     /** Seeded per process; java.util.Random is thread-safe and cheap enough for per-query use. */
     private val rng = java.util.Random()
 
+    /**
+     * Whether queries advertise EDNS0 (a 1232-byte payload and the DNSSEC OK bit).
+     *
+     * On by default. A resolver that answers NOTIMP is detected and the query is retried plain, so
+     * enabling this can never make a domain un-resolvable - only faster and more informative.
+     */
+    @Volatile
+    var useEdns0: Boolean = true
+
+    /** True once an upstream has answered NOTIMP to an OPT-bearing query. Diagnostics only. */
+    @Volatile
+    var lastUpstreamRejectedEdns: Boolean = false
+        private set
+
+    /** Answers that actually carried DNSSEC records (observation, NOT validation). */
+    private val dnssecBearingAnswers = java.util.concurrent.atomic.AtomicLong(0)
+    fun dnssecBearingAnswerCount(): Long = dnssecBearingAnswers.get()
+
     /** Most recent cloaking observation, or null. Read by the intelligence layer; never blocks DNS. */
     @Volatile
     var lastCloakingObservation: com.adshield.pro.core.intel.CnameAnalyzer.ChainObservation? = null
@@ -232,7 +250,13 @@ class UpstreamDnsResolver @Inject constructor() {
                 DnsPacketCodec.randomiseQnameCase(query.rawPayload) { rng.nextBoolean() }
             }.getOrNull()
         } else null
-        val wireQuery = queryCase?.randomisedQuery ?: query.rawPayload
+        val plainWireQuery = queryCase?.randomisedQuery ?: query.rawPayload
+        // 1c. EDNS0: advertise a real payload size and ask for DNSSEC records. Without this an
+        //     upstream must assume the 512-byte floor, truncating legitimate large answers and
+        //     hiding every RRSIG from us. Falls back to the plain packet if it cannot be extended.
+        val wireQuery = if (useEdns0) {
+            Edns0.addOptToQuery(plainWireQuery) ?: plainWireQuery
+        } else plainWireQuery
         var caseMismatch = false
 
         // 2. Use only the protocol selected by the user. Encrypted DNS must never silently
@@ -264,6 +288,32 @@ class UpstreamDnsResolver @Inject constructor() {
             }
         }
 
+        // 2c. Fallback: a resolver that does not implement EDNS answers NOTIMP (4). Retry once with
+        //     the plain packet and remember that this upstream is old, rather than failing the query
+        //     or serving a bogus failure.
+        var effectiveResponse = responseBytes
+        if (useEdns0 && wireQuery !== plainWireQuery && !protocolUsed.startsWith("SERVFAIL")) {
+            val notImp = runCatching { Edns0.upstreamRejectedEdns(effectiveResponse) }.getOrDefault(false)
+            if (notImp) {
+                lastUpstreamRejectedEdns = true
+                val retry = runCatching {
+                    when (config.protocol) {
+                        DnsProtocol.DOH -> queryDoh(plainWireQuery, config.activeDohUrl)
+                        DnsProtocol.DOT -> queryDot(plainWireQuery, config)
+                        DnsProtocol.UDP_TCP -> queryUdpOrTcp(query, config, plainWireQuery)
+                    }
+                }.getOrNull()
+                if (retry != null) effectiveResponse = retry
+            } else {
+                // Observation only: count answers that actually carry signatures.
+                runCatching {
+                    if (DnsPacketCodec.answerCarriesDnssecRecords(effectiveResponse)) {
+                        dnssecBearingAnswers.incrementAndGet()
+                    }
+                }
+            }
+        }
+
         val latency = (System.currentTimeMillis() - startMs).toInt().coerceAtLeast(1)
 
         // 3. Validate the upstream answer before it is trusted, cached or forwarded.
@@ -271,7 +321,7 @@ class UpstreamDnsResolver @Inject constructor() {
         //    answer inside is internally consistent or belongs to the question we asked. A
         //    misbehaving resolver, a hostile network position that terminates TLS elsewhere, or
         //    simple corruption all produce structurally invalid answers that must not be cached.
-        var body = responseBytes
+        var body = effectiveResponse
         var usedProtocol = protocolUsed
         var validation = AnswerValidation.ANSWER_VALIDATION_UNAVAILABLE
         var validationDetail = ""
