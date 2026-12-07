@@ -324,10 +324,10 @@ class AdShieldRepository @Inject constructor(
 
         // EV-009: attribute this endpoint to the app's current version. A version change
         // starts a drift watch (writes happen only on change, so this stays cheap).
-        val attributedPackage = appPackageName?.takeIf { it.isNotBlank() }
-        if (attributedPackage != null && appVersionCode != null) {
+        val driftPackage = appPackageName?.takeIf { it.isNotBlank() }
+        if (driftPackage != null && appVersionCode != null) {
             prefs.recordAppEndpoint(
-                packageName = attributedPackage,
+                packageName = driftPackage,
                 appName = appName?.takeIf { it.isNotBlank() } ?: "Unattributed",
                 appVersionCode = appVersionCode,
                 host = domain,
