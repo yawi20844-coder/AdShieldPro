@@ -1,30 +1,25 @@
-# Attach a signed release APK (staged on a git tag) to a GitHub Release.
+# Attach a signed release APK to a GitHub Release — the last leg of the release
+# pipeline (see docs/GITHUB_UPDATES.md):
 #
-# This is the last leg of the release pipeline (see docs/GITHUB_UPDATES.md):
-# CI stages the unsigned APK on tag apk-staging-unsigned -> the operator signs
-# it locally with the release key and stages it on apk-staging-signed -> THIS
-# workflow uploads it as the release asset, because only GitHub runners can
-# reach uploads.github.com.
+#   1. android-build stages the unsigned APK on tag `apk-staging-unsigned`.
+#   2. The operator signs it locally (tools/sign-apk.mjs, release key) and
+#      stages the signed APK TOGETHER WITH THIS FILE on a tag named
+#      `apk-staging-signed-vX.Y.Z`.
+#   3. Pushing that tag runs THIS workflow (GitHub reads workflow files from
+#      the tagged tree), which uploads the APK as the release asset — only
+#      GitHub runners can reach uploads.github.com.
 #
-# The release itself is created beforehand (gh release create vX.Y.Z --notes)
-# with the version log in the notes.
+# The release itself (tag vX.Y.Z + notes) is created beforehand with
+# `gh release create vX.Y.Z --notes-file ...`.
+#
+# The release tag is parsed from the staging tag name:
+#   apk-staging-signed-v2.2.6  ->  release v2.2.6
 name: apk-publish
 
 on:
-  workflow_dispatch:
-    inputs:
-      staging_tag:
-        description: "Tag holding the signed APK"
-        required: true
-        default: "apk-staging-signed"
-      release_tag:
-        description: "Existing GitHub Release tag to attach the asset to"
-        required: true
-        default: "v2.2.6"
-      asset_name:
-        description: "Asset file name (must end in .apk for the in-app updater)"
-        required: true
-        default: "AdShieldPro-2.2.6.apk"
+  push:
+    tags:
+      - "apk-staging-signed-v*"
 
 permissions:
   contents: write
@@ -36,27 +31,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.staging_tag }}
           fetch-depth: 1
 
       - name: Upload signed APK to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          STAGING_TAG: ${{ inputs.staging_tag }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          ASSET_NAME: ${{ inputs.asset_name }}
         run: |
           set -e
+          RELEASE_TAG="${GITHUB_REF_NAME#apk-staging-signed-}"
           APK=$(find . -name '*.apk' -not -path './.git/*' | head -1)
           if [ -z "$APK" ]; then
-            echo "::error title=No APK::tag $STAGING_TAG contains no .apk file"
+            echo "::error title=No APK::tag $GITHUB_REF_NAME contains no .apk file"
             exit 1
           fi
-          cp "$APK" "$ASSET_NAME"
+          ASSET_NAME=$(basename "$APK")
+          case "$ASSET_NAME" in
+            *.apk) ;;
+            *) echo "::error title=Bad asset name::$ASSET_NAME must end in .apk"; exit 1 ;;
+          esac
           echo "Uploading $ASSET_NAME ($(stat -c%s "$ASSET_NAME") bytes) to release $RELEASE_TAG"
           echo "sha256: $(sha256sum "$ASSET_NAME" | cut -d' ' -f1)"
           gh release upload "$RELEASE_TAG" "$ASSET_NAME" --clobber --repo "$GITHUB_REPOSITORY"
-          echo "## apk-publish" >> "$GITHUB_STEP_SUMMARY"
-          echo "- asset: $ASSET_NAME" >> "$GITHUB_STEP_SUMMARY"
-          echo "- sha256: $(sha256sum "$ASSET_NAME" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- release: $RELEASE_TAG (from staging tag $STAGING_TAG)" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## apk-publish"
+            echo "- asset: $ASSET_NAME"
+            echo "- sha256: $(sha256sum "$ASSET_NAME" | cut -d' ' -f1)"
+            echo "- release: $RELEASE_TAG"
+          } >> "$GITHUB_STEP_SUMMARY"

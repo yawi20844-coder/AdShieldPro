@@ -228,3 +228,101 @@ a dangling numbered comment in `TyposquatEngine`; duplicate `mapOf` keys in `Hom
 **Added:** none (no new modules this cycle).
 **Dependency changes:** none.
 **Build / APK status:** no APK produced, no release performed.
+
+---
+
+# Report #3 (2026-12-07): APK release — v2.2.6 published
+
+## 1. Task and outcome
+
+Task: *"Publish it APK ef there's problem fix it before publish big bugs fix it."*
+
+**Outcome: GitHub Release v2.2.6 is published** with one signed APK asset
+(`AdShieldPro-2.2.6.apk`, 3,637,530 bytes, SHA-256
+`21ebadb9ca48a52d8bcc0c66ba7991e2602ebdcba6e600a132daca4a86d5c06f` — the same value
+GitHub reports as the asset `digest`, which the in-app updater verifies).
+URL: `https://github.com/yawi20844-coder/AdShieldPro/releases/download/v2.2.6/AdShieldPro-2.2.6.apk`.
+All problems and big bugs below were fixed BEFORE publishing.
+
+## 2. Big bugs fixed before publishing
+
+### 2.1 Two work streams merged (the release needed both)
+
+The repository contained a second, parallel work stream (`arena/34554a13-adshieldpro`,
+15 post-Generation-1 commits: two bug hunts, a DNS engine line, an Android CI line).
+It was merged into this branch (conflict resolution: their implementations won where
+both sides fixed the same code — theirs were pinned by dedicated test classes and were
+more comprehensive; Report #2 was preserved).
+
+Big bugs that line contributes to this release (each with tests):
+
+| Severity | Defect |
+|---|---|
+| **Critical** | `gradle.properties` carried `-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT` — every non-Windows build died before compiling a line; the project was unbuildable anywhere but one machine |
+| **High** | DNS cache: a shorter-TTL second answer overwrote a better cached entry (cache poisoning of good entries) |
+| **High** | TTL taken from the first answer record only (a CNAME TTL pinned stale addresses for hours) |
+| **High** | DoT: the server hostname was not verified during the TLS handshake |
+| **Medium** | UDP spoofing: no QNAME 0x20 case randomisation (only a 16-bit txn id) |
+| **Medium** | SERVFAIL/REFUSED/FORMERR were cacheable (a transient failure could blackhole a domain) |
+| **Medium** | A security switch lied (answer-validation toggle never persisted; UI showed OFF while the resolver ran ON) |
+| **High** | `MainActivity`/`HomeScreen` compile errors — the entire UI had never compiled |
+| **High** | `gradlew` committed non-executable (CI exit 126) |
+
+### 2.2 Four defects that survived BOTH suites (found by re-auditing the merge)
+
+| Severity | Defect | Regression test |
+|---|---|---|
+| **High** | `DnsResponseValidator` ancestry check was a bare `endsWith`: an answer owned by `e.com` was accepted for `www.example.com` — the forged-answer shape | `dnsValidator_ancestryChecksRespectLabelBoundaries` |
+| **Medium** | `ThreatEngine`: a host with beacon leads still received a "No adverse signal" contradiction | `threatEngine_anomalyLeadsAreNeverContradictedByNoAdverseSignal` |
+| **Medium** | `AgentRuntime`: the health label claimed "isolated" at 3 failures (isolation starts at 5); the wall-clock budget existed but was never measured | `coordinator_timeBudgetIsFlaggedAndHealthLabelMatchesIsolation` |
+| **Medium** | `UrlInspector`: a brand inside the registrable label (`thebpi.com` for `bpi`) matched but the finding was swallowed whenever the subdomain was blank; duplicate `bpi` brand entry | `urlInspector_brandInRegistrableLabelIsReportedWithoutSubdomains` |
+
+### 2.3 Publish-blocking defect
+
+`GITHUB_UPDATE_REPOSITORY`'s fallback pointed at `hillman3948-cyber/AdShieldPro` —
+the in-app updater would have queried the wrong repository. Corrected to
+`yawi20844-coder/AdShieldPro`.
+
+## 3. Release engineering
+
+- `versionCode 20206` / `versionName 2.2.6` (the in-app updater maps tag `vX.Y.Z` to
+  `X*10000+Y*100+Z`; verified against the built manifest: package `com.adshield.pro`,
+  20206 / 2.2.6, minSdk 29, targetSdk 36 — parsed from the signed APK with pyaxmlparser).
+- The `android-build` CI workflow compiles every source, runs the JVM unit tests and
+  assembles the release APK (R8 + resource shrinking). GitHub Actions secrets are not
+  writable from this environment (HTTP 403), so CI produces `app-release-unsigned.apk`.
+- The APK is signed **locally** with the operator key (`tools/sign-apk.mjs`,
+  pure-JS JAR v1 + APK v2 + v3; verified afterwards with `apksigtool`: `v2 verified`,
+  `v3 verified`). First release keystore: RSA-4096 / SHA-256, 10 000 days, in
+  `signing/` (gitignored). **The operator must back up `signing/`** — every future
+  release must be signed with the same key or Android will refuse the update.
+  (The JS keystore reader requires store password == key password.)
+- Transport: this sandbox cannot reach Actions artifact storage or `uploads.github.com`;
+  the unsigned APK travels to the signer over a git tag (`apk-staging-unsigned`), and the
+  signed APK travels back on `apk-staging-signed-v2.2.6`, whose push triggers the
+  `apk-publish` workflow (from the tagged tree) to attach the asset to the release.
+  Staging tags were deleted after publishing; `v2.2.6` points at the built commit.
+
+## 4. Verification and honest status
+
+| Claim | Status |
+|---|---|
+| Standalone suite green | **TRUE — `SUMMARY passed=336 failed=0` (both work streams + the 4 new regression tests)** |
+| DNS wire suite green | **TRUE — 12/12 (run in CI on this merge)** |
+| Full Android build + JVM unit tests | **TRUE — CI run 47831276454 green (compile, testDebugUnitTest, assembleRelease with R8)** |
+| Release APK signature valid | **TRUE — apksigtool: v2 verified, v3 verified** |
+| Release APK identity correct | **TRUE — manifest parsed from the signed APK: com.adshield.pro 2.2.6 (20206)** |
+| Release matches the updater's rules | **TRUE — tag `v2.2.6` → code 20206 == built versionCode; one `.apk` asset; download URL is `https://github.com/.../releases/download/...`; asset `digest` == published SHA-256** |
+| R8-minified release APK runtime behaviour | **NOT MEASURED ON A DEVICE** — proguard rules run in the build and unit tests pass against non-minified code, but no emulator/device was available |
+| Keystore durability | **OPERATOR ACTION REQUIRED** — back up `signing/`; it is deliberately not in git |
+
+## 5. Files changed this cycle
+
+**Modified:** `app/build.gradle.kts` (version, updater repo fallback, honest partial/absent
+signing handling), `.github/workflows/{android-build,core-verification}.yml`,
+`core/{dns/DnsResponseValidator,intel/ThreatEngine,intel/UrlInspector,agents/AgentRuntime}.kt`,
+`app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt`,
+`docs/{GITHUB_UPDATES,BUILD_AND_SIGNING_GUIDE}.md`, `docs/verification/CORE_TEST_RUN.md`,
+plus the merge commit (43 files from the parallel work stream).
+**Added:** `.github/workflows/apk-publish.yml`, `tools/{sign-apk.mjs,package.json}`.
+**Release:** `v2.2.6` with `AdShieldPro-2.2.6.apk`.
