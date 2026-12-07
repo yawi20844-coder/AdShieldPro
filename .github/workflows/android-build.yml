@@ -109,8 +109,9 @@ jobs:
           {
             echo "## Built APK"
             echo '```'
-            ls -la app/build/outputs/apk/debug/ || echo "no debug output dir"
-            APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
+            echo "--- apk tree ---"
+            find app/build/outputs -name '*.apk' -exec ls -la {} \; || echo "no apk anywhere"
+            APK=$(find app/build/outputs -name '*.apk' | head -1)
             if [ -n "$APK" ]; then
               echo "APK: $APK"
               echo "size: $(stat -c%s "$APK") bytes"
@@ -131,7 +132,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: adshield-pro-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/**/*.apk
+            app/build/outputs/**/*.apk
           if-no-files-found: error
           retention-days: 30
           overwrite: true
