@@ -294,6 +294,29 @@ class AdShieldRepository @Inject constructor(
             ))
         }
 
+        // 1. Update live session state
+        _vpnRuntimeState.update { state ->
+            val newTotal = state.sessionTotalQueries + 1
+            val newBlocked = state.sessionBlockedQueries + if (isBlocked) 1 else 0
+            val newAllowed = state.sessionAllowedQueries + if (isBlocked) 0 else 1
+            val newCached = state.sessionCachedQueries + if (fromCache) 1 else 0
+            val newAvgLatency = if (state.sessionTotalQueries == 0L) {
+                latencyMs
+            } else {
+                ((state.averageLatencyMs * 7) + latencyMs) / 8
+            }
+            state.copy(
+                sessionTotalQueries = newTotal,
+                sessionBlockedQueries = newBlocked,
+                sessionAllowedQueries = newAllowed,
+                sessionCachedQueries = newCached,
+                averageLatencyMs = newAvgLatency
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        val epochDay = now / MILLIS_PER_DAY
+
         // 0. Persist the per-app tally, so "which app shows me ads" survives a service restart.
         //    Only for attributed traffic: counting the "unattributed" bucket as an app would put a
         //    fake entry at the top of the list whenever attribution failed.
@@ -327,28 +350,6 @@ class AdShieldRepository @Inject constructor(
             }
         }
 
-        // 1. Update live session state
-        _vpnRuntimeState.update { state ->
-            val newTotal = state.sessionTotalQueries + 1
-            val newBlocked = state.sessionBlockedQueries + if (isBlocked) 1 else 0
-            val newAllowed = state.sessionAllowedQueries + if (isBlocked) 0 else 1
-            val newCached = state.sessionCachedQueries + if (fromCache) 1 else 0
-            val newAvgLatency = if (state.sessionTotalQueries == 0L) {
-                latencyMs
-            } else {
-                ((state.averageLatencyMs * 7) + latencyMs) / 8
-            }
-            state.copy(
-                sessionTotalQueries = newTotal,
-                sessionBlockedQueries = newBlocked,
-                sessionAllowedQueries = newAllowed,
-                sessionCachedQueries = newCached,
-                averageLatencyMs = newAvgLatency
-            )
-        }
-
-        val now = System.currentTimeMillis()
-        val epochDay = now / MILLIS_PER_DAY
 
         // 2. Update persistent daily aggregate counter
         statsMutex.withLock {
