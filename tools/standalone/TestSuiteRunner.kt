@@ -36,7 +36,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.TyposquatEngineTest",
             "com.adshield.pro.core.UrlInspectorTest",
             "com.adshield.pro.core.DnsAnomalyDetectorTest",
-            "com.adshield.pro.core.ThreatEngineActionTest"
+            "com.adshield.pro.core.ThreatEngineActionTest",
+            "com.adshield.pro.core.CnameAnalyzerTest"
         )
     }
 
