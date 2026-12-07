@@ -494,16 +494,26 @@ object DeterministicActionGate {
         if (band != com.adshield.pro.core.evidence.ConfidenceBand.HIGH &&
             band != com.adshield.pro.core.evidence.ConfidenceBand.CRITICAL
         ) return null
-        val independent = finding.evidence.count {
-            it.polarity == com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS &&
-                it.kind != com.adshield.pro.core.evidence.EvidenceKind.HYPOTHESIS
-        }
+        // "Independent" means distinct source families, not a record count. Counting records let
+        // one feed listing a domain twice satisfy the gate on its own: two SUPPORTS records from
+        // BUNDLED_CURATED_FEED produced support=2 and an authorized auto-block, which is exactly
+        // the single-source over-claim this gate exists to prevent. A source that repeats itself
+        // has still only made one claim.
+        val independentSources = finding.evidence
+            .filter {
+                it.polarity == com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS &&
+                    it.kind != com.adshield.pro.core.evidence.EvidenceKind.HYPOTHESIS
+            }
+            .map { it.source }
+            .distinct()
+        val independent = independentSources.size
         if (independent < 2) return null
         val contradiction = com.adshield.pro.core.evidence.EvidenceMath.contradictMass(finding.evidence)
         if (contradiction > MAX_CONTRADICTION_FOR_AUTO_ACTION) return null
         return AgentCoordinator.AuthorizedAction(
             finding = finding,
-            reason = "Gate passed: band=${band.label}, support=$independent, contradiction=" +
+            reason = "Gate passed: band=${band.label}, independentSources=$independent " +
+                "(${independentSources.joinToString { it.id }}), contradiction=" +
                 "${(contradiction * 100).toInt()}%, agent=${spec.id.codename}"
         )
     }
