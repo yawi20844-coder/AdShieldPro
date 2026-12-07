@@ -288,28 +288,34 @@ class UpstreamDnsResolver @Inject constructor() {
             }
         }
 
-        // 2c. Fallback: a resolver that does not implement EDNS answers NOTIMP (4). Retry once with
-        //     the plain packet and remember that this upstream is old, rather than failing the query
-        //     or serving a bogus failure.
+        // 2c. EDNS fallback, done as a SINGLE retry with the SAME protocol.
+        //     A resolver that does not implement EDNS answers NOTIMP (4). Retrying plain is correct;
+        //     switching protocol would be a silent downgrade, so the protocol is never changed here.
+        //     The retry is deliberately placed BEFORE validation so its bytes are validated exactly
+        //     like the first answer - the earlier version swapped bytes afterwards and would have
+        //     accepted an unvalidated response.
         var effectiveResponse = responseBytes
+        var usedEdnsPlainRetry = false
         if (useEdns0 && wireQuery !== plainWireQuery && !protocolUsed.startsWith("SERVFAIL")) {
             val notImp = runCatching { Edns0.upstreamRejectedEdns(effectiveResponse) }.getOrDefault(false)
             if (notImp) {
                 lastUpstreamRejectedEdns = true
-                val retry = runCatching {
-                    when (config.protocol) {
-                        DnsProtocol.DOH -> queryDoh(plainWireQuery, config.activeDohUrl)
-                        DnsProtocol.DOT -> queryDot(plainWireQuery, config)
-                        DnsProtocol.UDP_TCP -> queryUdpOrTcp(query, config, plainWireQuery)
-                    }
-                }.getOrNull()
-                if (retry != null) effectiveResponse = retry
-            } else {
-                // Observation only: count answers that actually carry signatures.
-                runCatching {
-                    if (DnsPacketCodec.answerCarriesDnssecRecords(effectiveResponse)) {
-                        dnssecBearingAnswers.incrementAndGet()
-                    }
+                // One helper, keyed on the configured protocol, so no branch here can pick a
+                // different transport: the retry is structurally incapable of downgrading.
+                val retry = runCatching { queryWithConfiguredProtocol(query, config, plainWireQuery) }.getOrNull()
+                if (retry != null) {
+                    effectiveResponse = retry
+                    usedEdnsPlainRetry = true
+                }
+            }
+        }
+
+        // Observation only: count answers that actually carry signatures. Done after any EDNS retry
+        // so the counted bytes are the ones that will be served.
+        if (!protocolUsed.startsWith("SERVFAIL")) {
+            runCatching {
+                if (DnsPacketCodec.answerCarriesDnssecRecords(effectiveResponse)) {
+                    dnssecBearingAnswers.incrementAndGet()
                 }
             }
         }
@@ -322,7 +328,7 @@ class UpstreamDnsResolver @Inject constructor() {
         //    misbehaving resolver, a hostile network position that terminates TLS elsewhere, or
         //    simple corruption all produce structurally invalid answers that must not be cached.
         var body = effectiveResponse
-        var usedProtocol = protocolUsed
+        var usedProtocol = if (usedEdnsPlainRetry) "$protocolUsed (plain retry, EDNS refused)" else protocolUsed
         var validation = AnswerValidation.ANSWER_VALIDATION_UNAVAILABLE
         var validationDetail = ""
         val servFail = protocolUsed.startsWith("SERVFAIL")
@@ -434,6 +440,23 @@ class UpstreamDnsResolver @Inject constructor() {
             validation = validation,
             validationDetail = validationDetail
         )
+    }
+
+    /**
+     * Sends [wireQuery] over exactly the transport the user selected.
+     *
+     * Every retry path must go through here. Keeping the transport choice in one place is what makes
+     * "encrypted DNS never silently downgrades to plaintext" a property of the structure rather than
+     * a promise in a comment: no caller can reach the UDP path while configured for DoH or DoT.
+     */
+    private fun queryWithConfiguredProtocol(
+        query: DnsPacketCodec.ParsedDnsQuery,
+        config: DnsResolverConfig,
+        wireQuery: ByteArray
+    ): ByteArray = when (config.protocol) {
+        DnsProtocol.DOH -> queryDoh(wireQuery, config.activeDohUrl)
+        DnsProtocol.DOT -> queryDot(wireQuery, config)
+        DnsProtocol.UDP_TCP -> queryUdpOrTcp(query, config, wireQuery)
     }
 
     /**
