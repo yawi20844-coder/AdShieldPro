@@ -236,12 +236,12 @@ class UserPreferencesRepository @Inject constructor(
 
     /** Persists the answer-validation switch so the UI never misreports it after a restart. */
     suspend fun setAnswerValidationEnabled(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[Keys.ANSWER_VALIDATION] = enabled }
+        context.adShieldDataStore.edit { prefs -> prefs[Keys.ANSWER_VALIDATION] = enabled }
     }
 
     /** Persists the 0x20 QNAME randomisation switch. */
     suspend fun setQnameCaseRandomisationEnabled(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[Keys.QNAME_0X20] = enabled }
+        context.adShieldDataStore.edit { prefs -> prefs[Keys.QNAME_0X20] = enabled }
     }
 
     suspend fun setDetailedDnsLogging(enabled: Boolean) {

@@ -123,6 +123,7 @@ private fun riskCaption(state: IntelligenceUiState): String =
 fun IntelligenceScreen(
     state: IntelligenceUiState,
     onToggleValidation: (Boolean) -> Unit,
+    onToggleQnameCase: (Boolean) -> Unit,
     onRunAnalysis: () -> Unit,
     onExportReceipts: () -> Unit
 ) {
