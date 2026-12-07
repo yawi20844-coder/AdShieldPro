@@ -84,6 +84,8 @@ object DetectionMetrics {
         if (samples.size < MIN_SAMPLES_FOR_RATE) {
             notes.add("Sample size ${samples.size} < $MIN_SAMPLES_FOR_RATE: rates shown are unstable and must not be quoted as accuracy.")
         }
+        // A rate is only meaningful when its denominator exists. Precision needs predicted
+        // positives, recall needs real positives, specificity/FPR need real negatives.
         val precision = if (tp + fp > 0) tp.toDouble() / (tp + fp) else null
         val recall = if (tp + fn > 0) tp.toDouble() / (tp + fn) else null
         val specificity = if (tn + fp > 0) tn.toDouble() / (tn + fp) else null
@@ -92,12 +94,34 @@ object DetectionMetrics {
         } else null
         val fpr = if (tn + fp > 0) fp.toDouble() / (tn + fp) else null
         val fnr = if (tp + fn > 0) fn.toDouble() / (tp + fn) else null
-        val accuracy = if (samples.isNotEmpty()) (tp + tn).toDouble() / samples.size else null
-        if (samples.any { it.label } && samples.none { !it.label }) {
-            notes.add("Dataset contains only positive samples: precision/FPR cannot be computed honestly.")
+
+        // A one-class dataset cannot support any accuracy claim. With only positives, "accuracy"
+        // is just the flag rate: predicting everything positive scores 100% while detecting
+        // nothing, which is trivially gameable and is exactly the number a calibration report
+        // must never hand over. The previous code reported accuracy = 1.0 AND the note saying
+        // precision/FPR "cannot be computed honestly" in the same object, so a caller reading the
+        // structured field rather than the prose got the misleading value. Accuracy is now null
+        // on a single-class dataset, and precision/recall/specificity are nulled too when their
+        // class is absent rather than computed from a vacuous denominator.
+        val hasPositives = samples.any { it.label }
+        val hasNegatives = samples.any { !it.label }
+        val singleClass = !(hasPositives && hasNegatives) && samples.isNotEmpty()
+        val accuracy = if (samples.isNotEmpty() && !singleClass) {
+            (tp + tn).toDouble() / samples.size
+        } else null
+        if (hasPositives && !hasNegatives) {
+            notes.add(
+                "Dataset contains only positive samples: precision/FPR cannot be computed honestly, " +
+                    "and accuracy is withheld because a one-class dataset scores 100% for a detector " +
+                    "that flags everything."
+            )
         }
-        if (samples.any { !it.label } && samples.none { it.label }) {
-            notes.add("Dataset contains only negative samples: recall/FNR cannot be computed honestly.")
+        if (!hasPositives && hasNegatives) {
+            notes.add(
+                "Dataset contains only negative samples: recall/FNR cannot be computed honestly, " +
+                    "and accuracy is withheld because a one-class dataset scores 100% for a detector " +
+                    "that flags nothing."
+            )
         }
 
         var brier: Double? = null
@@ -110,7 +134,6 @@ object DetectionMetrics {
             } / scored.size
             if (scored.size >= MIN_SAMPLES_FOR_CALIBRATION) {
                 var error = 0.0
-                val binCounts = IntArray(calibrationBins)
                 for (bin in 0 until calibrationBins) {
                     val lo = bin.toDouble() / calibrationBins
                     val hi = (bin + 1).toDouble() / calibrationBins
@@ -118,7 +141,6 @@ object DetectionMetrics {
                         val p = (it.confidence ?: it.score).coerceIn(0.0, 0.9999)
                         p >= lo && p < hi
                     }
-                    binCounts[bin] = inBin.size
                     if (inBin.isNotEmpty()) {
                         val avgConf = inBin.sumOf { (it.confidence ?: it.score).coerceIn(0.0, 1.0) } / inBin.size
                         val actual = inBin.count { it.label }.toDouble() / inBin.size
@@ -129,9 +151,31 @@ object DetectionMetrics {
             } else {
                 notes.add("Calibration ECE needs ≥ $MIN_SAMPLES_FOR_CALIBRATION scored samples; have ${scored.size}.")
             }
+        } else {
+            // No sample carried a confidence. Returning null here with no note would make a null
+            // ECE mean two different things - "calibration was never attempted" and "too few
+            // samples" - and this report exists precisely to state what cannot be claimed. Say
+            // which one it is.
+            notes.add(
+                "No sample carried a confidence value, so Brier score and calibration ECE are " +
+                    "unavailable (scores alone do not express confidence)."
+            )
         }
 
-        return Report(counts, threshold, precision, recall, specificity, f1, fpr, fnr, accuracy, brier, ece, notes)
+        return Report(
+            counts = counts,
+            threshold = threshold,
+            precision = if (singleClass && !hasNegatives) null else precision,
+            recall = if (singleClass && !hasPositives) null else recall,
+            specificity = if (singleClass && !hasNegatives) null else specificity,
+            f1 = if (singleClass) null else f1,
+            falsePositiveRate = if (singleClass && !hasNegatives) null else fpr,
+            falseNegativeRate = if (singleClass && !hasPositives) null else fnr,
+            accuracy = accuracy,
+            brierScore = brier,
+            expectedCalibrationError = ece,
+            notes = notes
+        )
     }
 
     /** Chooses the threshold that maximises F1, reporting the trade-off honestly. */
