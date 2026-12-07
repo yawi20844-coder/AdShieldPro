@@ -2,6 +2,39 @@
 
 **Command:** `tools/build-standalone.sh`
 **Environment:** JDK 17+ runtime, Kotlin compiler 2.5.0, no Gradle, no Android SDK, no network.
+**Date:** 2026-12-07 (merged work streams; earlier runs below)
+
+```
+SUMMARY passed=336 failed=0
+```
+
+All 336 tests pass across the full standalone suite: `CoreIntelligenceTest.kt` and the
+per-module test classes (DNS cache policy, wire checksums, ENS/EDNS, coalescing, AXML,
+crypto inventory, SBOM, URL inspector, detection metrics, …). A second, independent
+suite covers the DNS wire layer:
+
+```
+$ tools/standalone/dns-harness.sh
+DNS WIRE SUITE: 12 passed, 0 failed
+```
+
+## Merged work-stream verification (2026-12-07)
+
+After merging the two parallel work streams (bug-hunt/DNS-engine line and the
+verification-pass-2 line), four defects were found that had survived BOTH suites; each
+now has a regression test at the end of `CoreIntelligenceTest.kt`:
+
+| Test | Defect |
+|---|---|
+| `dnsValidator_ancestryChecksRespectLabelBoundaries` | ancestry suffix check without a '.' boundary accepted forged answer owners (`e.com` for `www.example.com`) |
+| `threatEngine_anomalyLeadsAreNeverContradictedByNoAdverseSignal` | a host with beacon leads received a "No adverse signal" contradiction |
+| `coordinator_timeBudgetIsFlaggedAndHealthLabelMatchesIsolation` | the health label claimed "isolated" at 3 failures (isolation starts at 5); the wall-clock budget was never measured |
+| `urlInspector_brandInRegistrableLabelIsReportedWithoutSubdomains` | brand hidden in the registrable label (`thebpi.com`) matched but the finding was swallowed when the subdomain was blank |
+
+Historical runs (each accurate for its date and scope):
+
+---
+
 **Date:** 2026-12-06
 
 ```

@@ -162,6 +162,31 @@ jobs:
           fi
           exit $STATUS
 
+      # ---------------------------------------------------------------------
+      # The publishable artifact. Without signing secrets in the repo this
+      # produces app-release-unsigned.apk; the release pipeline signs it with
+      # the operator's key before it reaches a GitHub Release (see
+      # docs/BUILD_AND_SIGNING_GUIDE.md). R8 + resource shrinking run here,
+      # so a release-breaking proguard rule fails the build.
+      # ---------------------------------------------------------------------
+      - name: Assemble release APK
+        run: |
+          set +e
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/assemble-release.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            DETAIL=$(grep -A 12 -E "\* What went wrong:|Execution failed for task" /tmp/assemble-release.log | head -40)
+            [ -z "$DETAIL" ] && DETAIL=$(tail -50 /tmp/assemble-release.log)
+            {
+              echo "## Assemble release APK (exit $STATUS)"
+              echo '```'
+              echo "$DETAIL"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Release build failed::$(echo "$DETAIL" | head -6 | tr '\n' '|')"
+          fi
+          exit $STATUS
+
       - name: Inspect the built APK
         if: always()
         run: |
@@ -195,8 +220,17 @@ jobs:
         with:
           name: adshield-pro-debug-apk
           path: |
-            app/build/outputs/apk/**/*.apk
-            app/build/outputs/**/*.apk
+            app/build/outputs/apk/debug/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: adshield-pro-release-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
           overwrite: true

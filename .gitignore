@@ -23,3 +23,8 @@ signing.properties
 node_modules/
 npm-debug.log*
 .kotlin-toolchain/
+
+# Release signing material (never commit keys)
+signing/
+*.jks
+*.keystore

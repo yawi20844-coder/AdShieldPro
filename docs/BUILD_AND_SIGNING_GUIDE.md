@@ -66,3 +66,22 @@ $env:ADSHIELD_KEY_PASSWORD = "your_key_password"
 .\gradlew.bat testDebugUnitTest
 ```
 
+
+## Release signing without CI secrets (this repository's flow)
+
+The `android-build` workflow builds `app-release-unsigned.apk` (no keystore secrets are
+stored in the repository). Signing happens on the operator's machine:
+
+1. `cd tools && npm install` (installs `apk_sign_ts`, the pure-JS v1/v2/v3 signer).
+2. `node tools/sign-apk.mjs <unsigned.apk> <signed.apk> signing/adshield-release.jks <storepass> <keypass> adshield-release`
+3. Verify the result (`apksigner verify` or `apksigtool verify` — expect `v2 verified`, `v3 verified`).
+4. Publish the **signed** APK as the release asset.
+
+Rules:
+
+- The keystore in `signing/` is gitignored and must be backed up securely **now**; every
+  future release must use the same key or the installed app cannot be updated.
+- The JS keystore reader (`jks-js`) requires `ADSHIELD_KEYSTORE_PASSWORD == ADSHIELD_KEY_PASSWORD`.
+- The in-app updater requires tag `vMAJOR.MINOR.PATCH` with
+  `versionCode == MAJOR*10000 + MINOR*100 + PATCH`, and exactly one `.apk` asset per
+  non-draft release (see docs/GITHUB_UPDATES.md).
