@@ -90,6 +90,9 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: DNS wire-format suite (no Android SDK needed)
+        run: bash tools/standalone/dns-harness.sh
+
       - name: Diagnose Gradle project structure
         if: always()
         run: |

@@ -1,0 +1,92 @@
+package com.adshield.pro.core.dns
+
+/**
+ * Governs what the VPN resolver is allowed to remember, and for how long.
+ *
+ * This exists because cache decisions are the most damaging thing a DNS forwarder can get wrong:
+ *
+ *  - Caching a SERVFAIL blackholes a domain for every app until it expires.
+ *  - Caching a truncated answer replays a half-answer that the client must have retried over TCP.
+ *  - Lowering the remaining lifetime of an already-cached, better answer makes responses *worse*
+ *    simply because the user asked the same question twice.
+ *  - Trusting a single record's TTL over the whole answer set serves stale data for as long as the
+ *    longest record lives.
+ *
+ * Kept free of Android types so the rules can be executed on the JVM. The resolver passes in what
+ * it measured; this object decides. No I/O, no clocks, no randomness: the same inputs always give
+ * the same verdict.
+ */
+object DnsCachePolicy {
+
+    /** Never serve an answer for less than this: protects against 0-second churn records. */
+    const val MIN_TTL_SECONDS = 15
+    /** Hard ceiling so a hostile 7-day TTL cannot pin a stale answer in memory. */
+    const val MAX_TTL_SECONDS = 1800
+    /** Negative answers (NXDOMAIN / no data) are legitimate to cache, but briefly. */
+    const val NEGATIVE_MAX_TTL_SECONDS = 300
+    /** Used when the packet is well-formed but carries no usable TTL. */
+    const val FALLBACK_TTL_SECONDS = 60
+
+    /** RCODEs that describe a transient or protocol failure, never a domain's real state. */
+    private val NON_CACHEABLE_RCODES = setOf(
+        1, // FORMERR
+        2, // SERVFAIL
+        4, // NOTIMP
+        5, // REFUSED
+    )
+
+    data class Decision(
+        /** True when the bytes may be stored at all. */
+        val cache: Boolean,
+        /** Lifetime to store, already clamped. Meaningless when [cache] is false. */
+        val ttlSeconds: Int,
+        /** Why, in terms the UI may print verbatim. */
+        val reason: String
+    )
+
+    /**
+     * @param responseSize byte length of the answer we would store
+     * @param rcode RCODE from the answer header
+     * @param isTruncated true when TC=1, i.e. the client must retry over TCP
+     * @param minAnswerTtlSeconds the *smallest* TTL across the answer set, or null when absent
+     * @param existingRemainingTtlSeconds remaining lifetime of an entry already in the cache, or
+     *        null when this domain/type is not cached
+     */
+    fun decide(
+        responseSize: Int,
+        rcode: Int,
+        isTruncated: Boolean,
+        minAnswerTtlSeconds: Int?,
+        existingRemainingTtlSeconds: Int? = null
+    ): Decision {
+        if (responseSize < 12) {
+            return Decision(false, 0, "not cached: answer is shorter than a DNS header")
+        }
+        if (isTruncated) {
+            return Decision(false, 0, "not cached: truncated answer must be retried over TCP")
+        }
+        if (rcode in NON_CACHEABLE_RCODES) {
+            return Decision(false, 0, "not cached: RCODE $rcode is a transient failure")
+        }
+
+        val negative = rcode != 0
+        val ceiling = if (negative) NEGATIVE_MAX_TTL_SECONDS else MAX_TTL_SECONDS
+        val floor = if (negative) MIN_TTL_SECONDS else MIN_TTL_SECONDS
+        val raw = minAnswerTtlSeconds ?: FALLBACK_TTL_SECONDS
+        val clamped = raw.coerceIn(floor, ceiling)
+
+        // Never make a cached, longer-lived answer worse by overwriting it with a shorter one.
+        // The entry already present was validated when it was stored, so keeping the longer
+        // lifetime is not a downgrade in trust.
+        if (existingRemainingTtlSeconds != null && existingRemainingTtlSeconds > clamped) {
+            return Decision(
+                cache = false,
+                ttlSeconds = existingRemainingTtlSeconds,
+                reason = "keeping cached answer: ${existingRemainingTtlSeconds}s remaining beats ${clamped}s"
+            )
+        }
+
+        val kind = if (negative) "negative" else "positive"
+        return Decision(true, clamped, "caching $kind answer for ${clamped}s")
+    }
+}

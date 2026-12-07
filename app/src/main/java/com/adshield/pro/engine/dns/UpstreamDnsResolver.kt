@@ -68,6 +68,16 @@ class UpstreamDnsResolver @Inject constructor() {
     @Volatile
     var validateUpstreamAnswers: Boolean = true
 
+    /**
+     * Whether upstream queries get a case-randomised QNAME (RFC draft "0x20"). On by default:
+     * it is the only spoofing resistance that does not depend on encryption being intact.
+     */
+    @Volatile
+    var useQnameCaseRandomisation: Boolean = true
+
+    /** Seeded per process; java.util.Random is thread-safe and cheap enough for per-query use. */
+    private val rng = java.util.Random()
+
     /** Counters exposed for diagnostics/UI. Not persisted here; the caller owns history. */
     private val rejectedAnswers = java.util.concurrent.atomic.AtomicLong(0)
     private val acceptedAnswers = java.util.concurrent.atomic.AtomicLong(0)
@@ -202,11 +212,25 @@ class UpstreamDnsResolver @Inject constructor() {
 
         val startMs = System.currentTimeMillis()
 
+        // 1b. Anti-spoofing: send a query whose QNAME case is randomised, and require the upstream
+        //     to echo it. Off-path spoofing must guess both the 16-bit transaction ID and the case
+        //     of every letter, which is far out of reach. Encrypted transports (DoH/DoT) get this
+        //     too: it is the only defence if a hostile network terminates TLS elsewhere.
+        //     If the query cannot be walked the original bytes are sent unchanged - refusing to
+        //     resolve would be a worse failure than losing the extra entropy.
+        val queryCase = if (useQnameCaseRandomisation) {
+            runCatching {
+                DnsPacketCodec.randomiseQnameCase(query.rawPayload) { rng.nextBoolean() }
+            }.getOrNull()
+        } else null
+        val wireQuery = queryCase?.randomisedQuery ?: query.rawPayload
+        var caseMismatch = false
+
         // 2. Use only the protocol selected by the user. Encrypted DNS must never silently
         // downgrade to plaintext UDP/TCP when its upstream is unavailable.
         val (responseBytes, protocolUsed) = when (config.protocol) {
             DnsProtocol.DOH -> {
-                val dohRes = runCatching { queryDoh(query.rawPayload, config.activeDohUrl) }.getOrNull()
+                val dohRes = runCatching { queryDoh(wireQuery, config.activeDohUrl) }.getOrNull()
                 if (dohRes != null) {
                     dohRes to "DoH (${config.preset.displayName})"
                 } else {
@@ -214,7 +238,7 @@ class UpstreamDnsResolver @Inject constructor() {
                 }
             }
             DnsProtocol.DOT -> {
-                val dotRes = runCatching { queryDot(query.rawPayload, config) }.getOrNull()
+                val dotRes = runCatching { queryDot(wireQuery, config) }.getOrNull()
                 if (dotRes != null) {
                     dotRes to "DoT (${config.activeDotHost})"
                 } else {
@@ -222,7 +246,7 @@ class UpstreamDnsResolver @Inject constructor() {
                 }
             }
             DnsProtocol.UDP_TCP -> {
-                val udpRes = runCatching { queryUdpOrTcp(query, config) }.getOrNull()
+                val udpRes = runCatching { queryUdpOrTcp(query, config, wireQuery) }.getOrNull()
                 if (udpRes != null) {
                     udpRes to "UDP/53 (${config.activePrimaryIpv4})"
                 } else {
@@ -243,6 +267,26 @@ class UpstreamDnsResolver @Inject constructor() {
         var validation = AnswerValidation.ANSWER_VALIDATION_UNAVAILABLE
         var validationDetail = ""
         val servFail = protocolUsed.startsWith("SERVFAIL")
+
+        // 2b. QNAME 0x20 echo check: an answer that does not echo the exact letter case we sent
+        //     was not produced from our packet. Replace it with SERVFAIL rather than trusting it.
+        if (!servFail && queryCase != null) {
+            caseMismatch = runCatching {
+                !DnsPacketCodec.answerEchoesQnameCase(body, queryCase.expectedCasePattern)
+            }.getOrDefault(false)
+        }
+        if (caseMismatch) {
+            rejectedAnswers.incrementAndGet()
+            return@withContext UpstreamResult(
+                responseBytes = DnsPacketCodec.buildServFailResponse(query),
+                protocolUsed = "SERVFAIL (QNAME case mismatch - possible spoof)",
+                fromCache = false,
+                latencyMs = latency,
+                validation = AnswerValidation.REJECTED,
+                validationDetail = "0x20 case mismatch"
+            )
+        }
+
         if (!servFail && validateUpstreamAnswers) {
             val outcome = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
                 answer = body,
@@ -262,20 +306,36 @@ class UpstreamDnsResolver @Inject constructor() {
             validationDetail = outcome.protocolTag
         }
 
-        // 4. Store in cache only the bytes we will actually serve, and never a truncated payload
-        //    (it must be retried over TCP, not replayed from cache).
+        // 4. Store in cache only the bytes we will actually serve. The verdict comes from
+        //    DnsCachePolicy so the rules (never cache SERVFAIL/truncated, never shorten a better
+        //    cached answer, full-answer-set TTL) are executed in tests rather than trusted here.
         val truncatedForTcpRetry = validation == AnswerValidation.ACCEPTED_TRUNCATED
         if (!usedProtocol.startsWith("SERVFAIL") && !truncatedForTcpRetry && body.size >= 12) {
-            val ttlSeconds = DnsPacketCodec.extractResponseTtlSeconds(body)
-            synchronized(dnsCache) {
-                dnsCache.put(
-                    cacheKey,
-                    CachedDnsEntry(
-                        wireResponse = body,
-                        expiresAtEpochMs = System.currentTimeMillis() + (ttlSeconds * 1000L),
-                        protocolOrigin = config.protocol.name
+            val rcode = (((body[2].toInt() and 0xFF) shl 8) or (body[3].toInt() and 0xFF)) and 0x000F
+            val existingRemaining = synchronized(dnsCache) {
+                dnsCache.get(cacheKey)?.let { entry ->
+                    val remainingMs = entry.expiresAtEpochMs - System.currentTimeMillis()
+                    if (remainingMs > 0) (remainingMs / 1000L).toInt() else null
+                }
+            }
+            val decision = com.adshield.pro.core.dns.DnsCachePolicy.decide(
+                responseSize = body.size,
+                rcode = rcode,
+                isTruncated = truncatedForTcpRetry,
+                minAnswerTtlSeconds = DnsPacketCodec.extractMinAnswerTtlSeconds(body),
+                existingRemainingTtlSeconds = existingRemaining
+            )
+            if (decision.cache) {
+                synchronized(dnsCache) {
+                    dnsCache.put(
+                        cacheKey,
+                        CachedDnsEntry(
+                            wireResponse = body,
+                            expiresAtEpochMs = System.currentTimeMillis() + (decision.ttlSeconds * 1000L),
+                            protocolOrigin = config.protocol.name
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -358,18 +418,19 @@ class UpstreamDnsResolver @Inject constructor() {
      */
     fun queryUdpOrTcp(
         query: DnsPacketCodec.ParsedDnsQuery,
-        config: DnsResolverConfig
+        config: DnsResolverConfig,
+        wireQuery: ByteArray = query.rawPayload
     ): ByteArray {
         val servers = listOf(config.activePrimaryIpv4, config.activeSecondaryIpv4).filter { it.isNotBlank() }
         var lastError: Throwable? = null
 
         for (serverIp in servers) {
             try {
-                val udpResponse = querySingleUdpServer(query.rawPayload, serverIp)
+                val udpResponse = querySingleUdpServer(wireQuery, serverIp)
                 // Check TC (Truncation) bit (0x0200 in flags)
                 val flags = ((udpResponse[2].toInt() and 0xFF) shl 8) or (udpResponse[3].toInt() and 0xFF)
                 if ((flags and 0x0200) != 0) {
-                    return querySingleTcpServer(query.rawPayload, serverIp)
+                    return querySingleTcpServer(wireQuery, serverIp)
                 }
                 return udpResponse
             } catch (t: Throwable) {

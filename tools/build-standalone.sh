@@ -30,6 +30,7 @@ echo "[2/4] Compiling intelligence core"
 echo "[3/4] Compiling verification suite + runner"
 "$KOTLINC" -nowarn -cp "$OUT/classes" -d "$OUT/classes" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DnsCachePolicyTest.kt" \
   "$ROOT/tools/standalone/TestSuiteRunner.kt"
 
 echo "[4/4] Running verification suite"

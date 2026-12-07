@@ -19,7 +19,12 @@ fun main(args: Array<String>) {
     var dumpPath: String? = null
     val classNames = args.filter { a ->
         if (a.startsWith("--dump=")) { dumpPath = a.removePrefix("--dump="); false } else true
-    }.ifEmpty { listOf("com.adshield.pro.core.CoreIntelligenceTest") }
+    }.ifEmpty {
+        listOf(
+            "com.adshield.pro.core.CoreIntelligenceTest",
+            "com.adshield.pro.core.DnsCachePolicyTest"
+        )
+    }
 
     var passed = 0
     val failures = ArrayList<String>()
