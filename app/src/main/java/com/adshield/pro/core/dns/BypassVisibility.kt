@@ -33,8 +33,7 @@ object BypassVisibility {
         rawValue.equals("off", ignoreCase = true) -> PrivateDnsState.OFF
         rawValue.equals("opportunistic", ignoreCase = true) -> PrivateDnsState.OPPORTUNISTIC
         rawValue.startsWith("hostname:", ignoreCase = true) &&
-            rawValue.removePrefix("hostname:").removePrefix("HOSTNAME:").isNotBlank() ->
-            PrivateDnsState.PROVIDER
+            rawValue.substringAfter(':').isNotBlank() -> PrivateDnsState.PROVIDER
         else -> PrivateDnsState.UNKNOWN
     }
 

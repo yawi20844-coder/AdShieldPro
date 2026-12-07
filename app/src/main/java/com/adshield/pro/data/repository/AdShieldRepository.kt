@@ -117,6 +117,18 @@ class AdShieldRepository @Inject constructor(
         }
 
     private val _liveTopApps = MutableStateFlow<Map<String, AppDnsActivity>>(emptyMap())
+
+    /**
+     * EV-008: bounded in-memory (app x domain) rows for the per-app privacy summary.
+     * Same policy as the live per-app counters above: memory-only, deliberately not a
+     * schema change. Oldest rows fall off; the summariser prunes to its retention window.
+     */
+    private val perAppDomainLock = Any()
+    private val perAppDomainRows = ArrayDeque<com.adshield.pro.core.stats.AppTrafficRecord>()
+
+    val perAppDomainSnapshot: List<com.adshield.pro.core.stats.AppTrafficRecord>
+        get() = synchronized(perAppDomainLock) { perAppDomainRows.toList() }
+
     val liveTopAppsFlow: Flow<List<AppDnsActivity>> = _liveTopApps.map { apps ->
         apps.values.sortedWith(compareByDescending<AppDnsActivity> { it.totalQueries }.thenByDescending { it.blockedQueries })
     }
@@ -292,6 +304,20 @@ class AdShieldRepository @Inject constructor(
                 totalQueries = (previous?.totalQueries ?: 0L) + 1L,
                 blockedQueries = (previous?.blockedQueries ?: 0L) + if (isBlocked) 1L else 0L
             ))
+        }
+
+        // EV-008: keep a bounded (app x domain) window for the per-app privacy summary.
+        synchronized(perAppDomainLock) {
+            perAppDomainRows.addLast(
+                com.adshield.pro.core.stats.AppTrafficRecord(
+                    uid = appKey.hashCode(),
+                    appName = appName?.takeIf { it.isNotBlank() } ?: "Unattributed",
+                    host = domain,
+                    blocked = isBlocked,
+                    atMs = System.currentTimeMillis()
+                )
+            )
+            while (perAppDomainRows.size > 4000) perAppDomainRows.removeFirst()
         }
 
         // 1. Update live session state

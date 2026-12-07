@@ -75,7 +75,15 @@ fun SettingsScreen(
     onToggleAutoStartBoot: (Boolean) -> Unit,
     onChangeThemePreference: (DarkThemePreference) -> Unit,
     onExportBackupJson: suspend () -> String,
-    onRestoreBackupJson: (String) -> Unit
+    onRestoreBackupJson: (String) -> Unit,
+    // --- EV-006 / EV-008 / EV-010 (defaults keep any older call site compiling) ---
+    adaptiveRules: List<com.adshield.pro.core.rules.AdaptiveRule> = emptyList(),
+    appSummaries: List<com.adshield.pro.core.stats.AppSummary> = emptyList(),
+    bypassStatus: String = "",
+    onToggleAdaptiveRules: (Boolean) -> Unit = {},
+    onToggleBypassVisibility: (Boolean) -> Unit = {},
+    onAdaptiveConsent: (String, Boolean) -> Unit = { _, _ -> },
+    onAdaptiveBreakage: (String) -> Unit = {}
 ) {
     if (showAboutScreen) {
         AboutScreen(onBack = onCloseAbout)
@@ -477,6 +485,126 @@ fun SettingsScreen(
                         )
                     }
                     Icon(Icons.Default.ChevronRight, contentDescription = "Open About Us", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+
+        // Adaptive privacy: learned rules, consent, honest coverage (EV-006/008/010)
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Policy, contentDescription = null, tint = CyberCyan)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Adaptive Privacy (Learned Rules)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = "Rules learned from this device's own traffic. Nothing learned ever blocks without your consent, every rule auto-reverts if something breaks, and turning the master switch off rolls everything back immediately.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Adaptive rules (learned)",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Switch(
+                            checked = settings.adaptiveRulesEnabled,
+                            onCheckedChange = onToggleAdaptiveRules
+                        )
+                    }
+
+                    Text(
+                        text = bypassStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Report bypass coverage",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Switch(
+                            checked = settings.bypassVisibilityEnabled,
+                            onCheckedChange = onToggleBypassVisibility
+                        )
+                    }
+
+                    adaptiveRules.forEach { rule ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${rule.vendor} · ${rule.domains.joinToString(", ")}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "State: ${rule.state} · evidence ${rule.evidenceCount}" +
+                                        if (rule.userReports > 0) " · ${rule.userReports} breakage report(s)" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Consent (blocks only when on)",
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Switch(
+                                        checked = rule.userConsented,
+                                        onCheckedChange = { onAdaptiveConsent(rule.id, it) },
+                                        enabled = rule.state != com.adshield.pro.core.rules.RuleState.REVERTED ||
+                                            !rule.userConsented
+                                    )
+                                }
+                                TextButton(onClick = { onAdaptiveBreakage(rule.id) }) {
+                                    Text("Report it broke something")
+                                }
+                            }
+                        }
+                    }
+
+                    if (appSummaries.isNotEmpty()) {
+                        Text(
+                            text = "Per-app activity (7 days, on this device only)",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        appSummaries.take(5).forEach { app ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = app.appName,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "${app.queryCount} queries · ${app.blockedCount} blocked",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -405,7 +405,14 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     onToggleAutoStartBoot = viewModel::setAutoStartOnBoot,
                     onChangeThemePreference = viewModel::setDarkThemePreference,
                     onExportBackupJson = viewModel::exportFullBackupJson,
-                    onRestoreBackupJson = viewModel::restoreFullBackupJson
+                    onRestoreBackupJson = viewModel::restoreFullBackupJson,
+                    adaptiveRules = viewModel.adaptiveRules.collectAsStateWithLifecycle().value,
+                    appSummaries = viewModel.appPrivacySummaries.collectAsStateWithLifecycle().value,
+                    bypassStatus = viewModel.bypassStatus.collectAsStateWithLifecycle().value,
+                    onToggleAdaptiveRules = viewModel::setAdaptiveRulesEnabled,
+                    onToggleBypassVisibility = viewModel::setBypassVisibilityEnabled,
+                    onAdaptiveConsent = viewModel::setAdaptiveRuleConsent,
+                    onAdaptiveBreakage = viewModel::reportAdaptiveRuleBreakage
                 )
 
                 MainNavDestination.INTELLIGENCE -> IntelligenceScreen(

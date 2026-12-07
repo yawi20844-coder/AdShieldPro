@@ -60,6 +60,7 @@ class AdShieldVpnService : VpnService() {
     @Inject lateinit var preferencesRepository: UserPreferencesRepository
     @Inject lateinit var filterRuleEngine: FilterRuleEngine
     @Inject lateinit var upstreamDnsResolver: UpstreamDnsResolver
+    @Inject lateinit var adaptiveRulesCoordinator: com.adshield.pro.data.repository.AdaptiveRulesCoordinator
 
     /** Bounds how many DNS lookups this service runs at once. See QueryDispatcher. */
     private val queryDispatcher = com.adshield.pro.core.dns.QueryDispatcher()
@@ -499,6 +500,46 @@ class AdShieldVpnService : VpnService() {
                 category = evaluation.matchedCategory,
                 matchedRule = evaluation.matchedRule,
                 sourceList = evaluation.sourceName,
+                latencyMs = 0,
+                protocolUsed = if (mode.blockSinkholeZeroIp) "Sinkhole 0.0.0.0" else "Local NXDOMAIN",
+                fromCache = false,
+                appPackageName = app?.packageName,
+                appName = app?.label,
+                detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
+            )
+            maybeRefreshNotificationCounter()
+            return blockedBytes
+        }
+
+        // EV-006: learned adaptive rules run AFTER the curated engine so a user allowlist
+        // or curated allow entry still wins earlier in the chain, and only rules the user
+        // consented to (probation/promoted) can block. When the master switch is off this
+        // is an immediate rollback: nothing learned ever blocks.
+        // A non-null matchedRule here means an explicit ALLOW matched (user allowlist,
+        // system safety allowlist or an allow wildcard): the user's allowlist always
+        // wins, so adaptive rules must not even look at the name.
+        val adaptive = if (evaluation.matchedRule == null) {
+            adaptiveRulesCoordinator.decide(
+                domain = query.questionDomain,
+                nowMs = System.currentTimeMillis(),
+                enabled = currentSettings.adaptiveRulesEnabled
+            )
+        } else {
+            com.adshield.pro.core.rules.AdaptiveDecision.Allowed("explicit allow rule wins")
+        }
+        if (adaptive is com.adshield.pro.core.rules.AdaptiveDecision.Blocked) {
+            val mode = filterRuleEngine.getCurrentSnapshot().protectionMode
+            val blockedBytes = DnsPacketCodec.buildBlockedResponse(
+                query = query,
+                sinkholeZeroIp = mode.blockSinkholeZeroIp
+            )
+            repository.recordDnsQueryEvent(
+                domain = query.questionDomain,
+                queryType = query.qTypeName,
+                isBlocked = true,
+                category = null,
+                matchedRule = "${adaptive.ruleId} (${adaptive.vendor})",
+                sourceList = "Adaptive rules (learned)",
                 latencyMs = 0,
                 protocolUsed = if (mode.blockSinkholeZeroIp) "Sinkhole 0.0.0.0" else "Local NXDOMAIN",
                 fromCache = false,

@@ -100,10 +100,13 @@ class AdaptiveRuleEngine(
             .toSortedSet()
         if (vendor.isBlank()) return reject("", "blank vendor", nowMs)
         if (cleaned.isEmpty()) return reject("", "no domains left after allowlist/normalisation", nowMs)
-        val active = rules.values.filter { it.state == RuleState.PROBATION || it.state == RuleState.PROMOTED }
+        // Any non-REVERTED rule already covering a domain makes this proposal a duplicate:
+        // repeated analysis runs must not pile up identical PROPOSED rules. A REVERTED rule
+        // deliberately does NOT block re-proposal (fresh evidence may rebuild it as a new rule).
+        val live = rules.values.filter { it.state != RuleState.REVERTED }
         for (d in cleaned) {
-            val owner = active.firstOrNull { d in it.domains }
-            if (owner != null) return reject("", "domain '$d' already covered by active rule ${owner.id}", nowMs)
+            val owner = live.firstOrNull { d in it.domains }
+            if (owner != null) return reject("", "domain '$d' already covered by rule ${owner.id}", nowMs)
         }
         seq++
         val id = "AR-$seq"
@@ -144,6 +147,18 @@ class AdaptiveRuleEngine(
         if (rule.state == RuleState.REVERTED) return false
         rules[ruleId] = rule.copy(state = RuleState.REVERTED, userReports = rule.userReports + 1)
         log(nowMs, ruleId, "reverted", "user breakage report")
+        return true
+    }
+
+    /**
+     * Consent withdrawn or the rule removed from the UI: revert with a distinct audit
+     * reason (this is not a breakage report and must never read like one).
+     */
+    fun revoke(ruleId: String, nowMs: Long, reason: String = "consent withdrawn"): Boolean {
+        val rule = rules[ruleId] ?: return false
+        if (rule.state == RuleState.REVERTED || rule.state == RuleState.PROPOSED) return false
+        rules[ruleId] = rule.copy(state = RuleState.REVERTED)
+        log(nowMs, ruleId, "reverted", reason)
         return true
     }
 

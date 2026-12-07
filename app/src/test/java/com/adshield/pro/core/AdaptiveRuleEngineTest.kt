@@ -129,6 +129,19 @@ class AdaptiveRuleEngineTest {
     }
 
     @Test
+    fun duplicateProposalsAreRefusedUntilReverted() {
+        val e = engine()
+        val first = e.propose("AdsRUs", listOf("ads.adsrus.example"), "beacon", now) as ProposalResult.Accepted
+        val dup = e.propose("AdsRUs", listOf("ads.adsrus.example"), "beacon again", now + 1000)
+        assertTrue("repeated analysis runs must not pile up rules", dup is ProposalResult.Rejected)
+
+        e.activate(first.ruleId, consent = true, now)
+        e.reportBreakage(first.ruleId, now + 1000)
+        val rebuild = e.propose("AdsRUs", listOf("ads.adsrus.example"), "fresh evidence", now + 2000)
+        assertTrue("a reverted rule may be rebuilt with fresh evidence", rebuild is ProposalResult.Accepted)
+    }
+
+    @Test
     fun disabledEngineNeverBlocks_andHistoryRecordsEverything() {
         val e = engine(enabled = false)
         val id = (e.propose("AdsRUs", listOf("ads.adsrus.example"), "beacon", now) as ProposalResult.Accepted).ruleId

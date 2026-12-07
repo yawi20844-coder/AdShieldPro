@@ -360,3 +360,20 @@ All eight cores are platform-free, tested, and green in the standalone suite
   domain entries arrive via EV-007 deltas after curation review.
 - EV-012 is client-side only; the server/relay needs its own approved design first.
 - Nothing here changes runtime behaviour yet: every entry point is additive and gated.
+
+---
+
+## Report #5 — Wiring the learned layer in (EV-006/008/010)
+
+**Date:** 2026-12-07
+
+**What was shipped (this pass):**
+- `AdaptiveRulesCoordinator` (@Singleton) is the app-side home of the adaptive engine: serialised mutations, StateFlow snapshots for Compose, one shared instance for the DNS path and the UI.
+- EV-006 is live end to end: the behavioural pipeline proposes rules (only when the user turned the feature on), the VPN service consults consented rules AFTER the curated engine with user-allowlist precedence (an explicit allow match never reaches the learned layer), and the Settings "Adaptive Privacy" panel shows every rule with a consent switch and a "report it broke something" button. Consent OFF reverts with an honest `consent withdrawn` audit reason (distinct from breakage reports). Master switch default OFF.
+- EV-008/010 surface in the same panel: per-app 7-day privacy summary (bounded in-memory window, memory-only by policy) and the honest coverage line ("AdShield filtered N queries...") naming observed bypass signals.
+- Two engine fixes from behavioural review: duplicate proposals are refused until the old rule is reverted; Private DNS mode parsing tolerates any separator.
+- Suite: **372 passed / 0 failed**.
+
+**Design decisions worth keeping:** the learned layer can never block without explicit per-rule consent AND the master switch; an explicit user allowlist wins over any learned rule; the app-blocking UI (EV-007) waits for an OS filter-policy design instead of shipping a lying toggle.
+
+**Next:** app-kill-switch design (Android filter policy), update stability auto-off (EV-009), PACKAGE_REPLACED receiver, and the federation share flow (needs a server design).

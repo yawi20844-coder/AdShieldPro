@@ -69,7 +69,11 @@ data class AppSettingsState(
     val gameBoosterTempWarningCelsius: Int = 41,
     val gameSessionRecords: List<GameSessionRecord> = emptyList(),
     val batteryMode: BatteryMode = BatteryMode.SMART_AUTOMATIC,
-    val lastSmartBoostEpochMs: Long = 0L
+    val lastSmartBoostEpochMs: Long = 0L,
+    // --- EV-006 / EV-010: adaptive rules and honest coverage (default OFF for the
+    // one that blocks anything; the others are visibility-only and default ON) ---
+    val adaptiveRulesEnabled: Boolean = false,
+    val bypassVisibilityEnabled: Boolean = true
 )
 
 enum class DarkThemePreference(val label: String) {
@@ -113,6 +117,8 @@ class UserPreferencesRepository @Inject constructor(
         val BROWSER_BLOCK_3P_COOKIES = booleanPreferencesKey("browser_block_3p_cookies")
         val BROWSER_JS_ENABLED = booleanPreferencesKey("browser_js_enabled")
         val CUSTOM_COSMETIC_SELECTORS = stringSetPreferencesKey("custom_cosmetic_selectors")
+        val ADAPTIVE_RULES_ENABLED = booleanPreferencesKey("adaptive_rules_enabled")
+        val BYPASS_VISIBILITY_ENABLED = booleanPreferencesKey("bypass_visibility_enabled")
 
         // Optimizer & Smart Boost keys
         val SMART_AUTO_OPTIMIZE = booleanPreferencesKey("smart_auto_optimize_enabled")
@@ -193,6 +199,8 @@ class UserPreferencesRepository @Inject constructor(
             browserBlockThirdPartyCookies = prefs[Keys.BROWSER_BLOCK_3P_COOKIES] ?: true,
             browserJavaScriptEnabled = prefs[Keys.BROWSER_JS_ENABLED] ?: true,
             customCosmeticSelectors = prefs[Keys.CUSTOM_COSMETIC_SELECTORS] ?: emptySet(),
+            adaptiveRulesEnabled = prefs[Keys.ADAPTIVE_RULES_ENABLED] ?: false,
+            bypassVisibilityEnabled = prefs[Keys.BYPASS_VISIBILITY_ENABLED] ?: true,
             smartAutoOptimizeEnabled = prefs[Keys.SMART_AUTO_OPTIMIZE] ?: true,
             autoJunkCleanIntervalHours = prefs[Keys.AUTO_JUNK_CLEAN_HOURS] ?: 24,
             excludedJunkPaths = prefs[Keys.EXCLUDED_JUNK_PATHS] ?: emptySet(),
@@ -272,6 +280,27 @@ class UserPreferencesRepository @Inject constructor(
     /** Persists the 0x20 QNAME randomisation switch. */
     suspend fun setQnameCaseRandomisationEnabled(enabled: Boolean) {
         context.adShieldDataStore.edit { prefs -> prefs[Keys.QNAME_0X20] = enabled }
+    }
+
+    /** EV-006 master switch. OFF means no adaptive rule can ever block (the rollback). */
+    suspend fun setAdaptiveRulesEnabled(enabled: Boolean) {
+        context.adShieldDataStore.edit { prefs -> prefs[Keys.ADAPTIVE_RULES_ENABLED] = enabled }
+    }
+
+    /** EV-010 visibility switch (labels only; never changes filtering). */
+    suspend fun setBypassVisibilityEnabled(enabled: Boolean) {
+        context.adShieldDataStore.edit { prefs -> prefs[Keys.BYPASS_VISIBILITY_ENABLED] = enabled }
+    }
+
+    /** EV-010: how the device's Private DNS is configured — read-only, local, no network. */
+    fun readPrivateDnsState(): com.adshield.pro.core.dns.BypassVisibility.PrivateDnsState {
+        val raw = runCatching {
+            android.provider.Settings.Global.getString(
+                context.contentResolver,
+                "private_dns_mode"
+            )
+        }.getOrNull()
+        return com.adshield.pro.core.dns.BypassVisibility.parsePrivateDnsSetting(raw)
     }
 
     suspend fun setDetailedDnsLogging(enabled: Boolean) {

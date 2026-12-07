@@ -79,7 +79,8 @@ class AdShieldViewModel @Inject constructor(
     private val filterRuleEngine: FilterRuleEngine,
     private val upstreamDnsResolver: UpstreamDnsResolver,
     val browserContentBlocker: BrowserContentBlocker,
-    private val optimizerEngine: SystemOptimizerEngine
+    private val optimizerEngine: SystemOptimizerEngine,
+    private val adaptiveRulesCoordinator: com.adshield.pro.data.repository.AdaptiveRulesCoordinator
 ) : ViewModel() {
 
     val vpnState: StateFlow<VpnRuntimeState> = repository.vpnRuntimeState
@@ -136,6 +137,19 @@ class AdShieldViewModel @Inject constructor(
 
     private val _isCheckingForUpdates = MutableStateFlow(false)
     val isCheckingForUpdates: StateFlow<Boolean> = _isCheckingForUpdates.asStateFlow()
+
+    /** EV-006: learned rules (proposals + probation/promoted + full revert history). */
+    val adaptiveRules: StateFlow<List<com.adshield.pro.core.rules.AdaptiveRule>> = adaptiveRulesCoordinator.rules
+
+    /** EV-008: per-app privacy summary (memory-only window, 7-day retention in core). */
+    private val _appPrivacySummaries =
+        MutableStateFlow<List<com.adshield.pro.core.stats.AppSummary>>(emptyList())
+    val appPrivacySummaries: StateFlow<List<com.adshield.pro.core.stats.AppSummary>> =
+        _appPrivacySummaries.asStateFlow()
+
+    /** EV-010: the honest coverage line — never claims to filter the whole device. */
+    private val _bypassStatus = MutableStateFlow<String>("")
+    val bypassStatus: StateFlow<String> = _bypassStatus.asStateFlow()
 
     private val _sandboxTestResult = MutableStateFlow<FilterEvaluationResult?>(null)
     val sandboxTestResult: StateFlow<FilterEvaluationResult?> = _sandboxTestResult.asStateFlow()
@@ -245,6 +259,35 @@ class AdShieldViewModel @Inject constructor(
      * User-visible switch for hostile-answer rejection. The choice is persisted so it survives a
      * restart; the UI must never show "Active" for a setting the resolver no longer honours.
      */
+    /** EV-006 master switch: OFF is an immediate rollback (nothing learned can block). */
+    fun setAdaptiveRulesEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAdaptiveRulesEnabled(enabled) }
+        showFeedback(
+            if (enabled) "Adaptive rules ON. Learned rules run in probation and auto-revert if anything breaks."
+            else "Adaptive rules OFF. Nothing learned will block; curated rules are unaffected."
+        )
+    }
+
+    /** EV-010 visibility switch (labels only — filtering behaviour never changes). */
+    fun setBypassVisibilityEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setBypassVisibilityEnabled(enabled) }
+    }
+
+    /** EV-006 consent: on = activate (probation), off = revert with an honest reason. */
+    fun setAdaptiveRuleConsent(ruleId: String, consent: Boolean) {
+        adaptiveRulesCoordinator.setConsent(ruleId, consent, System.currentTimeMillis())
+        showFeedback(
+            if (consent) "Rule $ruleId consented — it now runs in probation."
+            else "Rule $ruleId reverted — consent withdrawn."
+        )
+    }
+
+    /** EV-006: "it broke something" — immediate auto-revert, kept in the audit trail. */
+    fun reportAdaptiveRuleBreakage(ruleId: String) {
+        adaptiveRulesCoordinator.reportBreakage(ruleId, System.currentTimeMillis())
+        showFeedback("Rule $ruleId reverted after your breakage report. The revert is recorded.")
+    }
+
     fun setAnswerValidationEnabled(enabled: Boolean) {
         upstreamDnsResolver.validateUpstreamAnswers = enabled
         viewModelScope.launch { preferencesRepository.setAnswerValidationEnabled(enabled) }
@@ -302,6 +345,24 @@ class AdShieldViewModel @Inject constructor(
                 )
             }
             val anomalyReports = com.adshield.pro.core.intel.DnsAnomalyDetector.analyze(anomalyEvents, now)
+
+            // EV-006: strong behavioural leads about endpoints not in any list become
+            // PROPOSED learned rules. Proposals block nothing until the user consents,
+            // and duplicates are refused inside the engine.
+            if (settingsState.value.adaptiveRulesEnabled) {
+                for (report in anomalyReports) {
+                    if (report.evidence.any { it.weight >= 0.45 }) {
+                        val vendor = com.adshield.pro.core.intel.AetherPlaybook.classify(report.subject)?.vendor
+                            ?: "Behavioural (beacon pattern)"
+                        adaptiveRulesCoordinator.proposeFromEvidence(
+                            vendor = vendor,
+                            domain = report.subject,
+                            provenance = "DnsAnomalyDetector ${report.detector}",
+                            nowMs = now
+                        )
+                    }
+                }
+            }
             val leadsBySite = anomalyReports.groupBy { report ->
                 com.adshield.pro.core.intel.DomainUtils.registrableDomain(report.subject)
             }
@@ -335,6 +396,31 @@ class AdShieldViewModel @Inject constructor(
 
             // 2. Surface the compiled trust table's own safety audit if it ever disagrees.
             val auditViolations = TrustCompiler.audit(trustStates.values, now)
+
+            // EV-008: per-app privacy summary over the bounded in-memory window.
+            _appPrivacySummaries.value = com.adshield.pro.core.stats.AppPrivacySummary.summarize(
+                records = repository.perAppDomainSnapshot,
+                nowMs = now
+            )
+
+            // EV-010: honest coverage line. Counts only what reached the filter, and names
+            // the bypass signals it has actually seen (in-app DoH / Private DNS).
+            _bypassStatus.value = if (settingsState.value.bypassVisibilityEnabled) {
+                val resolverSignals = recentLogs.value.count {
+                    com.adshield.pro.core.dns.BypassVisibility.isKnownResolverEndpoint(it.domain)
+                }
+                val privateDnsSignals = when (preferencesRepository.readPrivateDnsState()) {
+                    com.adshield.pro.core.dns.BypassVisibility.PrivateDnsState.PROVIDER,
+                    com.adshield.pro.core.dns.BypassVisibility.PrivateDnsState.OPPORTUNISTIC -> 1
+                    else -> 0
+                }
+                com.adshield.pro.core.dns.BypassVisibility.coverageLabel(
+                    filteredQueries = allTimeTotalQueries.value,
+                    bypassSignals = resolverSignals + privateDnsSignals
+                )
+            } else {
+                "Bypass visibility is off — coverage is not being reported."
+            }
 
             val elapsed = System.currentTimeMillis() - startedAt
             lastFindings = findings

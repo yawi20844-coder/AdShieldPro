@@ -76,7 +76,7 @@ needs its own approved design before any code.
 
 ## EV-006 — Adaptive vendor rules with probation and auto-revert
 
-**Status: CORE IMPLEMENTED 2026-12-07** — `core/rules/AdaptiveRuleEngine.kt` + 8 tests (consent gate, probation, auto-revert on user report and on anchored failures, allowlist precedence, feature-flag rollback). UI consent sheet + service wiring pending the CI-verified pass.
+**Status: WIRED 2026-12-07** — `core/rules/AdaptiveRuleEngine.kt` + 9 tests (consent gate, probation, auto-revert on user report and on anchored failures, allowlist precedence, feature-flag rollback, duplicate-proposal refusal). **Live**: `AdaptiveRulesCoordinator` home, VPN-service DNS verdict (after the curated engine; an explicit user allowlist always wins), Settings "Adaptive Privacy" panel (master switch + per-rule consent + breakage report), proposals from the behavioural pipeline. Master switch defaults **OFF** — nothing learned blocks until the user opts in.
 1. **Problem:** heuristic detections (CNAME cloaking, beacon shapes) only ever count as measure-only evidence; brand-new ad domains stay unblocked until a curated list catches up.
 2. **Evidence:** `core/intel/AetherPlaybook.kt` (BREAKAGE_RISK / MEASURE_ONLY classes, "recommendations only — never silently writes rules"), `core/intel/CnameAnalyzer.kt`, `core/intel/DnsAnomalyDetector.kt`, `core/agents/AgentRuntime.kt` (DeterministicActionGate).
 3. **Explanation:** grouping heuristic signals per vendor yields actionable rules. The breakage risk is contained not by never blocking but by **probation**: every accepted rule auto-reverts when breakage signals appear (resolution failures anchored to the affected site/app, or an explicit user report), and the revert is recorded as a labelled sample for EV-003.
@@ -116,7 +116,7 @@ needs its own approved design before any code.
 
 ## EV-008 — Per-app privacy dashboard
 
-**Status: CORE IMPLEMENTED 2026-12-07** — `core/stats/AppPrivacySummary.kt` + 3 tests (grouping, vendor breakdown, 7-day retention pruning). The screen/UI is pending.
+**Status: WIRED 2026-12-07** — `core/stats/AppPrivacySummary.kt` + 3 tests (grouping, vendor breakdown, 7-day retention pruning). **Live**: bounded in-memory (app x domain) window in `AdShieldRepository` (4000 rows; memory-only like the per-app counters), summarised in the analysis pipeline, shown in the Settings panel.
 1. **Problem:** users cannot see WHICH app produced blocked/allowed ad traffic; stats are aggregate.
 2. **Evidence:** `core/dns/UidAttributionCache.kt` (query→uid attribution exists), `core/stats/AppBlockTally.kt` (top apps).
 3. **Explanation:** attribution turns "1,200 trackers blocked" into "GCash tried 3 ad endpoints; TikTok tried 240" — the feature that makes the value legible per app.
@@ -154,7 +154,7 @@ needs its own approved design before any code.
 
 ## EV-010 — DoH / Private-DNS bypass visibility (detection only)
 
-**Status: CORE IMPLEMENTED 2026-12-07** — `core/dns/BypassVisibility.kt` + 3 tests (exact endpoint matching, Private-DNS parsing, coverage labels that never claim the whole device). Settings-reading wiring pending.
+**Status: WIRED 2026-12-07** — `core/dns/BypassVisibility.kt` + 4 tests (exact endpoint matching, Private-DNS parsing incl. "Hostname" mode, coverage labels that never claim the whole device). **Live**: `readPrivateDnsState()` (Settings.Global, read-only), coverage label from live totals + observed in-app-DoH/Private-DNS signals, per-visibility switch in the Settings panel.
 1. **Problem:** apps using their own DoH, or the device's Private DNS setting, can bypass local DNS filtering silently while the user believes coverage is total.
 2. **Evidence:** architecture invariant "DNS-only routing, fail-closed resolver" (`core/agents/AgentRuntime.kt`); the known-gaps list below.
 3. **Explanation:** interception is deliberately off the table (it needs TLS interception). Detection is not: we can check the Private DNS setting, match connections to known public-resolver endpoints where our routing sees them, and name apps with known in-app DoH — then report coverage honestly.

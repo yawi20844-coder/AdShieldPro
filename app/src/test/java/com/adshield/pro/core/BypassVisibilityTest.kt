@@ -23,6 +23,7 @@ class BypassVisibilityTest {
         assertEquals(BypassVisibility.PrivateDnsState.OFF, BypassVisibility.parsePrivateDnsSetting("off"))
         assertEquals(BypassVisibility.PrivateDnsState.OPPORTUNISTIC, BypassVisibility.parsePrivateDnsSetting("opportunistic"))
         assertEquals(BypassVisibility.PrivateDnsState.PROVIDER, BypassVisibility.parsePrivateDnsSetting("hostname:dns.google"))
+        assertEquals(BypassVisibility.PrivateDnsState.PROVIDER, BypassVisibility.parsePrivateDnsSetting("Hostname:dns.google"))
         assertEquals(BypassVisibility.PrivateDnsState.UNKNOWN, BypassVisibility.parsePrivateDnsSetting(null))
         assertEquals(BypassVisibility.PrivateDnsState.UNKNOWN, BypassVisibility.parsePrivateDnsSetting("hostname:"))
     }
