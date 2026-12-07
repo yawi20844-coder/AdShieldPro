@@ -27,6 +27,8 @@ import com.adshield.pro.engine.dns.UpstreamDnsResolver
 import com.adshield.pro.engine.filter.FilterRuleEngine
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
+import com.adshield.pro.core.dns.TunnelLoopGuard
+import com.adshield.pro.core.dns.UidAttributionCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -35,7 +37,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentHashMap
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
@@ -64,7 +65,11 @@ class AdShieldVpnService : VpnService() {
     private var tunnelJob: Job? = null
     private val tunWriteLock = Any()
     private data class AppAttribution(val packageName: String, val label: String)
-    private val appAttributionByUid = ConcurrentHashMap<Int, AppAttribution>()
+    /**
+     * Bounded LRU of uid -> app. Replaces an unbounded ConcurrentHashMap that also cached transient
+     * lookup failures forever. See UidAttributionCache for the reasoning.
+     */
+    private val appAttributionByUid = UidAttributionCache(maxEntries = 512)
 
     @Volatile
     private var isPaused: Boolean = false
@@ -124,7 +129,11 @@ class AdShieldVpnService : VpnService() {
     }
 
     private fun startVpnTunnel() {
+        // Cancel the old loop AND wait for it to release the descriptor before closing it.
+        // Closing the fd out from under a blocked read made every further read fail instantly;
+        // combined with the old `continue`, that was an unbounded busy loop.
         tunnelJob?.cancel()
+        tunnelJob = null
         closeTunInterface()
 
         repository.updateVpnStatus(VpnStatus.STARTING)
@@ -202,19 +211,35 @@ class AdShieldVpnService : VpnService() {
         val inputStream = FileInputStream(pfd.fileDescriptor)
         val outputStream = FileOutputStream(pfd.fileDescriptor)
         val packetBuffer = ByteArray(MAX_PACKET_SIZE)
+        var consecutiveErrors = 0
 
         try {
-            while (serviceScope.isActive && vpnInterface != null) {
+            while (serviceScope.isActive) {
+                // The loop is bound to THIS descriptor, not to the reassignable `vpnInterface`
+                // field. Testing the field let a cancelled loop keep running against a closed
+                // descriptor after a config reload installed a new one (100% CPU spin).
+                if (pfd.fd == -1) break
                 val length = try {
-                    inputStream.read(packetBuffer)
+                    val read = inputStream.read(packetBuffer)
+                    consecutiveErrors = 0
+                    read
                 } catch (_: InterruptedIOException) {
                     break
                 } catch (e: Exception) {
-                    if (!serviceScope.isActive) break
+                    consecutiveErrors++
+                    val action = TunnelLoopGuard.afterReadError(
+                        descriptorStillValid = pfd.fd != -1,
+                        consecutiveErrors = consecutiveErrors,
+                        serviceActive = serviceScope.isActive
+                    )
+                    if (action == TunnelLoopGuard.Action.BREAK) break
                     continue
                 }
 
-                if (length <= 0) continue
+                if (length <= 0) {
+                    if (TunnelLoopGuard.afterEmptyRead(serviceScope.isActive) == TunnelLoopGuard.Action.BREAK) break
+                    continue
+                }
 
                 val parsedPacket = IpPacketFraming.parseIpPacket(packetBuffer, length) ?: continue
 
@@ -323,15 +348,27 @@ class AdShieldVpnService : VpnService() {
             InetSocketAddress(InetAddress.getByAddress(packet.destinationAddress), packet.destinationPort)
         )
         if (uid == Process.INVALID_UID) return null
-        appAttributionByUid[uid]?.let { return it }
+        val now = System.currentTimeMillis()
+        appAttributionByUid.get(uid, now)?.let { (pkg, label) -> return AppAttribution(pkg, label) }
+        // A previous lookup for this uid failed very recently: skip PackageManager for a moment so a
+        // DNS burst cannot hammer it, but do NOT treat the failure as this app's identity.
+        if (appAttributionByUid.isKnownUnresolved(uid, now)) return null
         val packageName = packageManager.getPackagesForUid(uid)
             ?.firstOrNull { it != this.packageName }
             ?: packageManager.getPackagesForUid(uid)?.firstOrNull()
-            ?: return null
-        val appInfo = packageManager.getApplicationInfo(packageName, 0)
-        val attribution = AppAttribution(packageName, packageManager.getApplicationLabel(appInfo).toString())
-        appAttributionByUid[uid] = attribution
-        attribution
+        if (packageName == null) {
+            appAttributionByUid.putUnresolved(uid, now)
+            return null
+        }
+        val appInfo = runCatching { packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+        if (appInfo == null) {
+            appAttributionByUid.putUnresolved(uid, now)
+            return null
+        }
+        val label = runCatching { packageManager.getApplicationLabel(appInfo).toString() }.getOrNull()
+            ?: packageName
+        appAttributionByUid.putResolved(uid, packageName, label, now)
+        AppAttribution(packageName, label)
     }.getOrNull()
 
     private suspend fun processDnsQuery(

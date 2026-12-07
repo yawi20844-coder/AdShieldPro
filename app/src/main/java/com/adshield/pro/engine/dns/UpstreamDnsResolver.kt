@@ -448,11 +448,21 @@ class UpstreamDnsResolver @Inject constructor() {
             val requestPacket = DatagramPacket(rawDnsQuery, rawDnsQuery.size, address, 53)
             socket.send(requestPacket)
 
-            val receiveBuf = ByteArray(4096)
+            // 64 KiB, not 4096: an IoT-friendly TXT answer (SPF/DKIM, ~4.2 KB) is larger than 4096
+            // and was silently TRUNCATED here. The datagram arrived complete and the tail was cut
+            // off by our own buffer, so no TC bit was raised and the TCP retry never happened. The
+            // client received a syntactically broken packet and the domain simply failed to resolve
+            // - intermittently, only for large records, which is the worst kind of bug to diagnose.
+            val receiveBuf = ByteArray(DATAGRAM_BUFFER_BYTES)
             val responsePacket = DatagramPacket(receiveBuf, receiveBuf.size)
             socket.receive(responsePacket)
             if (responsePacket.length < 12) {
                 throw IllegalStateException("Short UDP DNS response (${responsePacket.length} bytes)")
+            }
+            if (responsePacket.length >= receiveBuf.size) {
+                // The datagram exactly filled the buffer, so we cannot know whether it was cut.
+                // Retry over TCP rather than return bytes we are not sure are complete.
+                throw IllegalStateException("UDP DNS response may be truncated at ${receiveBuf.size} bytes; retrying over TCP")
             }
             return receiveBuf.copyOfRange(0, responsePacket.length)
         }
@@ -504,5 +514,7 @@ class UpstreamDnsResolver @Inject constructor() {
 
     companion object {
         private val DNS_MESSAGE_MEDIA_TYPE = "application/dns-message".toMediaType()
+        /** Maximum size of a UDP datagram payload, so no legitimate answer can be cut by us. */
+        private const val DATAGRAM_BUFFER_BYTES = 65535
     }
 }

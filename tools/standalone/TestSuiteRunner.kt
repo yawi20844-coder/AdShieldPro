@@ -22,7 +22,9 @@ fun main(args: Array<String>) {
     }.ifEmpty {
         listOf(
             "com.adshield.pro.core.CoreIntelligenceTest",
-            "com.adshield.pro.core.DnsCachePolicyTest"
+            "com.adshield.pro.core.DnsCachePolicyTest",
+            "com.adshield.pro.core.TunnelLoopGuardTest",
+            "com.adshield.pro.core.UidAttributionCacheTest"
         )
     }
 
