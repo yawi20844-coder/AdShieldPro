@@ -181,4 +181,77 @@ class CryptoInventoryTest {
         assertTrue("summary must count the deprecated usage", a.summary.contains("1 deprecated"))
         assertTrue("summary must count the quantum-vulnerable usage", a.summary.contains("1 quantum-vulnerable"))
     }
+
+    @Test
+    fun aBareEcKeyIsBrokenByShorNotMerelyWeakened() {
+        // Defect pinned: "EC" - the most common way an app asks AndroidKeyStore for elliptic-curve
+        // keys - matched no classic-name substring ("ec" would match "ecb"), so it fell through to
+        // the default and was reported QUANTUM_WEAKENED with advice "Review at next rotation".
+        // Shor's algorithm breaks elliptic-curve cryptography outright; there is nothing to
+        // review. This understated the most severe result the tool can produce.
+        val a = assess("EC", 256, Purpose.TRANSPORT_AUTH)
+        assertEquals(QuantumRisk.QUANTUM_VULNERABLE, a.quantumRisk)
+        assertFalse(
+            "advice must not be the idle fallback, was: ${a.recommendation}",
+            a.recommendation.contains("Review at next rotation")
+        )
+    }
+
+    @Test
+    fun nistCurveAndMontgomeryNamesAreRecognised() {
+        for (name in listOf("secp256r1", "secp384r1", "curve25519", "curve448", "P-256", "P-384")) {
+            assertEquals(
+                "$name denotes EC key material",
+                QuantumRisk.QUANTUM_VULNERABLE,
+                assess(name, purpose = Purpose.TRANSPORT_KEX).quantumRisk
+            )
+        }
+    }
+
+    @Test
+    fun ecSubstringCollisionsAreStillSafe() {
+        // The word-boundary match must not swallow unrelated names. "ECB" contains "ec" but is a
+        // block-cipher mode, not a key algorithm, and "aead" is not EC either.
+        for (name in listOf("ECB", "AES/ECB/PKCS5Padding", "aead", "ec2")) {
+            val risk = assess(name, purpose = Purpose.DATA_AT_REST).quantumRisk
+            assertTrue(
+                "$name must not be classified as a Shor-broken public-key algorithm, got $risk",
+                risk != QuantumRisk.QUANTUM_VULNERABLE
+            )
+        }
+    }
+
+    @Test
+    fun adviceForABrokenKeyDependsOnWhatTheKeyIsFor() {
+        // A data-at-rest key is not a transport identity. Telling its owner to wait for Conscrypt
+        // or to track APK signature support is advice they cannot act on.
+        val atRest = assess("EC", 256, Purpose.DATA_AT_REST)
+        assertEquals(QuantumRisk.QUANTUM_VULNERABLE, atRest.quantumRisk)
+        assertTrue(
+            "data-at-rest advice must mention encryption at rest, was: ${atRest.recommendation}",
+            atRest.recommendation.contains("AES-256-GCM") || atRest.recommendation.contains("ChaCha20")
+        )
+        assertFalse(
+            "must not give TLS transport advice for stored data",
+            atRest.recommendation.contains("Conscrypt")
+        )
+
+        val signing = assess("EC", 256, Purpose.SIGNING)
+        assertTrue(
+            "APK signing advice must warn against claiming PQ-signed APKs",
+            signing.recommendation.contains("Do NOT claim PQ-signed APKs")
+        )
+
+        val kex = assess("EC", 256, Purpose.TRANSPORT_KEX)
+        assertTrue(
+            "key-exchange advice must name a hybrid KEM",
+            kex.recommendation.contains("ML-KEM")
+        )
+
+        val derived = assess("EC", 256, Purpose.KEY_DERIVATION)
+        assertTrue(
+            "key-derivation advice must point at a KDF, was: ${derived.recommendation}",
+            derived.recommendation.contains("KDF")
+        )
+    }
 }

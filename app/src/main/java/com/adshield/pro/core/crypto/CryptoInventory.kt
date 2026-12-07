@@ -104,13 +104,37 @@ object CryptoInventory {
 
     private val CLASSIC_PUBLIC_KEY = setOf("rsa", "ecdsa", "ecdh", "dsa", "diffie-hellman", "x25519", "ed25519")
 
+    /**
+     * Elliptic-curve families that must be matched by WORD, not substring.
+     *
+     * "ec" as a bare substring matches "ecb", so it cannot join CLASSIC_PUBLIC_KEY; that is why
+     * an AndroidKeyStore algorithm literally named "EC" - the most common way an app asks for
+     * EC keys - fell through every branch. NIST curve names ("secp256r1") and the Montgomery/
+     * Edwards aliases ("curve25519") missed too, for the same reason.
+     *
+     * Shor's algorithm breaks elliptic-curve cryptography COMPLETELY, not partially: there is
+     * no weakening, no key-size cliff, no "review at next rotation". Reporting "EC" as merely
+     * QUANTUM_WEAKENED told an operator that EC keys need a size review, when the correct action
+     * is migration away from EC entirely for anything long-lived.
+     *
+     * `[^a-z0-9]` boundaries (not just `[^a-z]`) keep this from matching inside other tokens
+     * ("ec2", "aead").
+     */
+    private val ELLIPTIC_CURVE_WORD = Regex("(^|[^a-z0-9])(ec|ecc)([^a-z0-9]|$)")
+    private val ELLIPTIC_CURVE_FAMILY = listOf("secp", "curve25519", "curve448", "p-256", "p-384", "p-521")
+
+    /** True when the algorithm name denotes elliptic-curve key material. */
+    private fun isEllipticCurve(alg: String): Boolean =
+        ELLIPTIC_CURVE_WORD.containsMatchIn(alg) || ELLIPTIC_CURVE_FAMILY.any { alg.contains(it) }
+
     private fun isHashingAlgorithm(alg: String): Boolean =
         alg.contains("md5") || alg.contains("md4") || alg.contains("sha1") || alg.contains("sha-1") ||
             alg.contains("sha0") || alg.contains("ripemd") || alg.contains("whirlpool")
 
     private fun isPublicKeyAlgorithm(alg: String): Boolean =
         alg.contains("rsa") || alg.contains("dsa") || alg.contains("diffie") || alg.contains("dh") ||
-            alg.contains("ecdsa") || alg.contains("ecdh") || alg == "ec" || alg.contains("ed25519")
+            alg.contains("ecdsa") || alg.contains("ecdh") || alg.contains("ed25519") ||
+            isEllipticCurve(alg)
 
     private fun isSymmetricCipher(alg: String): Boolean =
         alg.contains("des") || alg.contains("rc2") || alg.contains("rc4") || alg.contains("blowfish") ||
@@ -129,7 +153,9 @@ object CryptoInventory {
             CLASSIC_PUBLIC_KEY.any { alg.contains(it) } ||
                 // "DH" is the standard abbreviation for finite-field Diffie-Hellman and must be
                 // matched as a word, not as a substring: "dh" inside other names would collide.
-                Regex("(^|[^a-z])dh([^a-z]|$)").containsMatchIn(alg) -> QuantumRisk.QUANTUM_VULNERABLE
+                Regex("(^|[^a-z])dh([^a-z]|$)").containsMatchIn(alg) ||
+                // Bare "EC" / curve names: Shor breaks these outright (see ELLIPTIC_CURVE_WORD).
+                isEllipticCurve(alg) -> QuantumRisk.QUANTUM_VULNERABLE
             alg.contains("aes") -> if (bits != null && bits < 256) QuantumRisk.QUANTUM_WEAKENED else QuantumRisk.QUANTUM_SAFE
             alg.contains("chacha20") -> QuantumRisk.QUANTUM_SAFE
             alg.contains("sha-2") || alg.contains("sha256") || alg.contains("sha-256") ||
@@ -170,6 +196,21 @@ object CryptoInventory {
             quantumRisk == QuantumRisk.QUANTUM_VULNERABLE && usage.purpose == Purpose.SIGNING ->
                 "Android APK signing is RSA/EC based. PQ signing support must come from the platform; " +
                     "track Android's APK signature scheme roadmap. Do NOT claim PQ-signed APKs today."
+            // The transport branches above are about TLS. A key that protects DATA AT REST is
+            // not a transport identity: telling its owner to wait for Conscrypt, or to migrate
+            // APK signatures, is advice they cannot act on. Confidentiality at rest needs
+            // symmetric encryption with a PQ-safe margin, and the key-agreement half is what
+            // has to migrate.
+            quantumRisk == QuantumRisk.QUANTUM_VULNERABLE && usage.purpose == Purpose.DATA_AT_REST ->
+                "Data-at-rest keys cannot rely on this algorithm past the harvest-now-decrypt-later " +
+                    "horizon. Encrypt stored data with AES-256-GCM or ChaCha20-Poly1305, and wrap the " +
+                    "data key with a hybrid KEM (ML-KEM-768 + X25519) when the platform provides one."
+            quantumRisk == QuantumRisk.QUANTUM_VULNERABLE && usage.purpose == Purpose.KEY_DERIVATION ->
+                "Use this only as an input to a KDF, never as the long-term secret. Derive per-purpose " +
+                    "keys with HKDF and plan to move the underlying agreement to a hybrid ML-KEM construction."
+            quantumRisk == QuantumRisk.QUANTUM_VULNERABLE ->
+                "Plan migration away from this algorithm for long-lived use; Shor's algorithm breaks it. " +
+                    "Prefer ML-KEM/ML-DSA hybrids once the platform provides them."
             quantumRisk == QuantumRisk.QUANTUM_SAFE -> "Keep. Verify key size stays at/above policy."
             else -> "Review at next rotation."
         }
