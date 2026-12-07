@@ -23,6 +23,8 @@ fun main(args: Array<String>) {
         listOf(
             "com.adshield.pro.core.CoreIntelligenceTest",
             "com.adshield.pro.core.DnsCachePolicyTest",
+            "com.adshield.pro.core.QnameCaseRestorationTest",
+            "com.adshield.pro.core.QueryDispatcherTest",
             "com.adshield.pro.core.TunnelLoopGuardTest",
             "com.adshield.pro.core.UidAttributionCacheTest",
             "com.adshield.pro.core.RestorePlannerTest",

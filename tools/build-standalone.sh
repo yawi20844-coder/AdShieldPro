@@ -42,6 +42,8 @@ echo "[3/4] Compiling verification suite + runner"
 "$KOTLINC" -nowarn -cp "$OUT/classes:$CP_EXTRA" -d "$OUT/classes" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/DnsCachePolicyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/QnameCaseRestorationTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/QueryDispatcherTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/CodeAuditorDowngradeRuleTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/TunnelLoopGuardTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/UidAttributionCacheTest.kt" \
