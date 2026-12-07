@@ -226,8 +226,14 @@ class UpstreamDnsResolver @Inject constructor() {
         if (cached != null) {
             if (cached.expiresAtEpochMs > now) {
                 val rewritten = DnsPacketCodec.rewriteTransactionId(cached.wireResponse, query.transactionId)
+                // The cached bytes carry whatever QNAME case was in play when they were stored -
+                // our own 0x20 randomisation, most likely. This client asked in its own case, so
+                // restore it here too; the fresh-answer path does the same. Without this, a cache
+                // HIT would return a question the client never asked while a cache MISS would not,
+                // which is the kind of difference that only shows up under load.
+                val restored = DnsPacketCodec.restoreQuestionCase(rewritten, query.rawPayload)
                 return@withContext UpstreamResult(
-                    responseBytes = rewritten,
+                    responseBytes = restored,
                     protocolUsed = "${cached.protocolOrigin} (Cached)",
                     fromCache = true,
                     latencyMs = 0
@@ -503,10 +509,28 @@ class UpstreamDnsResolver @Inject constructor() {
         val dotHost = config.activeDotHost
         val sslSocket = sslFactory.createSocket(rawSocket, dotHost, config.preset.dotPort, true) as SSLSocket
         sslSocket.use { tls ->
+            // Verify the hostname DURING the handshake, not after it.
+            //
+            // Without endpointIdentificationAlgorithm the TLS handshake validates only the
+            // certificate CHAIN: any certificate from a trusted CA for *any* host completes the
+            // handshake, and the hostname is checked afterwards by hand. Two problems with that:
+            // the connection has already been established to a possibly wrong endpoint, and the
+            // manual check used HttpsURLConnection.getDefaultHostnameVerifier() - the deprecated
+            // permissive verifier, not the strict SAN/wildcard/IDN one the platform uses for
+            // HTTPS. Setting "HTTPS" here makes the platform enforce RFC 2818 / RFC 6125 rules
+            // itself and abort the handshake on a mismatch, so an attacker cannot even complete
+            // TLS with a valid certificate issued for a different name.
+            val params = tls.sslParameters
+            params.endpointIdentificationAlgorithm = "HTTPS"
+            tls.sslParameters = params
             tls.startHandshake()
+            // Belt and braces: the handshake now fails on mismatch on every modern JDK/Conscrypt,
+            // but an implementation that ignored the parameter must not silently pass.
             val session = tls.session
-            val verified = HttpsURLConnection.getDefaultHostnameVerifier().verify(dotHost, session)
-            if (!verified) {
+            if (session.peerCertificates.isEmpty()) {
+                throw SecurityException("DoT TLS session to $dotHost presented no peer certificate")
+            }
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(dotHost, session)) {
                 throw SecurityException("DoT TLS certificate hostname verification failed for $dotHost")
             }
 

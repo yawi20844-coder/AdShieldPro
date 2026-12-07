@@ -207,6 +207,39 @@ object DnsPacketCodec {
     }
 
     /**
+     * Puts the query's own QNAME bytes back into a response about to be handed to the client.
+     *
+     * Used on the cache-hit path: the stored answer was validated against a case-randomised query,
+     * so its question section carries a case the current client never sent. Returns [response]
+     * unchanged whenever the shapes do not match, because a wrong edit corrupts the packet and an
+     * unedited one is merely inelegant.
+     */
+    fun restoreQuestionCase(response: ByteArray, rawQuery: ByteArray): ByteArray {
+        if (response.size < 13) return response
+        val clientName = questionNameBytes(rawQuery) ?: return response
+        // Walk the response's own question name to find its extent, without trusting the query.
+        var pos = 12
+        while (pos < response.size) {
+            val len = response[pos].toInt() and 0xFF
+            if (len == 0) {
+                val end = pos + 1
+                val span = end - 12
+                if (span != clientName.size || end > response.size) return response
+                var differs = false
+                for (i in 0 until span) if (response[12 + i] != clientName[i]) { differs = true; break }
+                if (!differs) return response
+                val copy = response.copyOf()
+                System.arraycopy(clientName, 0, copy, 12, span)
+                return copy
+            }
+            if (len and 0xC0 != 0) return response
+            if (pos + 1 + len > response.size) return response
+            pos += 1 + len
+        }
+        return response
+    }
+
+    /**
      * Synthesizes a wire-format DNS response for a blocked domain.
      *
      * @param query Parsed incoming DNS query
