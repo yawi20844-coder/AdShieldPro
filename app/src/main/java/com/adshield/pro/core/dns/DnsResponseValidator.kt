@@ -195,7 +195,8 @@ object DnsResponseValidator {
         // Iterate answers; enforce the ancestry / CNAME rules.
         val answers = ArrayList<AnswerRecord>(anCount)
         val knownTargets = HashSet<String>()
-        knownTargets.add(questionName.trimEnd('.').lowercase())
+        val qNorm = questionName.trimEnd('.').lowercase()
+        knownTargets.add(qNorm)
         knownTargets.addAll(cnameTargets)
         var cnameHops = 0
         for (i in 0 until anCount) {
@@ -216,7 +217,11 @@ object DnsResponseValidator {
             }
             val ownerNorm = owner.trimEnd('.').lowercase()
 
-            if (ownerNorm !in knownTargets && !questionName.endsWith(ownerNorm) && ownerNorm != "*") {
+            // Ancestry check on label boundaries: the owner must be the queried name itself
+            // or one of its parent domains (".suffix" boundary — a bare endsWith would let
+            // an answer owned by "e.com" pass for the query "www.example.com").
+            val isAncestor = ownerNorm == qNorm || qNorm.endsWith(".$ownerNorm")
+            if (ownerNorm !in knownTargets && !isAncestor && ownerNorm != "*") {
                 return ValidationResult(
                     Verdict.REJECT_UNRELATED_ANSWER,
                     "Answer owner '$ownerNorm' is unrelated to the queried name '$questionName'"

@@ -11,7 +11,7 @@ document, not on a toy format invented for the test.
    (`pyaxmlparser`, the reference Python AXML implementation used by many APK analysis tools).
 3. Both parsers must report the same tags and attribute values.
 
-## Independent parser output (recorded 2026-12-06)
+## Independent parser output (recorded 2026-12-06; re-run 2026-12-07)
 
 ```
 independent parser valid: True
@@ -23,6 +23,13 @@ independent parser valid: True
   intent-filter   []
   action          [('name','android.intent.action.VIEW')]
 ```
+
+Re-verified 2026-12-07 with `pyaxmlparser` (current release) after the fixture was made
+*well-formed* (every start tag now has its end tag in proper nesting order). The earlier
+fixture closed `<manifest>` immediately after its start tag, which stricter parsers accept
+only with a warning; the corrected fixture parses cleanly and the independent parser reports
+exactly the same seven elements and values as our parser (values print as `'true'`/`'23'`
+strings in the current pyaxmlparser, typed identically).
 
 Our parser extracts the same values (asserted by
 `CoreIntelligenceTest.axmlParser_extractsSecurityRelevantManifestFacts`).
@@ -40,6 +47,9 @@ These were discovered while making the two parsers agree and are now encoded in 
 4. Element name lives at `node + 20`; `attributeStart` at `node + 24`, relative to the
    `attrExt` block.
 5. Element chunk size is `36 + 20 × attributeCount`.
+6. End-element chunks carry the element name at `node + 20`; the parser must dispatch on
+   that name instead of treating any end tag as "close the current component" (regression
+   fixed 2026-12-07 — the old behaviour dropped every action after the first one).
 
 Limit: this validates *structure handling*. It does not validate behaviour on every obfuscated or
 packer-produced manifest; the parser is bounds-checked and fuzz-tested for that

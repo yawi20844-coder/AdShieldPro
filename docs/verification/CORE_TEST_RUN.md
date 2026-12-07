@@ -1,17 +1,39 @@
 # Core verification run
 
 **Command:** `tools/build-standalone.sh`
-**Environment:** JDK 17+ runtime, Kotlin compiler 2.5.0, no Gradle, no Android SDK, no network.
-**Date:** 2026-12-06
+**Environment:** JDK 17+ runtime, Kotlin compiler 2.5.x, no Gradle, no Android SDK, no network.
+**Dates:** 2026-12-06 (first run), 2026-12-07 (verification pass 2)
 
 ```
-SUMMARY passed=40 failed=0
+SUMMARY passed=50 failed=0
 ```
 
-All 40 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass. The same
-class runs under JUnit 4 in `./gradlew testDebugUnitTest` when the Android toolchain is present
-(the standalone harness only supplies a source-compatible shim so the suite is executable
-anywhere).
+All 50 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass (40 from
+the first run + 10 regression tests added by the 2026-12-07 review pass). The same class runs
+under JUnit 4 in `./gradlew testDebugUnitTest` when the Android toolchain is present (the
+standalone harness only supplies a source-compatible shim so the suite is executable anywhere).
+
+## Verification pass 2 — 2026-12-07
+
+A full review of every file added by Report #1 found 13 defects (see Report #2 in
+`docs/reports/DEVELOPMENT_REPORT.md`). Each fix is covered by a new test, so the suite is now
+50 tests:
+
+| Regression test | Defect covered |
+|---|---|
+| `homoglyph_leadingDigitsArePartOfANameNotLeetspeak` | digit-folding gate was dead code ("4chan" folded to "achan") |
+| `dnsValidator_ancestryChecksRespectLabelBoundaries` | suffix check without '.' boundary accepted unrelated answer owners |
+| `axmlParser_keepsAllActionsAcrossMultipleIntentFilters` | any inner end tag flushed the component and dropped actions |
+| `threatEngine_anomalyLeadsAreNeverContradictedByNoAdverseSignal` | "No adverse signal" contradicted hosts that had anomaly leads |
+| `aether_firstPartyShareCountsOnlyDnsInvisibleTraffic` | first-party share counted profile-allowed trackers |
+| `coordinator_timeBudgetIsFlaggedAndHealthLabelMatchesIsolation` | time budget unenforced; health label claimed isolation 2 failures early |
+| `sbomEngine_doesNotAttributeAVulnerabilityToASiblingArtifact` | prefix pattern matching flagged sibling artifacts |
+| `cryptoInventory_hybridKexIsQuantumSafeWhileClassicKexIsNot` | "X25519MLKEM768" misclassified quantum-vulnerable |
+| `urlInspector_scriptSchemesAreFlaggedEvenWhenTheValueIsNotAUrl` | `javascript:`/`data:` payloads hid behind the malformed short-circuit |
+| `formatting_isLocaleIndependent` | locale-dependent `%.1f` formatting broke metric strings on comma-decimal locales |
+
+The AXML fixture was also made well-formed (matching start/end tag nesting) and re-verified
+against an independent parser — see `docs/verification/AXML_CROSSCHECK.md`.
 
 ## Added in this pass
 

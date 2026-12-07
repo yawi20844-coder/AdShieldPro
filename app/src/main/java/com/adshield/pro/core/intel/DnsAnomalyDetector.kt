@@ -53,6 +53,10 @@ object DnsAnomalyDetector {
         val metrics: Map<String, String>
     )
 
+    /** Locale-independent number formatting so metric strings are byte-stable on every device. */
+    private fun fmt(pattern: String, value: Double): String =
+        java.lang.String.format(java.util.Locale.US, pattern, value)
+
     /** Shannon entropy in bits per character of a string. */
     fun shannonEntropy(text: String): Double {
         if (text.isEmpty()) return 0.0
@@ -113,11 +117,11 @@ object DnsAnomalyDetector {
                                             EvidenceSource.DNS_OBSERVATION,
                                             "Regular-interval queries (beaconing pattern)",
                                             "$host was queried ${hostEvents.size} times with mean interval " +
-                                                "${mean.toLong()} ms and jitter ${"%.1f".format(jitter * 100)}% " +
+                                                "${mean.toLong()} ms and jitter ${fmt("%.1f", jitter * 100)}% " +
                                                 "(threshold ${(config.jitterThreshold * 100).toInt()}%). " +
                                                 "Periodic check-ins are used by both legitimate telemetry and malware C2; " +
                                                 "this is a lead, not proof of compromise.",
-                                            0.0.let { EvidencePolarity.SUPPORTS },
+                                            EvidencePolarity.SUPPORTS,
                                             weight = 0.55,
                                             observedAtMs = nowMs,
                                             subject = host
@@ -126,7 +130,7 @@ object DnsAnomalyDetector {
                                     metrics = mapOf(
                                         "samples" to hostEvents.size.toString(),
                                         "meanIntervalMs" to mean.toLong().toString(),
-                                        "jitterPct" to "%.1f".format(jitter * 100)
+                                        "jitterPct" to fmt("%.1f", jitter * 100)
                                     )
                                 )
                             )
@@ -149,7 +153,7 @@ object DnsAnomalyDetector {
                 if (longLabels >= 3) reasons.add("$longLabels queries with labels ≥ ${config.longLabelThreshold} chars")
                 if (entropyHosts.isNotEmpty()) reasons.add("high-entropy subdomains (e.g. '${entropyHosts.first()}')")
                 if (txtRate > 0) reasons.add("$txtRate TXT/NULL/CNAME queries")
-                if (rate >= config.tunnelingRatePerMinute) reasons.add("rate ${"%.1f".format(rate)} queries/min to one site")
+                if (rate >= config.tunnelingRatePerMinute) reasons.add("rate ${fmt("%.1f", rate)} queries/min to one site")
                 reports.add(
                     AnomalyReport(
                         detector = "D2-TUNNELING-INDICATORS",
@@ -170,8 +174,8 @@ object DnsAnomalyDetector {
                         ),
                         metrics = mapOf(
                             "queries" to siteEvents.size.toString(),
-                            "ratePerMinute" to "%.1f".format(rate),
-                            "maxEntropy" to "%.2f".format(entropyHosts.maxOfOrNull { shannonEntropy(it) } ?: 0.0)
+                            "ratePerMinute" to fmt("%.1f", rate),
+                            "maxEntropy" to fmt("%.2f", entropyHosts.maxOfOrNull { shannonEntropy(DomainUtils.subdomainLabels(it).joinToString("")) } ?: 0.0)
                         )
                     )
                 )
@@ -201,7 +205,7 @@ object DnsAnomalyDetector {
                                     subject = site
                                 )
                             ),
-                            metrics = mapOf("nxdomainRatio" to "%.2f".format(ratio))
+                            metrics = mapOf("nxdomainRatio" to fmt("%.2f", ratio))
                         )
                     )
                 }
@@ -266,7 +270,7 @@ object DnsAnomalyDetector {
                     EvidenceSource.HISTORICAL_PATTERN,
                     "Query volume spike",
                     "'$site' produced $currentWindowCount queries this window vs a baseline of " +
-                        "${"%.1f".format(baselinePerWindow)} (${"%.1f".format(ratio)}×). " +
+                        "${fmt("%.1f", baselinePerWindow)} (${"%.1f".format(ratio)}×). " +
                         "Spikes can be updates, retries after an outage, or abuse.",
                     EvidencePolarity.SUPPORTS,
                     weight = 0.4,
@@ -274,7 +278,7 @@ object DnsAnomalyDetector {
                     subject = site
                 )
             ),
-            metrics = mapOf("ratio" to "%.2f".format(ratio))
+            metrics = mapOf("ratio" to fmt("%.2f", ratio))
         )
     }
 

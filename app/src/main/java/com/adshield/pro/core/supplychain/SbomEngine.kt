@@ -326,10 +326,20 @@ object SbomEngine {
         return 0
     }
 
+    /**
+     * Exact "group:name" matching (case-insensitive), or an exact *group* match when the
+     * pattern names a whole group without an artifact. A loose prefix match would let the
+     * "com.google.guava:guava" advisory flag the sibling artifact "guava-testlib", i.e. a
+     * vulnerability the component does not have — false attribution is worse than a miss.
+     */
     private fun matchesPattern(component: Component, advisory: Advisory): Boolean {
+        val pattern = advisory.componentPattern.trim()
         val id = "${component.group}:${component.name}"
-        return advisory.componentPattern.equals(id, ignoreCase = true) ||
-            id.startsWith(advisory.componentPattern, ignoreCase = true)
+        return if (pattern.contains(':')) {
+            pattern.equals(id, ignoreCase = true)
+        } else {
+            pattern.equals(component.group, ignoreCase = true)
+        }
     }
 
     /**

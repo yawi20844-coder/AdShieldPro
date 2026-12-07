@@ -112,7 +112,25 @@ object BinaryXmlParser {
         var currentExported: Boolean? = null
         var currentPermission: String? = null
         var currentActions = ArrayList<String>()
+        var currentHasFilter = false
         var inIntentFilter = false
+
+        fun flushComponent() {
+            val type = currentComponentType ?: return
+            components.add(
+                ComponentInfo(
+                    type = type,
+                    name = currentComponentName,
+                    exported = currentExported,
+                    hasIntentFilter = currentHasFilter || currentActions.isNotEmpty(),
+                    intentActions = currentActions.toList(),
+                    permission = currentPermission
+                )
+            )
+            currentComponentType = null
+            currentHasFilter = false
+            inIntentFilter = false
+        }
 
         var offset = 8
         var guard = 0
@@ -139,7 +157,7 @@ object BinaryXmlParser {
                     if (node != null) {
                         when (node.tag) {
                             "manifest" -> {
-                                                        packageName = node.attrString("package") ?: packageName
+                                packageName = node.attrString("package") ?: packageName
                                 versionName = node.attrString("versionName") ?: versionName
                                 versionCode = node.attrInt("versionCode")?.toLong() ?: versionCode
                             }
@@ -158,26 +176,16 @@ object BinaryXmlParser {
                                 appClass = node.attrString("name") ?: appClass
                             }
                             "activity", "activity-alias", "service", "receiver", "provider" -> {
-                                if (currentComponentType != null) {
-                                    components.add(
-                                        ComponentInfo(
-                                            type = currentComponentType!!,
-                                            name = currentComponentName,
-                                            exported = currentExported,
-                                            hasIntentFilter = currentActions.isNotEmpty(),
-                                            intentActions = currentActions.toList(),
-                                            permission = currentPermission
-                                        )
-                                    )
-                                }
+                                flushComponent()
                                 currentComponentType = node.tag
                                 currentComponentName = node.attrString("name") ?: ""
                                 currentExported = node.attrBool("exported")
                                 currentPermission = node.attrString("permission")
                                 currentActions = ArrayList()
+                                currentHasFilter = false
                                 inIntentFilter = false
                             }
-                            "intent-filter" -> inIntentFilter = true
+                            "intent-filter" -> { inIntentFilter = true; currentHasFilter = true }
                             "action" -> if (inIntentFilter) {
                                 node.attrString("name")?.let { currentActions.add(it) }
                             }
@@ -185,24 +193,27 @@ object BinaryXmlParser {
                     }
                 }
                 RES_XML_END_ELEMENT_TYPE -> {
-                    if (currentComponentType != null) {
-                        components.add(
-                            ComponentInfo(
-                                type = currentComponentType!!,
-                                name = currentComponentName,
-                                exported = currentExported,
-                                hasIntentFilter = currentActions.isNotEmpty(),
-                                intentActions = currentActions.toList(),
-                                permission = currentPermission
-                            )
-                        )
-                        currentComponentType = null
+                    // End-element chunks carry the element name at node+20 (16-byte node
+                    // header + 4-byte namespace). Only the matching tag may close parser
+                    // state: closing any inner tag (</action>, </meta-data>, ...) must not
+                    // flush the component or end the intent-filter, or components with
+                    // several actions / filters lose data.
+                    val endName = if (offset + 24 <= bytes.size) {
+                        strings.getOrNull(u32(bytes, offset + 20))
+                    } else null
+                    when (endName) {
+                        "intent-filter" -> inIntentFilter = false
+                        "activity", "activity-alias", "service", "receiver", "provider" ->
+                            if (endName == currentComponentType) flushComponent()
+                        else -> Unit
                     }
-                    inIntentFilter = false
                 }
             }
             offset += chunkSize
         }
+
+        // A truncated document may end before the component's END_ELEMENT; keep the finding.
+        flushComponent()
 
         if (packageName.isEmpty()) {
             return ParseResult.Failure("Manifest tag or package attribute missing; document may be corrupt")

@@ -97,13 +97,11 @@ object CryptoInventory {
             (bits != null && alg.contains("rsa") && bits < 2048) ||
             (bits != null && alg.contains("ec") && bits < 256)
         val quantumRisk = when {
-            CLASSIC_PUBLIC_KEY.any { alg.contains(it) } || alg.contains("rsa") ->
-                if (alg == "x25519" || alg.startsWith("ml") || alg.contains("kyber")) {
-                    if (alg.startsWith("ml") || alg.contains("kyber")) QuantumRisk.QUANTUM_SAFE
-                    else QuantumRisk.QUANTUM_VULNERABLE
-                } else QuantumRisk.QUANTUM_VULNERABLE
+            // Post-quantum primitives first: hybrid suites such as "X25519MLKEM768" contain a
+            // classic component name but are PQ-safe because of the ML-KEM/ML-DSA part.
             alg.contains("ml-kem") || alg.contains("mlkem") || alg.contains("ml-dsa") || alg.contains("mldsa") ||
                 alg.contains("slh-dsa") || alg.contains("sphincs") || alg.contains("kyber") -> QuantumRisk.QUANTUM_SAFE
+            CLASSIC_PUBLIC_KEY.any { alg.contains(it) } || alg.contains("rsa") -> QuantumRisk.QUANTUM_VULNERABLE
             alg.contains("aes") -> if (bits != null && bits < 256) QuantumRisk.QUANTUM_WEAKENED else QuantumRisk.QUANTUM_SAFE
             alg.contains("chacha20") -> QuantumRisk.QUANTUM_SAFE
             alg.contains("sha-2") || alg.contains("sha256") || alg.contains("sha-256") ||

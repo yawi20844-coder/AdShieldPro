@@ -128,7 +128,6 @@ object CnameAnalyzer {
         "adjust.com" to "Adjust",
         "kochava.com" to "Kochava",
         "singular.net" to "Singular",
-        "amplitude.com" to "Amplitude",
         "tune.com" to "TUNE/HasOffers",
         "admob.com" to "Google AdMob",
         "unityads.unity3d.com" to "Unity Ads",

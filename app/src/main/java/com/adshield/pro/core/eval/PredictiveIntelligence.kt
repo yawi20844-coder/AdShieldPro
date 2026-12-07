@@ -23,6 +23,10 @@ import kotlin.math.ln
  */
 object PredictiveIntelligence {
 
+    /** Locale-independent number formatting so reports are byte-stable on every device. */
+    private fun fmt(pattern: String, value: Double): String =
+        java.lang.String.format(java.util.Locale.US, pattern, value)
+
     /** Minimum observation days before any trend statement is made at all. */
     const val MIN_DAYS_FOR_TREND = 14
 
@@ -44,8 +48,8 @@ object PredictiveIntelligence {
         fun describe(): String = if (!available) {
             "Forecast unavailable: $reason"
         } else {
-            "Expected ${"%.1f".format(expected)} events/day (interval ${"%.0f".format(lowBound)}–" +
-                "${"%.0f".format(highBound)}), direction $direction. " +
+            "Expected ${fmt("%.1f", expected)} events/day (interval ${fmt("%.0f", lowBound)}–" +
+                "${fmt("%.0f", highBound)}), direction $direction. " +
                 "Statistical trend, not a guarantee; interval widens with noise."
         }
     }
@@ -154,7 +158,7 @@ object PredictiveIntelligence {
         return Forecast(
             available = true,
             reason = if (direction == Direction.STABLE) {
-                "trend not distinguishable from noise (deviance ${"%.2f".format(improvement)} ≤ $MIN_DEVIANCE_IMPROVEMENT)"
+                "trend not distinguishable from noise (deviance ${fmt("%.2f", improvement)} ≤ $MIN_DEVIANCE_IMPROVEMENT)"
             } else "",
             slopePerDay = b,
             expected = expected,

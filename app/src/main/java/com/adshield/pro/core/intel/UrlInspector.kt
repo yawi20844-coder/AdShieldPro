@@ -152,6 +152,26 @@ object UrlInspector {
      * combines them with domain/threat-intel evidence via [com.adshield.pro.core.evidence.EvidenceMath].
      */
     fun structuralEvidence(parsed: ParsedUrl, nowMs: Long): List<EvidenceRecord> {
+        // Script/data schemes must be flagged even when the rest of the value is not a
+        // navigable URL (the classic payloads "javascript:alert(1)" / "data:text/html,…"
+        // parse as malformed hosts and would otherwise hide behind the malformed short-circuit).
+        val rawLower = parsed.raw.lowercase()
+        if (rawLower.startsWith("javascript:") || rawLower.startsWith("data:") || rawLower.startsWith("vbscript:")) {
+            return listOf(
+                EvidenceRecord(
+                    kind = EvidenceKind.OBSERVED,
+                    source = EvidenceSource.URL_STRUCTURE_HEURISTIC,
+                    summary = "Script/data scheme",
+                    detail = "URL uses a ${parsed.raw.substringBefore(':')} scheme that executes content rather than navigating. " +
+                        "Browsers must never be handed this as a link target.",
+                    polarity = EvidencePolarity.SUPPORTS,
+                    weight = 0.6,
+                    observedAtMs = nowMs,
+                    subject = parsed.raw.take(200)
+                )
+            )
+        }
+
         if (parsed.malformed) {
             return listOf(
                 EvidenceRecord(
@@ -302,12 +322,6 @@ object UrlInspector {
 
         if (!parsed.isHttps) {
             add("Plaintext HTTP", "The URL does not use HTTPS.", 0.25)
-        }
-
-        // Data / blob-ish schemes smuggled into a URL field.
-        val rawLower = parsed.raw.lowercase()
-        if (rawLower.startsWith("javascript:") || rawLower.startsWith("data:")) {
-            add("Script/data scheme", "URL uses a ${parsed.raw.substringBefore(':')} scheme that executes content rather than navigating.", 0.6)
         }
 
         return out

@@ -55,7 +55,12 @@ data class AgentSpec(
     val id: AgentId,
     val description: String,
     val capabilities: AgentCapabilities,
-    /** Wall-clock budget for a single run. Exceeding it aborts only that agent's task. */
+    /**
+     * Wall-clock budget for a single run. The core is synchronous and thread-free, so a
+     * running analyzer cannot be preempted; instead every run is *measured against* this
+     * budget and over-budget runs are flagged in the result notes and audit trail, and the
+     * Android dispatcher enforces hard cancellation where threads exist.
+     */
     val timeBudgetMs: Long = 5_000,
     /** Max findings an agent may emit in one run; protects UI and notification spam. */
     val maxFindingsPerRun: Int = 50,
@@ -184,7 +189,8 @@ class AgentCoordinator(
             get() = when {
                 runs == 0 -> "Not yet run"
                 consecutiveFailures == 0 -> "Healthy"
-                consecutiveFailures < 3 -> "Degraded (${consecutiveFailures} failure(s))"
+                consecutiveFailures < AgentCoordinator.MAX_CONSECUTIVE_FAILURES ->
+                    "Degraded ($consecutiveFailures consecutive failure(s))"
                 else -> "Failing — isolated"
             }
     }
@@ -257,25 +263,30 @@ class AgentCoordinator(
             }
 
             val runStart = System.nanoTime()
-            val result = try {
-                val produced = executor(context).take(spec.maxFindingsPerRun)
-                AgentTaskResult(
-                    taskId = task.id,
-                    agentId = task.agentId,
-                    startedAtMs = started,
-                    durationMs = ((System.nanoTime() - runStart) / 1_000_000).coerceAtLeast(0),
-                    findings = produced
-                )
+            val outcome: Pair<List<Finding>, String?> = try {
+                executor(context).take(spec.maxFindingsPerRun) to null
             } catch (t: Throwable) {
-                AgentTaskResult(
-                    taskId = task.id,
-                    agentId = task.agentId,
-                    startedAtMs = started,
-                    durationMs = ((System.nanoTime() - runStart) / 1_000_000),
-                    findings = emptyList(),
-                    error = "${t.javaClass.simpleName}: ${t.message ?: "no message"}"
+                emptyList<Finding>() to "${t.javaClass.simpleName}: ${t.message ?: "no message"}"
+            }
+            val produced = outcome.first
+            val error = outcome.second
+            val elapsedNanos = System.nanoTime() - runStart
+            val notes = ArrayList<String>()
+            if (elapsedNanos > spec.timeBudgetMs * 1_000_000L) {
+                notes.add(
+                    "Exceeded time budget ${spec.timeBudgetMs} ms (ran ${elapsedNanos / 1_000_000} ms); " +
+                        "flagged so the dispatcher can shed load"
                 )
             }
+            val result = AgentTaskResult(
+                taskId = task.id,
+                agentId = task.agentId,
+                startedAtMs = started,
+                durationMs = (elapsedNanos / 1_000_000).coerceAtLeast(0),
+                findings = produced,
+                error = error,
+                notes = notes
+            )
 
             results.add(result)
             recordHealth(task.agentId, result)
@@ -338,25 +349,6 @@ class AgentCoordinator(
          * raw network sockets except the network diagnostics agent.
          */
         fun defaultSpecs(): Map<AgentId, AgentSpec> {
-            fun readOnly(
-                desc: String,
-                dns: Boolean = false,
-                pkgs: Boolean = false,
-                files: Boolean = false,
-                net: Boolean = false,
-                minSeverity: Severity = Severity.HIGH
-            ) = AgentSpec(
-                id = AgentId.GUARDIAN,
-                description = desc,
-                capabilities = AgentCapabilities(
-                    canReadDnsMetadata = dns,
-                    canReadPackages = pkgs,
-                    canReadFiles = files,
-                    canAccessNetwork = net
-                ),
-                minSeverityToNotify = minSeverity
-            )
-
             return listOf(
                 AgentSpec(
                     AgentId.SENTINEL,

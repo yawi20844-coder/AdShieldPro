@@ -47,7 +47,9 @@ object DetectionMetrics {
         val notes: List<String>
     ) {
         fun summaryLine(): String {
-            fun pct(v: Double?) = v?.let { "${"%.1f".format(it * 100)}%" } ?: "n/a"
+            fun pct(v: Double?) = v?.let {
+                java.lang.String.format(java.util.Locale.US, "%.1f", it * 100) + "%"
+            } ?: "n/a"
             return "n=${counts.total} P=${pct(precision)} R=${pct(recall)} " +
                 "FPR=${pct(falsePositiveRate)} FNR=${pct(falseNegativeRate)} F1=${pct(f1)}"
         }

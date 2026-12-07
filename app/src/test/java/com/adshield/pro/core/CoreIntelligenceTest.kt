@@ -150,11 +150,9 @@ class CoreIntelligenceTest {
     fun domainUtils_handlesPublicSuffixesAndEdgeCases() {
         assertEquals("example.co.uk", DomainUtils.registrableDomain("login.example.co.uk"))
         assertEquals("co.uk", DomainUtils.publicSuffix("login.example.co.uk"))
-        assertEquals("a.b.example.com", DomainUtils.registrableDomain("a.b.example.com").let {
-            // registrable is example.com; subdomains preserve order
-            "a.b.example.com"
-        })
         assertEquals("example.com", DomainUtils.registrableDomain("a.b.example.com"))
+        // A bare public suffix is returned as-is (documented conservative fallback).
+        assertEquals("co.uk", DomainUtils.registrableDomain("co.uk"))
         assertEquals(listOf("a", "b"), DomainUtils.subdomainLabels("a.b.example.com"))
         assertEquals("192.168.1.1", DomainUtils.registrableDomain("192.168.1.1"))
         assertTrue(DomainUtils.isIpLiteral("fd00:ad5:1e1d::2"))
@@ -442,7 +440,6 @@ class CoreIntelligenceTest {
         val neg = negatives.map { DetectionMetrics.LabelledSample(it, false, threatConfidence(it), group = "benign") }
         val all = pos + neg
         val report = DetectionMetrics.evaluate(all, threshold = 0.35)
-        println("DEBUG all=" + all.size + " notes=" + report.notes + " counts=" + report.counts)
 
         // Hard requirements the detector must meet on this labelled set.
         assertEquals("no false negatives allowed on the phish set: " + report.summaryLine(), 0, report.counts.fn)
@@ -600,7 +597,12 @@ class CoreIntelligenceTest {
      * byte-accurate writer. It is cross-checked against an independent parser (androguard)
      * during verification, so this is a real end-to-end fixture, not a toy.
      */
-    private fun buildMinimalAxm(large: Boolean = false): ByteArray {
+    private fun buildMinimalAxm(large: Boolean = false): ByteArray = buildAxm(large, multiFilter = false)
+
+    /** Variant with one activity carrying two intent filters and three actions. */
+    private fun buildMultiFilterAxm(): ByteArray = buildAxm(large = false, multiFilter = true)
+
+    private fun buildAxm(large: Boolean, multiFilter: Boolean): ByteArray {
         val strings = arrayListOf(
             "package", "com.test.sample", "versionName", "1.0", "uses-sdk",
             "minSdkVersion", "targetSdkVersion", "uses-permission", "name",
@@ -609,6 +611,10 @@ class CoreIntelligenceTest {
             "android.intent.action.VIEW", "manifest", "http://schemas.android.com/apk/res/android"
         )
         if (large) repeat(3000) { strings.add("filler_$it") }
+        val mainActionIdx = if (multiFilter) {
+            strings.add("android.intent.action.MAIN")
+            strings.size - 1
+        } else -1
 
         val body = java.io.ByteArrayOutputStream()
         fun u8(v: Int) = body.write(v and 0xFF)
@@ -667,15 +673,35 @@ class CoreIntelligenceTest {
             u16(0x0103); u16(16); u32(24); u32(1); u32(-1); u32(-1); u32(nameIdx)
         }
 
+        // Well-formed element nesting: every start tag gets its end tag in proper order, so
+        // independent parsers (androguard/pyaxmlparser) accept the document as genuine AXML
+        // instead of warning about orphaned elements.
         startElement(18, listOf(Triple(0, 1, 3), Triple(2, 3, 3)))   // <manifest package=... versionName=...>
-        endElement(18)
         startElement(4, listOf(Triple(5, 23, 0x10), Triple(6, 30, 0x10)))  // <uses-sdk>
+        endElement(4)
         startElement(7, listOf(Triple(8, 9, 3)))                     // <uses-permission name=...>
+        endElement(7)
         startElement(10, listOf(Triple(11, 1, 0x12), Triple(12, 1, 0x12))) // <application cleartext/backup>
         startElement(13, listOf(Triple(8, 1, 3), Triple(14, 1, 0x12)))     // <activity name=.Main exported>
-        startElement(15, emptyList())                                // <intent-filter>
-        startElement(16, listOf(Triple(8, 17, 3)))                   // <action VIEW>
-        endElement(16); endElement(15); endElement(13); endElement(10)
+        if (multiFilter) {
+            // Two intent filters, three actions: the parser must keep every action and must
+            // not close the component at the first inner end tag (regression 2026-12-07).
+            startElement(15, emptyList())                              // <intent-filter>
+            startElement(16, listOf(Triple(8, 17, 3)))                 // <action VIEW>
+            endElement(16)
+            startElement(16, listOf(Triple(8, mainActionIdx, 3)))      // <action MAIN>
+            endElement(16)
+            endElement(15)
+            startElement(15, emptyList())                              // <intent-filter>
+            startElement(16, listOf(Triple(8, 17, 3)))                 // <action VIEW>
+            endElement(16)
+            endElement(15)
+            endElement(13); endElement(10); endElement(18)
+        } else {
+            startElement(15, emptyList())                                // <intent-filter>
+            startElement(16, listOf(Triple(8, 17, 3)))                   // <action VIEW>
+            endElement(16); endElement(15); endElement(13); endElement(10); endElement(18)
+        }
         val chunks = body.toByteArray()
         val totalSize = 8 + stringPoolChunkSize + 8 + resMap.size * 4 + chunks.size
 
@@ -1139,6 +1165,162 @@ class CoreIntelligenceTest {
         assertTrue(solid.usable)
         assertTrue(solid.lowBound < solid.successRate && solid.successRate < solid.highBound)
         assertTrue("interval must be reported, not just a point", solid.highBound - solid.lowBound > 0.0)
+    }
+
+    // ---------------------------------------------------------------- verification pass 2026-12-07 (regressions)
+
+    @Test
+    fun homoglyph_leadingDigitsArePartOfANameNotLeetspeak() {
+        assertEquals("paypal", Homoglyph.skeleton("paypa1"))   // trailing digit = leetspeak
+        assertEquals("google", Homoglyph.skeleton("g00gle"))   // embedded digits = leetspeak
+        assertEquals("4chan", Homoglyph.skeleton("4chan"))     // leading digit is part of the name
+        assertEquals("1password", Homoglyph.skeleton("1password"))
+    }
+
+    @Test
+    fun dnsValidator_ancestryChecksRespectLabelBoundaries() {
+        // "e.com" is a bare string-suffix of "www.example.com" but NOT a parent domain; an
+        // answer owned by it must be rejected (regression: suffix check without '.' boundary).
+        val impostor = AdversarialLab.buildResponse(
+            txId = 7, questionName = "www.example.com", questionType = 1,
+            answers = listOf(Triple("e.com", 1, byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        )
+        val result = DnsResponseValidator.validate(impostor, 7, "www.example.com", 1)
+        assertFalse("unrelated owner on a bare suffix must be rejected: ${result.details}", result.accepted)
+        assertEquals(DnsResponseValidator.Verdict.REJECT_UNRELATED_ANSWER, result.verdict)
+
+        // The true parent domain is legitimate ancestry and must still be accepted.
+        val parent = AdversarialLab.buildResponse(
+            txId = 8, questionName = "www.example.com", questionType = 1,
+            answers = listOf(Triple("example.com", 1, byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        )
+        assertTrue(DnsResponseValidator.validate(parent, 8, "www.example.com", 1).accepted)
+    }
+
+    @Test
+    fun axmlParser_keepsAllActionsAcrossMultipleIntentFilters() {
+        val result = BinaryXmlParser.parse(buildMultiFilterAxm())
+        assertTrue("parser must succeed: $result", result is BinaryXmlParser.ParseResult.Success)
+        val manifest = (result as BinaryXmlParser.ParseResult.Success).manifest
+        assertEquals(1, manifest.components.size) // not flushed/duplicated per inner end tag
+        val activity = manifest.components.single()
+        assertEquals("activity", activity.type)
+        assertTrue(activity.hasIntentFilter)
+        assertEquals(3, activity.intentActions.size)
+        assertTrue(activity.intentActions.contains("android.intent.action.MAIN"))
+        assertEquals(2, activity.intentActions.count { it == "android.intent.action.VIEW" })
+    }
+
+    @Test
+    fun threatEngine_anomalyLeadsAreNeverContradictedByNoAdverseSignal() {
+        val host = "checkin.example-telemetry.com"
+        val lead = DnsAnomalyDetector.AnomalyReport(
+            detector = "D1-REGULAR-INTERVAL",
+            subject = host,
+            evidence = listOf(
+                EvidenceRecord(
+                    EvidenceKind.DERIVED, EvidenceSource.DNS_OBSERVATION,
+                    "beacon", "d", EvidencePolarity.SUPPORTS, 0.55, now, host
+                )
+            ),
+            metrics = emptyMap()
+        )
+        val finding = ThreatEngine.analyze(ThreatEngine.Input(host = host, nowMs = now, anomalyLeads = listOf(lead)))
+        assertTrue(
+            "a host with anomaly leads must not get a 'No adverse signal' contradiction",
+            finding.evidence.none { it.summary == "No adverse signal" }
+        )
+    }
+
+    @Test
+    fun aether_firstPartyShareCountsOnlyDnsInvisibleTraffic() {
+        val m = AetherPlaybook.measure(listOf("r1---sn-abc.googlevideo.com", "app.appsflyer.com"))
+        assertEquals(1, m.rawMeasureOnly)       // googlevideo only
+        assertEquals(1, m.rawAllowedByProfile)  // appsflyer allowed by the BALANCED profile
+        assertEquals(0, m.rawBlockable)
+        assertEquals("profile-allowed blockable traffic is not 'DNS cannot see'", 0.5, m.firstPartyShare, 0.001)
+    }
+
+    @Test
+    fun coordinator_timeBudgetIsFlaggedAndHealthLabelMatchesIsolation() {
+        val budgetSpec = AgentSpec(AgentId.AUDITOR, "budget test", AgentCapabilities(), timeBudgetMs = 0)
+        val coordinator = AgentCoordinator(specs = mapOf(AgentId.AUDITOR to budgetSpec))
+        val outcome = coordinator.run(
+            tasks = listOf(AgentTask(agentId = AgentId.AUDITOR, trigger = AgentTask.Trigger.PERIODIC, createdAtMs = 1)),
+            context = com.adshield.pro.core.agents.AgentContext(nowMs = now),
+            executors = mapOf(AgentId.AUDITOR to { _: com.adshield.pro.core.agents.AgentContext -> emptyList<Finding>() })
+        )
+        assertTrue(
+            "an over-budget run must be flagged in its notes: ${outcome.results.single().notes}",
+            outcome.results.single().notes.any { it.contains("time budget") }
+        )
+
+        val healthCoordinator = AgentCoordinator()
+        val failing: (com.adshield.pro.core.agents.AgentContext) -> List<Finding> = { throw RuntimeException("boom") }
+        repeat(3) {
+            healthCoordinator.run(
+                tasks = listOf(AgentTask(agentId = AgentId.AUDITOR, trigger = AgentTask.Trigger.PERIODIC, createdAtMs = 1)),
+                context = com.adshield.pro.core.agents.AgentContext(nowMs = now),
+                executors = mapOf(AgentId.AUDITOR to failing)
+            )
+        }
+        val label = healthCoordinator.healthOf(AgentId.AUDITOR).statusLabel
+        assertTrue("3 failures must be labelled degraded: $label", label.contains("Degraded"))
+        assertFalse(
+            "isolation must only be claimed at ${AgentCoordinator.MAX_CONSECUTIVE_FAILURES} failures: $label",
+            label.contains("isolated")
+        )
+    }
+
+    @Test
+    fun sbomEngine_doesNotAttributeAVulnerabilityToASiblingArtifact() {
+        val sibling = SbomEngine.buildSbom(
+            "t", listOf(SbomEngine.Component("com.google.guava", "guava-testlib", "31.0.0")), now
+        )
+        val evaluation = SbomEngine.evaluate(sibling, nowMs = now)
+        assertFalse(
+            "guava-testlib must not be flagged by the guava advisory",
+            evaluation.findings.any { it.advisory.id == "CVE-2023-45853" }
+        )
+    }
+
+    @Test
+    fun cryptoInventory_hybridKexIsQuantumSafeWhileClassicKexIsNot() {
+        val hybrid = CryptoInventory.classify(
+            CryptoInventory.Usage("hybrid kex", "X25519MLKEM768", CryptoInventory.Purpose.TRANSPORT_KEX), now
+        )
+        assertEquals(CryptoInventory.QuantumRisk.QUANTUM_SAFE, hybrid.quantumRisk)
+        val classic = CryptoInventory.classify(
+            CryptoInventory.Usage("kex", "X25519", CryptoInventory.Purpose.TRANSPORT_KEX), now
+        )
+        assertEquals(CryptoInventory.QuantumRisk.QUANTUM_VULNERABLE, classic.quantumRisk)
+        val pqSign = CryptoInventory.classify(
+            CryptoInventory.Usage("signing", "ML-DSA-65", CryptoInventory.Purpose.SIGNING), now
+        )
+        assertEquals(CryptoInventory.QuantumRisk.QUANTUM_SAFE, pqSign.quantumRisk)
+    }
+
+    @Test
+    fun urlInspector_scriptSchemesAreFlaggedEvenWhenTheValueIsNotAUrl() {
+        val js = UrlInspector.structuralEvidence(UrlInspector.parse("javascript:alert(document.cookie)"), now)
+        assertTrue(js.any { it.summary.contains("Script/data") })
+        val data = UrlInspector.structuralEvidence(UrlInspector.parse("data:text/html;base64,PHNjcmlwdD4="), now)
+        assertTrue(data.any { it.summary.contains("Script/data") })
+    }
+
+    @Test
+    fun formatting_isLocaleIndependent() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            val spike = DnsAnomalyDetector.detectVolumeSpike("example.com", 60, 5.0, now)!!
+            val ratio = spike.metrics["ratio"]!!
+            assertTrue("metric strings must use dot decimals under any locale: $ratio", ratio.contains('.') && !ratio.contains(','))
+            val m = AetherPlaybook.measure(listOf("ads.doubleclick.net", "r1.googlevideo.com"))
+            assertTrue("summary must use dot decimals under any locale: ${m.summary()}", m.summary().contains("50.0"))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
     }
 
 }

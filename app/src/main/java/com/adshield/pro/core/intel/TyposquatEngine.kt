@@ -151,20 +151,17 @@ object TyposquatEngine {
         val normalized = DomainUtils.normalize(host)
         if (normalized.isEmpty() || DomainUtils.isIpLiteral(normalized)) return emptyList()
         val reg = DomainUtils.registrableDomain(normalized)
-        val unicodeHost = Homoglyph.decodeIdnLabel(normalized)
         val regUnicode = DomainUtils.registrableDomain(Homoglyph.decodeIdnLabel(reg))
         val regName = regUnicode.substringBefore('.')
         val tld = regUnicode.substringAfterLast('.')
-        // Text skeleton (digits preserved) for typo distance; full skeleton for homoglyphs.
+        // Text skeleton (digits preserved) for typo distance.
         val skeletonName = Homoglyph.skeletonText(regName)
-        val regSkeleton = Homoglyph.skeleton(regUnicode)
         val results = ArrayList<LookalikeResult>()
 
         for (brand in PROTECTED_BRANDS) {
             if (brand.officialDomains.contains(reg) || knownOfficial.contains(reg)) continue
             if (normalized.endsWith(".${brand.name}")) continue
 
-            // 0. Exact registrable match under a non-official TLD is a TLD swap.
             // 1. Homoglyph / mixed script.
             if (Homoglyph.containsNonAscii(regUnicode) || Homoglyph.containsNonAscii(normalized)) {
                 // Compare the brand name against the foldable portion of the registrable

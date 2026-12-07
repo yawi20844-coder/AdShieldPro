@@ -87,7 +87,7 @@ object ApkRiskAssessor {
         permissions.map { perm ->
             val dangerous = DANGEROUS_PERMISSIONS[perm]
             when {
-                perm in SPECIAL_PERMISSIONS || (dangerous != null && perm in SPECIAL_PERMISSIONS) ->
+                perm in SPECIAL_PERMISSIONS ->
                     PermissionRisk(
                         perm,
                         PermissionRisk.Level.SPECIAL,
@@ -195,7 +195,7 @@ object ApkRiskAssessor {
             }
         }
         if (manifest.components.count { it.type == "activity" } > 30) {
-            add(manifest.packageName, "Large activity surface", "${manifest.components.size} components declared; attack surface grows with each exported entry point.", 0.15)
+            add(manifest.packageName, "Large activity surface", "${manifest.components.count { it.type == "activity" }} activities declared; attack surface grows with each exported entry point.", 0.15)
         }
 
         val posture = ArrayList<String>()
@@ -203,7 +203,7 @@ object ApkRiskAssessor {
             posture.add("Cleartext traffic is explicitly allowed (android:usesCleartextTraffic=true).")
             add(manifest.packageName, "Cleartext traffic allowed", "HTTP is permitted; user data can transit unencrypted networks in plaintext.", 0.6)
         }
-        if (manifest.usesCleartextTraffic == null && manifest.targetSdk < 28) {
+        if (manifest.usesCleartextTraffic == null && manifest.targetSdk in 1..27) {
             posture.add("No usesCleartextTraffic declared and targetSdk < 28: cleartext is allowed by default.")
             add(manifest.packageName, "Legacy cleartext default", "targetSdk ${manifest.targetSdk} < 28 permits cleartext by default.", 0.5)
         }

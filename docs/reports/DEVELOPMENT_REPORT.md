@@ -137,3 +137,94 @@ Each item: gates G5/G9/G10 must be closed before it is called complete.
 
 No APK was produced. No release was performed. Release signing remains operator-provided and was
 not touched.
+
+
+---
+---
+
+# Report #2 — 2026-12-07
+
+**Branch:** `arena/b95a413e-adshieldpro` (base `ad073ce` — the Generation 1 commit)
+**Application version:** `2.2.5` / `20205` (unchanged — no release performed)
+**Scope of this cycle:** *check every file added by Report #1 against its claims, and fix what
+is wrong.* No new features.
+
+---
+
+## 1. What was checked
+
+Every file Report #1 lists as "new" was reviewed line by line and re-executed:
+
+| Group | Files | Method |
+|---|---|---|
+| Intelligence core | 22 files in `app/src/main/java/com/adshield/pro/core/**` (~6,100 lines) | line-by-line review against each module's own documented contract + edge-case tracing |
+| Test suite | `CoreIntelligenceTest.kt` (1,144 lines, 40 tests) | full re-execution from scratch (JDK + Kotlin compiler obtained inside the sandbox; no Gradle/Android SDK, matching CI) |
+| Standalone harness | `tools/build-standalone.sh`, `tools/standalone/**` | re-executed; `--dump` path re-verified |
+| CI gate | `.github/workflows/core-verification.yml` | trigger-coverage review against what the suite actually reads |
+| Verification docs | `CORE_TEST_RUN.md`, `AXML_CROSSCHECK.md` | claims re-executed and re-checked against an **independent** parser |
+
+Baseline run before any change: `SUMMARY passed=40 failed=0` — the Report #1 claims reproduce.
+Final run after the fixes: `SUMMARY passed=50 failed=0` (10 regression tests added, one per
+defect class below).
+
+## 2. Defects found and fixed
+
+Each defect is real (not stylistic), is fixed, and has an executable regression test.
+
+| # | File | Defect | Fix | Regression test |
+|---|---|---|---|---|
+| 1 | `core/intel/Homoglyph.kt` | The `letterCount >= 3` digit-folding gate in `skeleton()` was dead code (pass 1 folded digit confusables unconditionally), so the documented guarantee was false: `"4chan"` folded to `"achan"`, `"1password"` to `"lpassword"` | A digit now folds to a letter only when it is not the first character **and** the name has ≥3 letters | `homoglyph_leadingDigitsArePartOfANameNotLeetspeak` |
+| 2 | `core/dns/DnsResponseValidator.kt` | R8 ancestry check used `questionName.endsWith(ownerNorm)` with no label boundary and no normalization — an answer owned by **`e.com`** was accepted for the query `www.example.com` (forged-answer surface) | `ownerNorm == qNorm \|\| qNorm.endsWith(".$ownerNorm")` on the normalized name | `dnsValidator_ancestryChecksRespectLabelBoundaries` |
+| 3 | `core/apk/BinaryXmlParser.kt` | **Any** `END_ELEMENT` flushed the current component and cleared the intent-filter state, so a component with several actions or several intent filters kept only its first action (and real manifests almost always have both) | End tags are dispatched by their name; only `</intent-filter>` closes a filter and only the matching component tag flushes the component; an open component is also flushed at EOF for truncated documents | `axmlParser_keepsAllActionsAcrossMultipleIntentFilters` |
+| 4 | `core/intel/ThreatEngine.kt` | The "No adverse signal" CONTRADICTS record was added even when the input carried DNS-anomaly leads — the engine contradicted the very leads it was handed | `benignSignal` now requires `anomalyLeads.isEmpty()` | `threatEngine_anomalyLeadsAreNeverContradictedByNoAdverseSignal` |
+| 5 | `core/intel/AetherPlaybook.kt` | `firstPartyShare` ("ad traffic DNS cannot see") counted blockable endpoints that the profile merely *allowed* — overstating what DNS cannot see | Split into `rawMeasureOnly` (DNS-invisible first-party) and `rawAllowedByProfile`; summary reports both | `aether_firstPartyShareCountsOnlyDnsInvisibleTraffic` |
+| 6 | `core/agents/AgentRuntime.kt` | `AgentSpec.timeBudgetMs` was documented as aborting over-budget runs but was never enforced | Every run is now measured against its budget and over-budget runs are flagged in the result notes and audit trail; the comment states honestly that the synchronous core cannot preempt a running analyzer (hard cancellation belongs to the Android dispatcher) | `coordinator_timeBudgetIsFlaggedAndHealthLabelMatchesIsolation` |
+| 7 | `core/agents/AgentRuntime.kt` | `HealthState.statusLabel` claimed `"Failing — isolated"` from 3 consecutive failures while isolation actually starts at `MAX_CONSECUTIVE_FAILURES = 5` | Label thresholds keyed to the constant | same test |
+| 8 | `core/supplychain/SbomEngine.kt` | `matchesPattern` used prefix matching, so the `com.google.guava:guava` advisory was attributed to the sibling artifact `guava-testlib` (a vulnerability the component does not have) | Exact `group:name` match (or exact group match for group-level patterns) | `sbomEngine_doesNotAttributeAVulnerabilityToASiblingArtifact` |
+| 9 | `core/crypto/CryptoInventory.kt` | Hybrid PQ suites such as **`X25519MLKEM768`** — the very name the module recommends — were classified `QUANTUM_VULNERABLE`, because the classic-component branch ran before the post-quantum check | PQ primitive detection runs first; plain `X25519` still classifies as vulnerable | `cryptoInventory_hybridKexIsQuantumSafeWhileClassicKexIsNot` |
+| 10 | `core/intel/UrlInspector.kt` | Classic script payloads (`javascript:alert(1)`, `data:text/html,…`) parse as malformed hosts and returned before the "Script/data scheme" check — which was therefore unreachable for exactly the payloads it exists for | The scheme check now runs before the malformed short-circuit (and covers `vbscript:`) | `urlInspector_scriptSchemesAreFlaggedEvenWhenTheValueIsNotAUrl` |
+| 11 | 4 modules | `"%.1f".format(…)` uses the device locale: on comma-decimal locales (e.g. `de_DE`) machine-readable metric strings became `"12,00"` — breaking the deterministic-report contract | All numeric formatting pinned to `Locale.US` (`DnsAnomalyDetector`, `AetherPlaybook`, `DetectionMetrics`, `PredictiveIntelligence`) | `formatting_isLocaleIndependent` |
+| 12 | `core/intel/DomainUtils.kt` | `isIpLiteral` treated any string with one colon as an IP (`"example.com:8080"`, `"javascript:alert(1)"`), short-circuiting later analysis on such inputs | IPv6-literal check requires ≥2 colons (real IPv6 always has them) | covered by the URL and fuzz suites |
+| 13 | `core/apk/ApkRiskAssessor.kt` | An **unknown** targetSdk (`-1`, i.e. not parsed) triggered the "Legacy cleartext default" claim; the "Large activity surface" detail printed the total component count while the rule counts activities; a redundant permission condition | Claim gated to `targetSdk in 1..27`; message counts activities; condition simplified | covered by `apkRiskAssessor_flagsDangerousCombosAndCleartext` + review |
+
+Also cleaned (no behaviour change): dead `readOnly` helper in `AgentRuntime`; two dead locals and
+a dangling numbered comment in `TyposquatEngine`; duplicate `mapOf` keys in `Homoglyph` and
+`CnameAnalyzer`; a leftover `DEBUG` println and a **tautological assertion** in the test suite
+(`registrableDomain(...).let { "a.b.example.com" }` asserted a literal against itself).
+
+## 3. Verification-doc integrity
+
+- The AXML fixture was **malformed** as XML (the `<manifest>` end tag was emitted immediately
+  after its start tag). The original cross-check record came from androguard 4.1.4, which
+  tolerated it; current `pyaxmlparser` warns and drops the orphaned elements. The fixture now
+  uses well-formed nesting, and the independent parser reports **exactly** the same seven
+  elements and values as ours (`docs/verification/AXML_CROSSCHECK.md` re-run 2026-12-07).
+- `tools/README.md` showed a stale example summary (`passed=35`); corrected to the real output.
+- The CI workflow only triggered on `core/**` and `tools/**` paths, but the suite's code-audit
+  rules (CA-1…CA-7) and standards tests read `engine/`, `service/` and `AndroidManifest.xml` —
+  a VPN-route or manifest regression could land **without the gate ever running**. The trigger
+  paths now include those files.
+
+## 4. Honest status
+
+| Claim | Status |
+|---|---|
+| Core suite passes (50 tests) | **TRUE — executed twice in this environment (before and after the fixes)** |
+| Manifest fixture is genuine AXML | **TRUE — re-verified with current pyaxmlparser; well-formed nesting now** |
+| All Report #1 defects found above are fixed | **TRUE — each has a regression test** |
+| Android app compiles | **NOT VERIFIED** — still no Android SDK in the sandbox; all changes are inside the platform-free core + tests, which compile standalone |
+| On-device behaviour | **NOT MEASURED** — unchanged |
+
+## 5. Files changed this cycle
+
+**Modified:** `core/intel/{Homoglyph,DnsAnomalyDetector,ThreatEngine,TyposquatEngine,UrlInspector,AetherPlaybook,CnameAnalyzer,DomainUtils}.kt`,
+`core/dns/DnsResponseValidator.kt`, `core/apk/{BinaryXmlParser,ApkRiskAssessor}.kt`,
+`core/agents/AgentRuntime.kt`, `core/crypto/CryptoInventory.kt`, `core/supplychain/SbomEngine.kt`,
+`core/eval/{DetectionMetrics,PredictiveIntelligence}.kt`, `core/events/SecurityEventBus.kt`,
+`app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt`,
+`.github/workflows/core-verification.yml`, `tools/README.md`,
+`docs/verification/{CORE_TEST_RUN,AXML_CROSSCHECK}.md`, `docs/reports/DEVELOPMENT_REPORT.md`.
+
+**Added:** none (no new modules this cycle).
+**Dependency changes:** none.
+**Build / APK status:** no APK produced, no release performed.

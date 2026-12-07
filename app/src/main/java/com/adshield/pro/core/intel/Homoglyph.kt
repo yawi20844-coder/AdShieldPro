@@ -36,11 +36,13 @@ object Homoglyph {
         '‐' to "-", '‑' to "-", '–' to "-", '—' to "-", '·' to ".", '。' to ".",
         'ǀ' to "i", 'ꞵ' to "b", 'ᴋ' to "k",
         // Cyrillic letters with no canonical decomposition. NFKD expands 'й'/'ё' into a
-        // base letter plus a combining mark, but it leaves 'р'/'у' untouched, so these must
-        // be folded explicitly before normalization or mixed-script names slip through.
-        'р' to "p", 'у' to "y", 'и' to "u", 'л' to "n", 'д' to "d", 'ф' to "f",
+        // base letter plus a combining mark, but leaves letters such as 'и'/'л'/'д'
+        // untouched, so these must be folded explicitly before normalization or
+        // mixed-script names slip through. ('р'/'у' and their uppercase forms are already
+        // mapped in the first block above.)
+        'и' to "u", 'л' to "n", 'д' to "d", 'ф' to "f",
         'ч' to "ch", 'ш' to "w", 'щ' to "w", 'з' to "3", 'б' to "b", 'ж' to "x",
-        'Р' to "p", 'У' to "y", 'Д' to "d", 'Ф' to "f", 'Л' to "n", 'З' to "3"
+        'Д' to "d", 'Ф' to "f", 'Л' to "n", 'З' to "3"
     )
 
     /**
@@ -55,38 +57,28 @@ object Homoglyph {
 
     /**
      * The skeleton of a name after canonicalization and confusable folding, with
-     * digit-letter substitutions applied ONLY when the token also contains letters
-     * (so "4chan" and "1password" are not folded into "achan"/"lpassword").
+     * digit-letter substitutions applied ONLY for digits that act as leetspeak inside a
+     * word: a digit is folded when it is not the first character and the token contains
+     * at least three letters. This keeps "g00gle" -> "google" while names that begin
+     * with a digit ("4chan", "1password") are never folded into "achan"/"lpassword".
      */
     fun skeleton(name: String): String {
+        val lower = name.lowercase()
+        val letterCount = lower.count { it.isLetter() }
         // Pass 1: fold single-codepoint confusables first. Doing this before NFKD is what
         // makes multi-character names such as "pаypаl" -> "paypal" work; NFKD alone leaves
         // Cyrillic 'р'/'у' intact (they have no canonical decomposition).
         val prefolded = buildString(name.length) {
-            for (ch in name.lowercase()) {
+            lower.forEachIndexed { index, ch ->
                 val mapped = CONFUSABLES[ch]
-                append(if (mapped != null) mapped else ch.toString())
+                val isDigitConfusable = ch.isDigit()
+                val foldable = mapped != null &&
+                    (!isDigitConfusable || (index > 0 && letterCount >= 3))
+                append(if (foldable) mapped else ch.toString())
             }
         }
         val canonical = java.text.Normalizer.normalize(prefolded, java.text.Normalizer.Form.NFKD)
-        val stripped = canonical.filter { it.code < 0x0300 }
-        val folded = stripped
-        // Fold digit-as-letter only when the label is mostly letters already.
-        val letterCount = folded.count { it.isLetter() }
-        if (letterCount >= 3) {
-            return folded.map { ch ->
-                when (ch) {
-                    '0' -> 'o'
-                    '1' -> 'l'
-                    '3' -> 'e'
-                    '4' -> 'a'
-                    '5' -> 's'
-                    '7' -> 't'
-                    else -> ch
-                }
-            }.joinToString("")
-        }
-        return folded
+        return canonical.filter { it.code < 0x0300 }
     }
 
     /** True when the host contains characters outside basic ASCII letters/digits/dot/hyphen. */

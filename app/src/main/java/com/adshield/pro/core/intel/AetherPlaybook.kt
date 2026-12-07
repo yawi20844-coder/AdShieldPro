@@ -227,7 +227,10 @@ object AetherPlaybook {
     data class Measurement(
         val rawTotal: Int,
         val rawBlockable: Int,
+        /** Endpoints DNS cannot separate from content (first-party / measure-only). */
         val rawMeasureOnly: Int,
+        /** Blockable endpoints the current profile deliberately leaves allowed. */
+        val rawAllowedByProfile: Int,
         val siteDeduplicatedTotal: Int,
         val siteDeduplicatedBlocked: Int,
         val rawBlockRatio: Double,
@@ -237,10 +240,13 @@ object AetherPlaybook {
         val firstPartyShare: Double
     ) {
         fun summary(): String =
-            "Raw ${rawBlockable}/${rawTotal} (${"%.1f".format(rawBlockRatio * 100)}%) blocked; " +
+            "Raw ${rawBlockable}/${rawTotal} (${pct(rawBlockRatio)}) blocked; " +
                 "site-deduplicated ${siteDeduplicatedBlocked}/${siteDeduplicatedTotal} " +
-                "(${"%.1f".format(siteBlockRatio * 100)}%); first-party ad traffic DNS cannot see: " +
-                "${"%.1f".format(firstPartyShare * 100)}%."
+                "(${pct(siteBlockRatio)}); first-party ad traffic DNS cannot see: " +
+                "${pct(firstPartyShare)}; blockable but allowed by this profile: $rawAllowedByProfile."
+
+        private fun pct(v: Double): String =
+            java.lang.String.format(java.util.Locale.US, "%.1f", v * 100) + "%"
     }
 
     fun measure(
@@ -253,14 +259,14 @@ object AetherPlaybook {
         val byVendor = HashMap<String, Int>()
         val byCategory = HashMap<String, Int>()
         var rawBlockable = 0
-        var rawMeasureOnly = 0
+        var rawFirstParty = 0
+        var rawAllowedByProfile = 0
 
         for (host in hosts) {
             val site = DomainUtils.registrableDomain(host)
             bySiteSeen.add(site)
             val rule = classify(host)
             if (rule == null) {
-                if (byVendor["Unclassified"] == null) byVendor["Unclassified"] = 0
                 byVendor["Unclassified"] = (byVendor["Unclassified"] ?: 0) + 1
                 continue
             }
@@ -272,23 +278,27 @@ object AetherPlaybook {
                     if (!allowedUnderProfile(rule, profile)) bySiteBlockedSeen.add(site)
                 }
                 EndpointClass.BREAKAGE_RISK -> {
-                    if (allowedUnderProfile(rule, profile)) rawMeasureOnly++
+                    if (allowedUnderProfile(rule, profile)) rawAllowedByProfile++
                     else {
                         rawBlockable++
                         bySiteBlockedSeen.add(site)
                     }
                 }
-                EndpointClass.MEASURE_ONLY_FIRST_PARTY -> rawMeasureOnly++
+                EndpointClass.MEASURE_ONLY_FIRST_PARTY -> rawFirstParty++
                 EndpointClass.UNKNOWN -> Unit
             }
         }
 
         val rawTotal = hosts.size
-        val firstParty = if (rawTotal > 0) rawMeasureOnly.toDouble() / rawTotal else 0.0
+        // "first-party share" counts ONLY endpoints DNS cannot separate from content.
+        // Blockable-but-allowed endpoints are visible to DNS; counting them here would
+        // overstate "traffic DNS cannot see". They are reported separately.
+        val firstParty = if (rawTotal > 0) rawFirstParty.toDouble() / rawTotal else 0.0
         return Measurement(
             rawTotal = rawTotal,
             rawBlockable = rawBlockable,
-            rawMeasureOnly = rawMeasureOnly,
+            rawMeasureOnly = rawFirstParty,
+            rawAllowedByProfile = rawAllowedByProfile,
             siteDeduplicatedTotal = bySiteSeen.size,
             siteDeduplicatedBlocked = bySiteBlockedSeen.size,
             rawBlockRatio = if (rawTotal > 0) rawBlockable.toDouble() / rawTotal else 0.0,

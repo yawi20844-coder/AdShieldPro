@@ -11,12 +11,21 @@ on:
     paths:
       - "app/src/main/java/com/adshield/pro/core/**"
       - "app/src/test/java/com/adshield/pro/core/**"
+      # The suite's code-audit and standards rules read these files too, so changes to
+      # them must re-run the gate (a VPN route or manifest regression would otherwise
+      # land without verification).
+      - "app/src/main/java/com/adshield/pro/engine/**"
+      - "app/src/main/java/com/adshield/pro/service/**"
+      - "app/src/main/AndroidManifest.xml"
       - "tools/**"
       - ".github/workflows/core-verification.yml"
   pull_request:
     paths:
       - "app/src/main/java/com/adshield/pro/core/**"
       - "app/src/test/java/com/adshield/pro/core/**"
+      - "app/src/main/java/com/adshield/pro/engine/**"
+      - "app/src/main/java/com/adshield/pro/service/**"
+      - "app/src/main/AndroidManifest.xml"
       - "tools/**"
   workflow_dispatch:
 

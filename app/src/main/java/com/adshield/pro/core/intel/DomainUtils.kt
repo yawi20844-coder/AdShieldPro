@@ -113,8 +113,13 @@ object DomainUtils {
         }
     }
 
+    /**
+     * IPv6-ish literal check: at least two colons (real IPv6 addresses always have them).
+     * A single colon is a port separator ("example.com:8080") or a scheme ("javascript:…"),
+     * neither of which is an IP literal.
+     */
     fun isIpLiteral(text: String): Boolean =
-        isIpv4Literal(text) || text.contains(':') && text.any { it.isLetterOrDigit() }
+        isIpv4Literal(text) || (text.count { it == ':' } >= 2 && text.any { it.isLetterOrDigit() })
 
     /**
      * Returns the registrable domain ("site") using the bundled suffix table.
