@@ -44,6 +44,7 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/DnsCachePolicyTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/QnameCaseRestorationTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/QueryDispatcherTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/InFlightCoalescerTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/CodeAuditorDowngradeRuleTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/TunnelLoopGuardTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/UidAttributionCacheTest.kt" \

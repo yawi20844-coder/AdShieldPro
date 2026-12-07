@@ -35,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.io.FileInputStream
@@ -62,6 +63,9 @@ class AdShieldVpnService : VpnService() {
 
     /** Bounds how many DNS lookups this service runs at once. See QueryDispatcher. */
     private val queryDispatcher = com.adshield.pro.core.dns.QueryDispatcher()
+
+    /** Collapses identical concurrent lookups into one upstream query. See InFlightCoalescer. */
+    private val coalescer = com.adshield.pro.core.dns.InFlightCoalescer()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var vpnInterface: ParcelFileDescriptor? = null
@@ -288,8 +292,36 @@ class AdShieldVpnService : VpnService() {
             writeToTunSafe(outputStream, IpPacketFraming.buildUdpResponsePacket(udpPacket, servFail))
             return
         }
-        val dnsResponseBytes = try {
-            processDnsQuery(dnsQuery, app)
+
+        // Coalescing. A JOIN_EXISTING answer means an identical lookup is already running under
+        // this key, so this caller waits for that answer instead of repeating the round trip.
+        // NOTE: the client's transaction id differs per query, so the shared bytes are re-stamped
+        // below before they leave - otherwise the second app would receive an answer with the
+        // first app's id and discard it.
+        val dnsResponseBytes: ByteArray = try {
+            when (val role = coalescer.begin(key)) {
+                is com.adshield.pro.core.dns.InFlightCoalescer.Role.Leader ->
+                    try {
+                        val answer = processDnsQuery(dnsQuery, app)
+                        coalescer.finish(key, answer)
+                        answer
+                    } catch (t: Throwable) {
+                        coalescer.finish(key, null)   // followers retry for themselves
+                        throw t
+                    }
+                is com.adshield.pro.core.dns.InFlightCoalescer.Role.Follower -> {
+                    val shared = withContext(Dispatchers.IO) {
+                        coalescer.await(key, com.adshield.pro.core.dns.InFlightCoalescer.DEFAULT_AWAIT_TIMEOUT_MS)
+                    }
+                    // A follower that timed out or saw a failed leader does the work itself:
+                    // waiting forever would be worse than a duplicate lookup.
+                    if (shared != null) {
+                        DnsPacketCodec.rewriteTransactionId(shared, dnsQuery.transactionId)
+                    } else {
+                        processDnsQuery(dnsQuery, app)
+                    }
+                }
+            }
         } finally {
             queryDispatcher.release(key)
         }
@@ -334,7 +366,27 @@ class AdShieldVpnService : VpnService() {
                         DnsPacketCodec.buildServFailResponse(dnsQuery)
                     } else {
                         try {
-                            processDnsQuery(dnsQuery, app)
+                            when (coalescer.begin(key)) {
+                                is com.adshield.pro.core.dns.InFlightCoalescer.Role.Leader ->
+                                    try {
+                                        val answer = processDnsQuery(dnsQuery, app)
+                                        coalescer.finish(key, answer)
+                                        answer
+                                    } catch (t: Throwable) {
+                                        coalescer.finish(key, null)
+                                        throw t
+                                    }
+                                is com.adshield.pro.core.dns.InFlightCoalescer.Role.Follower -> {
+                                    val shared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        coalescer.await(key, com.adshield.pro.core.dns.InFlightCoalescer.DEFAULT_AWAIT_TIMEOUT_MS)
+                                    }
+                                    if (shared != null) {
+                                        DnsPacketCodec.rewriteTransactionId(shared, dnsQuery.transactionId)
+                                    } else {
+                                        processDnsQuery(dnsQuery, app)
+                                    }
+                                }
+                            }
                         } finally {
                             queryDispatcher.release(key)
                         }
