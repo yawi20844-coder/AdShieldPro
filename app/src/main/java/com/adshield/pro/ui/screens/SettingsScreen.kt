@@ -560,7 +560,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    text = "State: ${rule.state} · evidence ${rule.evidenceCount}" +
+                                    text = "State: ${rule.state} · learned ${rule.extensions} time(s) · ${rule.provenance}" +
                                         if (rule.userReports > 0) " · ${rule.userReports} breakage report(s)" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -572,10 +572,10 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                     Switch(
-                                        checked = rule.userConsented,
+                                        checked = rule.state == com.adshield.pro.core.rules.RuleState.PROBATION ||
+                                            rule.state == com.adshield.pro.core.rules.RuleState.PROMOTED,
                                         onCheckedChange = { onAdaptiveConsent(rule.id, it) },
-                                        enabled = rule.state != com.adshield.pro.core.rules.RuleState.REVERTED ||
-                                            !rule.userConsented
+                                        enabled = rule.state != com.adshield.pro.core.rules.RuleState.REVERTED
                                     )
                                 }
                                 TextButton(onClick = { onAdaptiveBreakage(rule.id) }) {
@@ -598,7 +598,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Text(
-                                    text = "${app.queryCount} queries · ${app.blockedCount} blocked",
+                                    text = "${app.totalQueries} queries · ${app.blockedQueries} blocked",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
