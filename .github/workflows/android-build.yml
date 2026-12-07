@@ -47,7 +47,9 @@ jobs:
           restore-keys: gradle-
 
       - name: Make gradlew executable
-        run: chmod +x ./gradlew
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --version
 
       # ---------------------------------------------------------------------
       # The decisive step: this compiles every source file, including all
