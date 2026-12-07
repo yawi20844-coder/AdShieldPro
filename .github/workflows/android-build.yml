@@ -111,7 +111,14 @@ jobs:
           set +e
           ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/assemble.log
           STATUS=${PIPESTATUS[0]}
-          ERRORS=$(grep -E "^e: |error:|FAILURE:|What went wrong|Could not|> " /tmp/assemble.log | head -60)
+          # Only treat this as an error report when the build actually failed; "> Task ..."
+          # lines appear in successful builds too and must not raise a false annotation.
+          if [ "$STATUS" -eq 0 ]; then
+            ERRORS=""
+          else
+            ERRORS=$(grep -E "^e: |error:|What went wrong|Could not (resolve|find|download)|^> Failed|Execution failed" /tmp/assemble.log | head -60)
+            [ -z "$ERRORS" ] && ERRORS=$(tail -40 /tmp/assemble.log)
+          fi
           {
             echo "## Assemble debug APK (exit $STATUS)"
             echo '```'
