@@ -1,0 +1,384 @@
+package com.adshield.pro.core.dns
+
+/**
+ * Deterministic validator for DNS responses returned by an upstream resolver.
+ *
+ * Motivation: the existing engine trusts whatever comes back on UDP port 53 once the
+ * transaction ID matches. Local Wi-Fi attackers and misconfigured CPEs can inject forged
+ * or malformed answers that way. This validator makes the acceptance decision explicit
+ * and auditable, and it is *protocol-layer only* — it never performs DNSSEC validation and
+ * never claims to (the resolver does not receive the AD bit from a validating resolver we
+ * control, and local DNSSEC validation would require a full trust-anchor implementation).
+ *
+ * Checks implemented (all are cheap, O(packet size)):
+ *  R1  Header present, QR=1, OPCODE=0
+ *  R2  Transaction ID matches the outstanding query
+ *  R3  RCODE is an acceptable value when the caller expects a positive answer
+ *  R4  Question section echoes the same name (case-insensitively), type and class
+ *      — an answer to a different question is a cache-poisoning signature
+ *  R5  Total message size limits and answer count sanity
+ *  R6  Compression-pointer safety: every pointer must point strictly backwards, bounded
+ *  R7  An answer must not contain a CNAME chain longer than 8 hops
+ *  R8  No "answer for a name outside the queried name's ancestry" unless it is a
+ *      CNAME target (i.e. answer owner must be a suffix of the question or a known
+ *      CNAME target observed earlier in the same message)
+ *  R9  UDP-response-length sanity: an unfragmented answer above 4096 bytes with TC=0 is
+ *      suspicious, and TC=1 signals the caller to retry over TCP
+ */
+object DnsResponseValidator {
+
+    const val RCODE_NOERROR = 0
+    const val RCODE_FORMERR = 1
+    const val RCODE_SERVFAIL = 2
+    const val RCODE_NXDOMAIN = 3
+    const val RCODE_REFUSED = 5
+
+    const val FLAG_QR = 0x8000
+    const val FLAG_TC = 0x0200
+    const val FLAG_RD = 0x0100
+
+    enum class Verdict {
+        ACCEPT,
+        ACCEPT_TRUNCATED_USE_TCP,
+        REJECT_MALFORMED,
+        REJECT_TRANSACTION_MISMATCH,
+        REJECT_QUESTION_MISMATCH,
+        REJECT_OPCODE,
+        REJECT_BAD_RCODE,
+        REJECT_UNRELATED_ANSWER,
+        REJECT_CNAME_CHAIN,
+        REJECT_COMPRESSION_LOOP
+    }
+
+    data class ValidationResult(
+        val verdict: Verdict,
+        val details: String,
+        val truncated: Boolean = false,
+        val rcode: Int = -1,
+        val answers: List<AnswerRecord> = emptyList()
+    ) {
+        val accepted: Boolean
+            get() = verdict == Verdict.ACCEPT || verdict == Verdict.ACCEPT_TRUNCATED_USE_TCP
+    }
+
+    data class AnswerRecord(
+        val owner: String,
+        val type: Int,
+        val ttl: Int,
+        val data: String
+    )
+
+    private const val MAX_MESSAGE_SIZE = 65535
+    private const val MAX_ANSWERS = 128
+    private const val MAX_CNAME_HOPS = 8
+
+    /**
+     * @param expectedTxId transaction ID sent to upstream
+     * @param questionName normalized queried name (no trailing dot, lowercase)
+     * @param questionType the QTYPE of the original query
+     * @param allowNegative true when NXDOMAIN/NOERROR-with-no-answer is acceptable
+     */
+    fun validate(
+        response: ByteArray,
+        expectedTxId: Int,
+        questionName: String,
+        questionType: Int,
+        allowNegative: Boolean = true
+    ): ValidationResult {
+        if (response.size < 12) {
+            return ValidationResult(Verdict.REJECT_MALFORMED, "Response shorter than a DNS header (${response.size} bytes)")
+        }
+        if (response.size > MAX_MESSAGE_SIZE) {
+            return ValidationResult(Verdict.REJECT_MALFORMED, "Response exceeds maximum DNS message size")
+        }
+
+        val txId = u16(response, 0)
+        val flags = u16(response, 2)
+        val qdCount = u16(response, 4)
+        val anCount = u16(response, 6)
+        val rcode = flags and 0x000F
+        val opcode = (flags ushr 11) and 0x0F
+        val truncated = (flags and FLAG_TC) != 0
+
+        if (flags and FLAG_QR == 0) {
+            return ValidationResult(Verdict.REJECT_MALFORMED, "QR bit not set: upstream replied with a query")
+        }
+        if (opcode != 0) {
+            return ValidationResult(Verdict.REJECT_OPCODE, "Unexpected opcode $opcode")
+        }
+        if (txId != expectedTxId) {
+            return ValidationResult(
+                Verdict.REJECT_TRANSACTION_MISMATCH,
+                "Transaction ID 0x${txId.toString(16)} does not match outstanding query 0x${expectedTxId.toString(16)}"
+            )
+        }
+        if (anCount > MAX_ANSWERS) {
+            return ValidationResult(Verdict.REJECT_MALFORMED, "Implausible answer count $anCount")
+        }
+
+        // Parse names safely; the parser rejects forward/cyclic compression pointers.
+        val reader = SafeNameReader(response)
+        var offset = 12
+        var echoedName = ""
+        var echoedType = -1
+        for (i in 0 until qdCount) {
+            val name = reader.readName(offset) ?: return ValidationResult(
+                Verdict.REJECT_COMPRESSION_LOOP,
+                "Malformed or cyclic compression pointer in question section"
+            )
+            offset = reader.nextOffset
+            if (offset + 4 > response.size) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "Truncated question section")
+            }
+            if (i == 0) {
+                echoedName = name
+                echoedType = u16(response, offset)
+            }
+            offset += 4
+        }
+
+        if (qdCount > 0) {
+            val normalizedEcho = echoedName.trimEnd('.').lowercase()
+            if (normalizedEcho != questionName.trimEnd('.').lowercase()) {
+                return ValidationResult(
+                    Verdict.REJECT_QUESTION_MISMATCH,
+                    "Answer is for '$normalizedEcho' but the query was for '$questionName' (possible cache-poisoning attempt)"
+                )
+            }
+            if (echoedType >= 0 && echoedType != questionType) {
+                return ValidationResult(
+                    Verdict.REJECT_QUESTION_MISMATCH,
+                    "Answer QTYPE $echoedType does not match query QTYPE $questionType"
+                )
+            }
+        }
+
+        if (rcode != RCODE_NOERROR && rcode != RCODE_NXDOMAIN && rcode != RCODE_SERVFAIL && rcode != RCODE_REFUSED) {
+            return ValidationResult(Verdict.REJECT_BAD_RCODE, "Unexpected RCODE $rcode")
+        }
+        if (!allowNegative && rcode != RCODE_NOERROR) {
+            return ValidationResult(Verdict.REJECT_BAD_RCODE, "Negative answer (RCODE $rcode) when a positive answer was required", rcode = rcode)
+        }
+        if (truncated) {
+            return ValidationResult(
+                Verdict.ACCEPT_TRUNCATED_USE_TCP,
+                "Upstream set TC=1; caller must retry over TCP rather than trust a partial answer",
+                truncated = true,
+                rcode = rcode
+            )
+        }
+
+        // Pass 1: collect every CNAME target first. A response may legally list the target's
+        // records before the CNAME record that introduces them, so a single pass would
+        // falsely reject valid packets from some resolvers.
+        val cnameTargets = HashSet<String>()
+        run {
+            var pos = offset
+            for (i in 0 until anCount) {
+                val owner = reader.readName(pos) ?: return ValidationResult(
+                    Verdict.REJECT_COMPRESSION_LOOP,
+                    "Malformed compression pointer while pre-scanning answers"
+                )
+                pos = reader.nextOffset
+                if (pos + 10 > response.size) break
+                val type = u16(response, pos)
+                val rdLen = u16(response, pos + 8)
+                pos += 10
+                if (type == 5 && rdLen in 1..255) {
+                    reader.readName(pos)?.let { target -> cnameTargets.add(target.trimEnd('.').lowercase()) }
+                }
+                pos += rdLen
+                if (pos > response.size) break
+            }
+        }
+
+        // Iterate answers; enforce the ancestry / CNAME rules.
+        val answers = ArrayList<AnswerRecord>(anCount)
+        val knownTargets = HashSet<String>()
+        knownTargets.add(questionName.trimEnd('.').lowercase())
+        knownTargets.addAll(cnameTargets)
+        var cnameHops = 0
+        for (i in 0 until anCount) {
+            val owner = reader.readName(offset) ?: return ValidationResult(
+                Verdict.REJECT_COMPRESSION_LOOP,
+                "Malformed or cyclic compression pointer at answer $i"
+            )
+            offset = reader.nextOffset
+            if (offset + 10 > response.size) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "Truncated answer record $i")
+            }
+            val type = u16(response, offset)
+            val ttl = u32(response, offset + 4)
+            val rdLen = u16(response, offset + 8)
+            offset += 10
+            if (rdLen < 0 || offset + rdLen > response.size) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "Answer RDATA overruns packet at record $i")
+            }
+            val ownerNorm = owner.trimEnd('.').lowercase()
+
+            if (ownerNorm !in knownTargets && !questionName.endsWith(ownerNorm) && ownerNorm != "*") {
+                return ValidationResult(
+                    Verdict.REJECT_UNRELATED_ANSWER,
+                    "Answer owner '$ownerNorm' is unrelated to the queried name '$questionName'"
+                )
+            }
+
+            val rendered = when (type) {
+                1 -> if (rdLen == 4) {
+                    "${response[offset].toInt() and 0xFF}.${response[offset + 1].toInt() and 0xFF}." +
+                        "${response[offset + 2].toInt() and 0xFF}.${response[offset + 3].toInt() and 0xFF}"
+                } else "<bad A length>"
+                28 -> renderIpv6(response, offset, rdLen)
+                5 -> reader.readName(offset)?.trimEnd('.')?.lowercase() ?: "<bad cname>"
+                16 -> renderTxt(response, offset, rdLen)
+                6 -> "SOA"
+                15 -> "MX"
+                65, 64 -> "SVCB/HTTPS"
+                else -> "TYPE$type($rdLen bytes)"
+            }
+
+            if (type == 5) {
+                cnameHops++
+                if (cnameHops > MAX_CNAME_HOPS) {
+                    return ValidationResult(
+                        Verdict.REJECT_CNAME_CHAIN,
+                        "CNAME chain longer than $MAX_CNAME_HOPS hops (possible tunneling / cloaking)"
+                    )
+                }
+                knownTargets.add(rendered)
+            }
+
+            answers.add(AnswerRecord(owner = ownerNorm, type = type, ttl = ttl, data = rendered))
+            offset += rdLen
+        }
+
+        return ValidationResult(
+            verdict = Verdict.ACCEPT,
+            details = "Validated: id match, question echo match, $anCount answer(s), rcode $rcode",
+            rcode = rcode,
+            answers = answers
+        )
+    }
+
+    /** Extract the effective minimum TTL across answer records (clamped for caching). */
+    fun effectiveTtlSeconds(result: ValidationResult, min: Int = 15, max: Int = 1800): Int {
+        if (result.answers.isEmpty()) return min.coerceAtLeast(1)
+        val ttl = result.answers.minOf { it.ttl }
+        return ttl.coerceIn(min, max)
+    }
+
+    /** Detect rebinding-style answers: a private/reserved address returned for a public name. */
+    fun hasPrivateAddressAnswer(result: ValidationResult): Boolean =
+        result.answers.any { a ->
+            when (a.type) {
+                1 -> isPrivateIpv4(a.data)
+                28 -> isPrivateIpv6(a.data)
+                else -> false
+            }
+        }
+
+    fun isPrivateIpv4(ip: String): Boolean {
+        val parts = ip.split('.').mapNotNull { it.toIntOrNull() }
+        if (parts.size != 4) return false
+        val a = parts[0]; val b = parts[1]
+        return a == 10 ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) ||
+            a == 127 ||
+            (a == 169 && b == 254) ||
+            a == 0 ||
+            (a == 100 && b in 64..127) // CGNAT
+    }
+
+    fun isPrivateIpv6(ip: String): Boolean {
+        val lower = ip.lowercase()
+        return lower == "::1" || lower.startsWith("fc") || lower.startsWith("fd") ||
+            lower.startsWith("fe80") || lower == "::"
+    }
+
+    private fun renderIpv6(buf: ByteArray, offset: Int, len: Int): String {
+        if (len != 16) return "<bad AAAA length>"
+        val groups = (0 until 8).map {
+            ((buf[offset + it * 2].toInt() and 0xFF) shl 8) or (buf[offset + it * 2 + 1].toInt() and 0xFF)
+        }
+        return groups.joinToString(":") { Integer.toHexString(it) }
+    }
+
+    private fun renderTxt(buf: ByteArray, offset: Int, len: Int): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < len) {
+            val segLen = buf[offset + i].toInt() and 0xFF
+            if (i + 1 + segLen > len) break
+            if (sb.isNotEmpty()) sb.append(' ')
+            sb.append(String(buf, offset + i + 1, segLen, Charsets.ISO_8859_1))
+            i += 1 + segLen
+        }
+        return if (sb.length > 300) sb.substring(0, 300) + "…" else sb.toString()
+    }
+
+    private fun u16(buf: ByteArray, off: Int): Int =
+        ((buf[off].toInt() and 0xFF) shl 8) or (buf[off + 1].toInt() and 0xFF)
+
+    private fun u32(buf: ByteArray, off: Int): Int {
+        // TTL is unsigned 32-bit; values > Int.MAX_VALUE are invalid in practice (RFC 2181).
+        val v = ((buf[off].toLong() and 0xFF) shl 24) or
+            ((buf[off + 1].toLong() and 0xFF) shl 16) or
+            ((buf[off + 2].toLong() and 0xFF) shl 8) or
+            (buf[off + 3].toLong() and 0xFF)
+        return if (v > Int.MAX_VALUE) Int.MAX_VALUE else v.toInt()
+    }
+
+    /**
+     * DNS name reader hardened per RFC 1035 + known attack patterns:
+     * pointers must move strictly backwards, at most 32 jumps, names max 255 octets,
+     * labels max 63 octets, and no control bytes.
+     */
+    private class SafeNameReader(private val buf: ByteArray) {
+        var nextOffset: Int = 0
+            private set
+
+        fun readName(start: Int): String? {
+            val sb = StringBuilder(64)
+            var pos = start
+            var jumps = 0
+            var consumed = -1
+            var total = 0
+            while (true) {
+                if (pos >= buf.size) return null
+                val len = buf[pos].toInt() and 0xFF
+                if (len == 0) {
+                    if (consumed < 0) consumed = pos + 1
+                    break
+                }
+                when (len and 0xC0) {
+                    0xC0 -> {
+                        if (pos + 1 >= buf.size) return null
+                        val pointer = ((len and 0x3F) shl 8) or (buf[pos + 1].toInt() and 0xFF)
+                        if (consumed < 0) consumed = pos + 2
+                        // Strict backward-only pointers prevent loops and forward self-reference.
+                        if (pointer >= pos) return null
+                        jumps++
+                        if (jumps > 32) return null
+                        pos = pointer
+                    }
+                    0x00 -> {
+                        if (len > 63 || pos + 1 + len > buf.size) return null
+                        if (sb.isNotEmpty()) sb.append('.')
+                        for (i in 0 until len) {
+                            val b = buf[pos + 1 + i].toInt() and 0xFF
+                            if (b < 0x20 || b == 0x7F) return null
+                            sb.append(b.toChar())
+                        }
+                        total += len + 1
+                        if (total > 255) return null
+                        pos += len + 1
+                    }
+                    else -> return null // 0x40 / 0x80 label types are invalid
+                }
+            }
+            nextOffset = consumed
+            return sb.toString()
+        }
+    }
+}

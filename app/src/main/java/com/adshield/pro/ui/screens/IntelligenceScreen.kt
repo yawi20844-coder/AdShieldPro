@@ -1,0 +1,494 @@
+package com.adshield.pro.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.adshield.pro.core.presentation.IntelligenceText
+import com.adshield.pro.ui.theme.AlertRed
+import com.adshield.pro.ui.theme.CyberCyan
+import com.adshield.pro.ui.theme.EmeraldGlow
+import com.adshield.pro.ui.theme.EmeraldPrimary
+import com.adshield.pro.ui.theme.PurpleAccent
+import com.adshield.pro.ui.theme.WarningAmber
+
+/** Everything the intelligence surface renders, resolved off the main thread by the ViewModel. */
+data class IntelligenceUiState(
+    val findings: List<IntelligenceText.Card> = emptyList(),
+    val highOrCritical: Int = 0,
+    val rejectedAnswers: Long = 0,
+    val acceptedAnswers: Long = 0,
+    val validationActive: Boolean = true,
+    val trustedNames: Int = 0,
+    val revokedNames: Int = 0,
+    val trustCandidates: Int = 0,
+    val isAnalysing: Boolean = false,
+    val lastRunLabel: String = "never",
+    val auditTrail: List<AuditRow> = emptyList(),
+    val researchNotes: List<ResearchNote> = emptyList(),
+    val evolutionProposals: List<EvolutionProposalUi> = emptyList(),
+    val health: List<AgentHealthUi> = emptyList()
+) {
+    data class AuditRow(val id: String, val agent: String, val outcome: String, val detail: String)
+    data class ResearchNote(val id: String, val title: String, val status: String, val body: String)
+    data class EvolutionProposalUi(val id: String, val title: String, val value: String, val risk: String)
+    data class AgentHealthUi(val name: String, val state: String, val failures: Int)
+}
+
+/**
+ * INTELLIGENCE — additive surface inside the existing navigation.
+ *
+ * Design constraints honoured: only the existing theme tokens (emerald/cyan/purple/amber/red),
+ * the existing Card shape language (RoundedCornerShape(18.dp)), Material3 typography and the
+ * existing icon set. No new bottom-nav tab, no palette change, no layout change to other screens.
+ *
+ * Honesty constraints honoured: every number is paired with its evidence counts; nothing renders a
+ * "security score"; the empty state says an empty list is not proof of safety.
+ */
+@Composable
+fun IntelligenceScreen(
+    state: IntelligenceUiState,
+    onToggleValidation: (Boolean) -> Unit,
+    onRunAnalysis: () -> Unit,
+    onExportReceipts: () -> Unit
+) {
+    var showAudit by remember { mutableStateOf(false) }
+    var showResearch by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Text(
+                text = "Intelligence",
+                style = MaterialTheme.typography.headlineMedium
+            )
+            Text(
+                text = "Evidence-based analysis running on this device",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // ---- summary -------------------------------------------------------
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (state.highOrCritical > 0) AlertRed.copy(alpha = 0.45f)
+                    else EmeraldPrimary.copy(alpha = 0.35f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Security,
+                            contentDescription = null,
+                            tint = if (state.highOrCritical > 0) AlertRed else EmeraldPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = IntelligenceText.summaryHeadline(
+                                total = state.findings.size,
+                                highOrCritical = state.highOrCritical,
+                                rejectedAnswers = state.rejectedAnswers
+                            ),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = IntelligenceText.rejectedAnswersLine(state.rejectedAnswers),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (state.findings.isEmpty()) {
+                        Text(
+                            text = IntelligenceText.emptyStateExplanation,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (state.isAnalysing) "Analysing…" else "Last run: ${state.lastRunLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Run analysis",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CyberCyan,
+                            modifier = Modifier.clickable { onRunAnalysis() }
+                        )
+                    }
+                }
+            }
+        }
+
+        // ---- answer validation ---------------------------------------------
+        item {
+            IntelligenceCard(
+                icon = Icons.Default.Shield,
+                tint = CyberCyan,
+                title = "Hostile answer rejection",
+                subtitle = "Validates every upstream DNS answer before it is cached or shown. " +
+                    "A rejected answer returns SERVFAIL — never a silent fallback."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.validationActive) "Active" else "Disabled",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (state.validationActive) EmeraldGlow else WarningAmber
+                        )
+                        Text(
+                            text = "${state.acceptedAnswers} accepted · ${state.rejectedAnswers} rejected this session",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.validationActive,
+                        onCheckedChange = onToggleValidation
+                    )
+                }
+            }
+        }
+
+        // ---- trust ----------------------------------------------------------
+        item {
+            IntelligenceCard(
+                icon = Icons.Default.VerifiedUser,
+                tint = PurpleAccent,
+                title = "Adaptive trust",
+                subtitle = IntelligenceText.trustLine(
+                    trusted = state.trustedNames,
+                    revoked = state.revokedNames,
+                    candidates = state.trustCandidates
+                )
+            )
+        }
+
+        // ---- findings -------------------------------------------------------
+        if (state.findings.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Findings",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            items(state.findings) { card ->
+                FindingCard(card)
+            }
+        }
+
+        // ---- audit trail ----------------------------------------------------
+        if (state.auditTrail.isNotEmpty()) {
+            item {
+                IntelligenceCard(
+                    icon = Icons.Default.Memory,
+                    tint = EmeraldPrimary,
+                    title = "Agent audit trail",
+                    subtitle = "${state.auditTrail.size} recorded decision(s). Every automated " +
+                        "action names the agent and the gate that allowed it.",
+                    trailingIcon = if (showAudit) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    onClick = { showAudit = !showAudit }
+                ) {
+                    if (showAudit) {
+                        state.auditTrail.take(25).forEach { row ->
+                            Column(Modifier.padding(vertical = 4.dp)) {
+                                Text(
+                                    text = "${row.agent} — ${row.outcome}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = row.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- agent health ---------------------------------------------------
+        if (state.health.isNotEmpty()) {
+            item {
+                IntelligenceCard(
+                    icon = Icons.Default.Report,
+                    tint = WarningAmber,
+                    title = "Module health",
+                    subtitle = "A failing module is isolated automatically; DNS protection never depends on it."
+                ) {
+                    state.health.forEach { agent ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(agent.name, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = agent.state,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    agent.failures == 0 -> EmeraldGlow
+                                    agent.state.contains("isolated", ignoreCase = true) -> AlertRed
+                                    else -> WarningAmber
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- research + evolution ------------------------------------------
+        if (state.researchNotes.isNotEmpty()) {
+            item {
+                IntelligenceCard(
+                    icon = Icons.Default.Lock,
+                    tint = PurpleAccent,
+                    title = "Security research",
+                    subtitle = "${state.researchNotes.size} tracked item(s), legally accessible sources only.",
+                    trailingIcon = if (showResearch) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    onClick = { showResearch = !showResearch }
+                ) {
+                    if (showResearch) {
+                        state.researchNotes.forEach { note ->
+                            Column(Modifier.padding(vertical = 4.dp)) {
+                                Text(note.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "${note.status} — ${note.body}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.evolutionProposals.isNotEmpty()) {
+            item {
+                Text("Proposed improvements", style = MaterialTheme.typography.titleMedium)
+            }
+            items(state.evolutionProposals) { proposal ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(proposal.title, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "${proposal.value} · risk ${proposal.risk}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Proposals are never applied automatically — they require approval.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WarningAmber
+                        )
+                    }
+                }
+            }
+        }
+
+        // ---- export ---------------------------------------------------------
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Verifiable evidence export", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Findings are hash-chained. You can verify offline that a record was " +
+                            "not altered after it was written.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Export receipts",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CyberCyan,
+                        modifier = Modifier.clickable { onExportReceipts() }
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun IntelligenceCard(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    trailingIcon: ImageVector? = null,
+    onClick: (() -> Unit)? = null,
+    content: @Composable (() -> Unit)? = null
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, tint = tint)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (trailingIcon != null) {
+                    Icon(trailingIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            content?.invoke()
+        }
+    }
+}
+
+@Composable
+private fun FindingCard(card: IntelligenceText.Card) {
+    val tint = when (card.tone) {
+        IntelligenceText.Tone.CRITICAL, IntelligenceText.Tone.HIGH -> AlertRed
+        IntelligenceText.Tone.MEDIUM -> WarningAmber
+        IntelligenceText.Tone.LOW -> CyberCyan
+        IntelligenceText.Tone.INFO, IntelligenceText.Tone.CLEAN -> EmeraldPrimary
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .background(tint, CircleShape)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = card.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = card.severityLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tint,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Text(
+                text = card.subject,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(text = card.confidenceLine, style = MaterialTheme.typography.labelSmall)
+            Text(
+                text = card.evidenceLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(text = card.actionLine, style = MaterialTheme.typography.labelSmall, color = CyberCyan)
+            if (card.isCategorical) {
+                Text(
+                    text = IntelligenceText.categoricalLabel(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WarningAmber
+                )
+            }
+            card.limitation?.let {
+                Text(
+                    text = "Limitation: $it",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

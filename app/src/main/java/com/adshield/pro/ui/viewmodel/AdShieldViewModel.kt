@@ -51,6 +51,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import com.adshield.pro.core.presentation.IntelligenceText
+import com.adshield.pro.core.trust.TrustCompiler
+import com.adshield.pro.ui.screens.IntelligenceUiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -178,6 +181,127 @@ class AdShieldViewModel @Inject constructor(
     private val _isDndPolicyGranted = MutableStateFlow(optimizerEngine.isDoNotDisturbAccessGranted())
     val isDndPolicyGranted: StateFlow<Boolean> = _isDndPolicyGranted.asStateFlow()
 
+    // ---------------------------------------------------------------------------------------
+    // OMNISHIELD X intelligence surface.
+    //
+    // Additive by design: nothing above this block was modified, and the intelligence state is a
+    // separate flow so a failure inside it cannot disturb DNS state, statistics or settings.
+    // ---------------------------------------------------------------------------------------
+    private val _intelligenceState = MutableStateFlow(IntelligenceUiState())
+    val intelligenceState: StateFlow<IntelligenceUiState> = _intelligenceState.asStateFlow()
+
+    /**
+     * The findings behind the cards. Cards are for rendering; receipts must be built from the
+     * original objects, because a receipt that reconstructs a finding with guessed severity and
+     * empty evidence proves nothing about what was actually detected.
+     */
+    private var lastFindings: List<com.adshield.pro.core.evidence.Finding> = emptyList()
+
+    /** Local trust table. In-memory for now; persistence is EV-006 and needs a Room migration. */
+    private val trustStates = java.util.concurrent.ConcurrentHashMap<String, TrustCompiler.NameState>()
+
+    private fun refreshIntelligenceState() {
+        val current = _intelligenceState.value
+        val now = System.currentTimeMillis()
+        val policy = TrustCompiler.compile(trustStates.values, now)
+        _intelligenceState.value = current.copy(
+            trustedNames = policy.trustedNames.size,
+            revokedNames = policy.revokedNames.size,
+            trustCandidates = trustStates.size - policy.trustedNames.size - policy.revokedNames.size,
+            acceptedAnswers = upstreamDnsResolver.acceptedAnswerCount(),
+            rejectedAnswers = upstreamDnsResolver.rejectedAnswerCount(),
+            validationActive = upstreamDnsResolver.validateUpstreamAnswers
+        )
+    }
+
+    /** User-visible switch for hostile-answer rejection. Turning it off is recorded in the UI. */
+    fun setAnswerValidationEnabled(enabled: Boolean) {
+        upstreamDnsResolver.validateUpstreamAnswers = enabled
+        refreshIntelligenceState()
+        showFeedback(
+            if (enabled) "Hostile answer rejection enabled"
+            else "Hostile answer rejection disabled - forged answers will not be rejected"
+        )
+    }
+
+    /**
+     * Runs the on-device analysis pass. Deliberately scoped to data the app already owns
+     * (recent DNS logs, custom rules, bundled brand corpus) so nothing leaves the device and the
+     * pass cannot block the DNS pipeline.
+     */
+    fun runIntelligenceAnalysis() {
+        val current = _intelligenceState.value
+        if (current.isAnalysing) return
+        _intelligenceState.value = current.copy(isAnalysing = true)
+        viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
+            val findings = ArrayList<com.adshield.pro.core.evidence.Finding>()
+            val now = System.currentTimeMillis()
+
+            // 1. Structural analysis of names the user actually resolved this session.
+            // Uses the already-exposed StateFlow instead of reaching into the DAO: no new
+            // repository API, no database read on this path.
+            val domains = recentLogs.value
+                .map { it.domain }
+                .distinct()
+                .take(200)
+            for (domain in domains) {
+                val assessment = com.adshield.pro.core.intel.ThreatEngine.analyze(
+                    com.adshield.pro.core.intel.ThreatEngine.Input(
+                        host = domain,
+                        nowMs = now
+                    )
+                )
+                if (assessment.severity.rank >= com.adshield.pro.core.evidence.Severity.LOW.rank) {
+                    findings.add(assessment)
+                }
+                val state = trustStates[domain] ?: TrustCompiler.NameState(domain)
+                trustStates[domain] = if (TrustCompiler.classify(assessment)) {
+                    TrustCompiler.observeClean(state, now)
+                } else {
+                    TrustCompiler.observeAdverse(state, now)
+                }
+            }
+
+            // 2. Surface the compiled trust table's own safety audit if it ever disagrees.
+            val auditViolations = TrustCompiler.audit(trustStates.values, now)
+
+            val elapsed = System.currentTimeMillis() - startedAt
+            lastFindings = findings
+                .sortedByDescending { it.severity.rank * 1000.0 + it.confidence }
+            _intelligenceState.value = _intelligenceState.value.copy(
+                findings = findings
+                    .sortedByDescending { it.severity.rank * 1000.0 + it.confidence }
+                    .map { IntelligenceText.toCard(it) },
+                highOrCritical = findings.count {
+                    it.severity.rank >= com.adshield.pro.core.evidence.Severity.HIGH.rank
+                },
+                isAnalysing = false,
+                lastRunLabel = if (elapsed < 1000) "${elapsed}ms ago" else "${elapsed / 1000}s ago",
+                auditTrail = auditViolations.mapIndexed { index, violation ->
+                    IntelligenceUiState.AuditRow(
+                        id = "trust-$index",
+                        agent = "TRUST COMPILER",
+                        outcome = "invariant violated",
+                        detail = violation
+                    )
+                }
+            )
+            refreshIntelligenceState()
+        }
+    }
+
+    /** Exports the hash-chained receipt of current findings as JSON for offline verification. */
+    fun exportEvidenceReceipts(onReady: (String) -> Unit) {
+        var chain = emptyList<com.adshield.pro.core.evidence.EvidenceReceipts.Receipt>()
+        // Receipts are built from the original findings, preserving severity, confidence, claim
+        // type and evidence count. Anything less would be a receipt for a different claim.
+        for (finding in lastFindings) {
+            chain = chain + com.adshield.pro.core.evidence.EvidenceReceipts.append(chain, finding)
+        }
+        onReady(com.adshield.pro.core.evidence.EvidenceReceipts.export(chain))
+    }
+
     init {
         viewModelScope.launch {
             customRules.collect {
@@ -190,6 +314,7 @@ class AdShieldViewModel @Inject constructor(
             loadInstalledGames()
             while (isActive) {
                 refreshSystemTelemetry()
+                refreshIntelligenceState()
                 delay(5000L)
             }
         }

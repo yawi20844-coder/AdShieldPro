@@ -40,8 +40,39 @@ class UpstreamDnsResolver @Inject constructor() {
         val responseBytes: ByteArray,
         val protocolUsed: String,
         val fromCache: Boolean,
-        val latencyMs: Int
+        val latencyMs: Int,
+        /**
+         * Outcome of answer validation. [ANSWER_VALIDATION_UNAVAILABLE] is what every caller sees
+         * when validation is disabled, so a disabled feature is never reported as "validated".
+         */
+        val validation: AnswerValidation = AnswerValidation.ANSWER_VALIDATION_UNAVAILABLE,
+        val validationDetail: String = ""
     )
+
+    /**
+     * Upstream answer validation state. These are deliberately distinct: "we did not check" must
+     * never be presented as "we checked and it was fine".
+     */
+    enum class AnswerValidation(val label: String) {
+        ACCEPTED("Answer accepted after validation"),
+        ACCEPTED_TRUNCATED("Truncated answer accepted for TCP retry"),
+        REJECTED("Answer rejected - SERVFAIL returned"),
+        ANSWER_VALIDATION_UNAVAILABLE("Validation disabled or not applicable")
+    }
+
+    /**
+     * Whether hostile-answer validation is armed. Defaults to true: rejecting a forged answer is
+     * strictly safer than accepting it, and every rejection is still answered with SERVFAIL rather
+     * than a silent timeout.
+     */
+    @Volatile
+    var validateUpstreamAnswers: Boolean = true
+
+    /** Counters exposed for diagnostics/UI. Not persisted here; the caller owns history. */
+    private val rejectedAnswers = java.util.concurrent.atomic.AtomicLong(0)
+    private val acceptedAnswers = java.util.concurrent.atomic.AtomicLong(0)
+    fun rejectedAnswerCount(): Long = rejectedAnswers.get()
+    fun acceptedAnswerCount(): Long = acceptedAnswers.get()
 
     private data class CachedDnsEntry(
         val wireResponse: ByteArray,
@@ -202,14 +233,45 @@ class UpstreamDnsResolver @Inject constructor() {
 
         val latency = (System.currentTimeMillis() - startMs).toInt().coerceAtLeast(1)
 
-        // 3. Store in cache if valid response (not SERVFAIL)
-        if (!protocolUsed.startsWith("SERVFAIL") && responseBytes.size >= 12) {
-            val ttlSeconds = DnsPacketCodec.extractResponseTtlSeconds(responseBytes)
+        // 3. Validate the upstream answer before it is trusted, cached or forwarded.
+        //    Encrypted transports authenticate the *channel*; they say nothing about whether the
+        //    answer inside is internally consistent or belongs to the question we asked. A
+        //    misbehaving resolver, a hostile network position that terminates TLS elsewhere, or
+        //    simple corruption all produce structurally invalid answers that must not be cached.
+        var body = responseBytes
+        var usedProtocol = protocolUsed
+        var validation = AnswerValidation.ANSWER_VALIDATION_UNAVAILABLE
+        var validationDetail = ""
+        val servFail = protocolUsed.startsWith("SERVFAIL")
+        if (!servFail && validateUpstreamAnswers) {
+            val outcome = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
+                answer = body,
+                expectedTxId = query.transactionId,
+                questionName = query.questionDomain.trimEnd('.').lowercase(java.util.Locale.ROOT),
+                questionType = query.qType,
+                servFailBytes = DnsPacketCodec.buildServFailResponse(query)
+            )
+            if (outcome.validated) acceptedAnswers.incrementAndGet() else rejectedAnswers.incrementAndGet()
+            body = outcome.forwardBytes
+            if (outcome.protocolTag.isNotEmpty()) usedProtocol = protocolUsed + outcome.protocolTag
+            validation = when {
+                !outcome.validated -> AnswerValidation.REJECTED
+                outcome.bypassCache -> AnswerValidation.ACCEPTED_TRUNCATED
+                else -> AnswerValidation.ACCEPTED
+            }
+            validationDetail = outcome.protocolTag
+        }
+
+        // 4. Store in cache only the bytes we will actually serve, and never a truncated payload
+        //    (it must be retried over TCP, not replayed from cache).
+        val truncatedForTcpRetry = validation == AnswerValidation.ACCEPTED_TRUNCATED
+        if (!usedProtocol.startsWith("SERVFAIL") && !truncatedForTcpRetry && body.size >= 12) {
+            val ttlSeconds = DnsPacketCodec.extractResponseTtlSeconds(body)
             synchronized(dnsCache) {
                 dnsCache.put(
                     cacheKey,
                     CachedDnsEntry(
-                        wireResponse = responseBytes,
+                        wireResponse = body,
                         expiresAtEpochMs = System.currentTimeMillis() + (ttlSeconds * 1000L),
                         protocolOrigin = config.protocol.name
                     )
@@ -218,10 +280,12 @@ class UpstreamDnsResolver @Inject constructor() {
         }
 
         UpstreamResult(
-            responseBytes = responseBytes,
-            protocolUsed = protocolUsed,
+            responseBytes = body,
+            protocolUsed = usedProtocol,
             fromCache = false,
-            latencyMs = latency
+            latencyMs = latency,
+            validation = validation,
+            validationDetail = validationDetail
         )
     }
 
@@ -255,7 +319,7 @@ class UpstreamDnsResolver @Inject constructor() {
     fun queryDot(rawDnsQuery: ByteArray, config: DnsResolverConfig): ByteArray {
         val rawSocket = Socket()
         currentProtector?.invoke(rawSocket)
-        val targetIp = InetAddress.getByName(config.activePrimaryIpv4)
+        val targetIp = resolveLiteralOrThrow(config.activePrimaryIpv4)
         rawSocket.connect(InetSocketAddress(targetIp, config.preset.dotPort), 3500)
         rawSocket.soTimeout = 3500
 
@@ -319,7 +383,7 @@ class UpstreamDnsResolver @Inject constructor() {
         DatagramSocket().use { socket ->
             currentDatagramProtector?.invoke(socket)
             socket.soTimeout = 2500
-            val address = InetAddress.getByName(serverIp)
+            val address = resolveLiteralOrThrow(serverIp)
             val requestPacket = DatagramPacket(rawDnsQuery, rawDnsQuery.size, address, 53)
             socket.send(requestPacket)
 
@@ -336,7 +400,7 @@ class UpstreamDnsResolver @Inject constructor() {
     fun querySingleTcpServer(rawDnsQuery: ByteArray, serverIp: String): ByteArray {
         Socket().use { socket ->
             currentProtector?.invoke(socket)
-            socket.connect(InetSocketAddress(InetAddress.getByName(serverIp), 53), 3000)
+            socket.connect(InetSocketAddress(resolveLiteralOrThrow(serverIp), 53), 3000)
             socket.soTimeout = 3000
             val out = DataOutputStream(socket.getOutputStream())
             val input = DataInputStream(socket.getInputStream())
@@ -348,6 +412,32 @@ class UpstreamDnsResolver @Inject constructor() {
             val buf = ByteArray(len)
             input.readFully(buf)
             return buf
+        }
+    }
+
+    /**
+     * Resolves an upstream IP WITHOUT performing a DNS lookup.
+     *
+     * `InetAddress.getByName("1.1.1.1")` is free, but when a user types a hostname into the custom
+     * provider field it silently performs a lookup - and with the VPN up, that lookup is routed into
+     * our own tunnel, which is waiting on this very call (deadlock until the socket timeout).
+     * Converting literals ourselves keeps the hot path lookup-free; hostnames are rejected with an
+     * explicit error instead of a hang.
+     */
+    private fun resolveLiteralOrThrow(hostOrIp: String): InetAddress {
+        val literal = hostOrIp.trim()
+        if (literal.isEmpty()) throw IllegalArgumentException("Empty upstream address")
+        return if (isIpLiteral(literal)) InetAddress.getByName(literal)
+        else throw IllegalArgumentException("Upstream address must be an IP literal, got '$literal'")
+    }
+
+    private fun isIpLiteral(value: String): Boolean {
+        if (value.contains(':')) return true            // IPv6 literal
+        val parts = value.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            part.isNotEmpty() && part.length <= 3 && part.all { it in '0'..'9' } &&
+                part.toIntOrNull()?.let { it in 0..255 } == true
         }
     }
 

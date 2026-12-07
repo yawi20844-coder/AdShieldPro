@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.adshield.pro.ui.theme.PurpleAccent
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dns
@@ -126,7 +128,9 @@ fun HomeScreen(
     onSelectProtectionMode: (ProtectionMode) -> Unit,
     onTriggerFilterSync: () -> Unit,
     onRunOptimizeNow: () -> Unit,
-    onOpenOptimizerTab: () -> Unit
+    onOpenOptimizerTab: () -> Unit,
+    /** Additive: opens the intelligence surface. Null keeps the existing Home layout pristine. */
+    onOpenIntelligence: (() -> Unit)? = null
 ) {
     val isConnected = vpnState.status == VpnStatus.CONNECTED
     val isPaused = vpnState.status == VpnStatus.PAUSED
@@ -690,6 +694,49 @@ fun HomeScreen(
                                 Text("Open Full Phone Optimizer Suite")
                             }
                         }
+                    }
+                }
+            }
+        }
+        // OMNISHIELD X intelligence entry point. Deliberately one card in the existing Home
+        // list: no new tab, no new palette, same Card shape and typography as its neighbours.
+        if (onOpenIntelligence != null) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenIntelligence() },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = PurpleAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Security Intelligence",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Evidence-based analysis, hostile answer rejection and verifiable records",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

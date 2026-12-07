@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Compiles and runs the OMNISHIELD X intelligence-core verification suite with
+# nothing but a JDK 17+ and the Kotlin compiler. No Gradle, no Android SDK, no
+# network. This is what CI uses to prove the core algorithms work even when the
+# Android toolchain is unavailable.
+#
+# Usage:
+#   tools/build-standalone.sh                 # compile + run all tests
+#   Kotlin=/path/to/kotlinc tools/build-standalone.sh
+#
+# Exit code 0 means every test passed.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KOTLINC="${Kotlin:-kotlinc}"
+JAVA="${JAVA_BIN:-java}"
+OUT="${OUT:-/tmp/omnishield-standalone}"
+
+rm -rf "$OUT"
+mkdir -p "$OUT/classes"
+
+echo "[1/4] Compiling JUnit shim"
+"$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt"
+
+echo "[2/4] Compiling intelligence core"
+"$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core"
+
+echo "[3/4] Compiling verification suite + runner"
+"$KOTLINC" -nowarn -cp "$OUT/classes" -d "$OUT/classes" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt" \
+  "$ROOT/tools/standalone/TestSuiteRunner.kt"
+
+echo "[4/4] Running verification suite"
+# The Kotlin runtime ships with the compiler distribution; add it so the suite runs on a
+# bare JRE (no Gradle-provided stdlib).
+STDLIB="$(dirname "$(command -v "$KOTLINC")")/../lib/kotlin-stdlib.jar"
+if [ -f "$STDLIB" ]; then CP="$OUT/classes:$STDLIB"; else CP="$OUT/classes"; fi
+# Pinned locale + timezone: the suite asserts that human-readable numbers are
+# locale-independent (Turkish locale maps "i" to a dotless "ı" and would break naive
+# lowercase(), and a comma-decimal locale would break number formatting). Pinning them here
+# makes that guarantee testable by exporting I18N_STRICT=1 INTEGRITY_STRICT=1.
+export LC_ALL=C.UTF-8 LANG=C.UTF-8 TZ=UTC
+"$JAVA" -DI18N_STRICT="${I18N_STRICT:-0}" -DINTEGRITY_STRICT="${INTEGRITY_STRICT:-0}" \
+  -cp "$CP" com.adshield.pro.core.TestSuiteRunnerKt "$@"
