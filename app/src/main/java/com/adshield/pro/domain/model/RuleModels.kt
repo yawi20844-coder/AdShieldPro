@@ -74,28 +74,15 @@ data class RuleConflictReport(
     }
 }
 
-enum class VpnStatus {
-    DISCONNECTED,
-    STARTING,
-    CONNECTED,
-    RECONNECTING,
-    PAUSED,
-    ERROR
-}
-
-data class VpnRuntimeState(
-    val status: VpnStatus = VpnStatus.DISCONNECTED,
-    val connectedSinceEpochMs: Long? = null,
+data class FilterRuntimeState(
     val activeMode: ProtectionMode = ProtectionMode.STANDARD,
     val resolverConfig: DnsResolverConfig = DnsResolverConfig(),
-    val activeNetworkLabel: String = "Wi-Fi / Cellular",
     val sessionTotalQueries: Long = 0L,
     val sessionBlockedQueries: Long = 0L,
     val sessionAllowedQueries: Long = 0L,
     val sessionCachedQueries: Long = 0L,
     val averageLatencyMs: Int = 0,
-    val loadedRuleCount: Int = 0,
-    val lastError: String? = null
+    val loadedRuleCount: Int = 0
 ) {
     val blockingPercentage: Float
         get() = if (sessionTotalQueries > 0L) {

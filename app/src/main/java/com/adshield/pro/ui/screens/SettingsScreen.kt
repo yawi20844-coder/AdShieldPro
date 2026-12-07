@@ -13,19 +13,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Policy
-import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -41,7 +37,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,13 +48,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.adshield.pro.data.local.preferences.AppSettingsState
 import com.adshield.pro.data.local.preferences.DarkThemePreference
-import com.adshield.pro.domain.model.AppExclusionInfo
 import com.adshield.pro.domain.model.DnsProtocol
 import com.adshield.pro.domain.model.DnsProviderPreset
 import com.adshield.pro.domain.model.DnsResolverConfig
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldPrimary
-import com.adshield.pro.ui.theme.WarningAmber
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,11 +61,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     onCloseAbout: () -> Unit,
     settings: AppSettingsState,
-    installedApps: List<AppExclusionInfo>,
     onUpdateResolverConfig: (DnsResolverConfig) -> Unit,
-    onLoadInstalledApps: () -> Unit,
-    onToggleAppExclusion: (String, Boolean) -> Unit,
-    onToggleAutoStartBoot: (Boolean) -> Unit,
     onChangeThemePreference: (DarkThemePreference) -> Unit,
     onExportBackupJson: suspend () -> String,
     onRestoreBackupJson: (String) -> Unit
@@ -82,7 +71,6 @@ fun SettingsScreen(
         return
     }
 
-    var showAppExclusionDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
     var backupJsonBuffer by remember { mutableStateOf("") }
@@ -107,11 +95,11 @@ fun SettingsScreen(
     ) {
         item {
             Text(
-                text = "Network, Apps & Privacy Settings",
+                text = "Network & Privacy Settings",
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "Configure Encrypted DNS, Per-App VPN Exclusions, and Backup/Restore",
+                text = "Configure Encrypted DNS, Theme, and Backup/Restore",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -290,52 +278,7 @@ fun SettingsScreen(
             }
         }
 
-        // Per-App VPN Controls & Streaming Compatibility Card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Apps, contentDescription = null, tint = EmeraldPrimary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Per-App VPN Controls (Split Tunneling)",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "${settings.excludedAppPackages.size} app(s) currently excluded from VPN filtering",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Exclude specific banking, VoIP, or Android Auto applications if they require direct local LAN access. Also displays compatibility notes for streaming apps (YouTube, TikTok, Facebook).",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            onLoadInstalledApps()
-                            showAppExclusionDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Manage Per-App VPN Exclusions")
-                    }
-                }
-            }
-        }
-
-        // Background Lifecycle & Visual Theme Card
+        // Visual Theme Card
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -346,37 +289,6 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Power, contentDescription = null, tint = EmeraldPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "Auto-Restore Protection on Reboot",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = "Automatically resumes foreground VPN after device restart",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = settings.autoStartOnBoot,
-                            onCheckedChange = onToggleAutoStartBoot
-                        )
-                    }
-
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Palette, contentDescription = null, tint = CyberCyan)
                         Spacer(modifier = Modifier.width(8.dp))
@@ -482,92 +394,6 @@ fun SettingsScreen(
         }
     }
 
-    if (showAppExclusionDialog) {
-        var appSearch by remember { mutableStateOf("") }
-        val filteredApps = remember(installedApps, appSearch) {
-            installedApps.filter {
-                appSearch.isBlank() ||
-                    it.appName.contains(appSearch, ignoreCase = true) ||
-                    it.packageName.contains(appSearch, ignoreCase = true)
-            }
-        }
-
-        AlertDialog(
-            onDismissRequest = { showAppExclusionDialog = false },
-            title = { Text("Per-App VPN Exclusions") },
-            text = {
-                Column(modifier = Modifier.height(420.dp)) {
-                    OutlinedTextField(
-                        value = appSearch,
-                        onValueChange = { appSearch = it },
-                        label = { Text("Search installed apps") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(filteredApps, key = { it.packageName }) { app ->
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = app.appName,
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                            Text(
-                                                text = app.packageName,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(
-                                            checked = app.isExcludedFromVpn,
-                                            onCheckedChange = { excluded ->
-                                                onToggleAppExclusion(app.packageName, excluded)
-                                            }
-                                        )
-                                    }
-
-                                    if (app.compatibilityNote != null) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(verticalAlignment = Alignment.Top) {
-                                            Icon(
-                                                imageVector = Icons.Default.Warning,
-                                                contentDescription = null,
-                                                tint = WarningAmber,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = app.compatibilityNote,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = WarningAmber
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAppExclusionDialog = false }) {
-                    Text("Done")
-                }
-            }
-        )
-    }
-
     if (showBackupDialog) {
         AlertDialog(
             onDismissRequest = { showBackupDialog = false },
@@ -575,7 +401,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Copy the JSON below to save your custom rules, protection mode, and exclusions, or paste a saved JSON backup to restore:",
+                        text = "Copy the JSON below to save your custom rules, protection mode, and browser site exceptions, or paste a saved JSON backup to restore:",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(
@@ -614,7 +440,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "1. Local-Only VpnService Processing: AdShield Pro uses Android VpnService exclusively to create a local on-device DNS firewall. Non-DNS application traffic bypasses the TUN interface directly.",
+                        text = "1. Local Processing Without VPN: AdShield Pro runs locally on your device without using Android VpnService or requesting VPN permissions. Ad, tracker, and cosmetic element filtering operate inside the built-in Privacy Browser.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

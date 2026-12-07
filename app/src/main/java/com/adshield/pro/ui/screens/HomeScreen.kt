@@ -18,8 +18,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,16 +36,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PauseCircle
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdateAlt
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -58,8 +51,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,13 +75,12 @@ import androidx.compose.ui.unit.sp
 import com.adshield.pro.data.local.preferences.AppSettingsState
 import com.adshield.pro.domain.model.BatteryThermalSnapshot
 import com.adshield.pro.domain.model.DeviceHealthAssessment
+import com.adshield.pro.domain.model.FilterRuntimeState
 import com.adshield.pro.domain.model.ProtectionMode
 import com.adshield.pro.domain.model.RamSnapshot
 import com.adshield.pro.domain.model.SmartBoostResult
 import com.adshield.pro.domain.model.StorageMetrics
 import com.adshield.pro.domain.model.TimeBucketStat
-import com.adshield.pro.domain.model.VpnRuntimeState
-import com.adshield.pro.domain.model.VpnStatus
 import com.adshield.pro.engine.optimizer.RuleBasedOptimizationPredictor
 import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
@@ -103,10 +93,9 @@ import java.util.Locale
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
-    vpnState: VpnRuntimeState,
+    filterState: FilterRuntimeState,
     settings: AppSettingsState,
     allTimeTotal: Long,
     allTimeBlocked: Long,
@@ -121,42 +110,35 @@ fun HomeScreen(
     isRunningSmartBoost: Boolean,
     isCheckingForUpdates: Boolean,
     onCheckForUpdates: () -> Unit,
-    onToggleVpn: (Boolean) -> Unit,
-    onPauseResumeVpn: () -> Unit,
+    onOpenAdBlockerTab: () -> Unit,
     onSelectProtectionMode: (ProtectionMode) -> Unit,
     onTriggerFilterSync: () -> Unit,
     onRunOptimizeNow: () -> Unit,
     onOpenOptimizerTab: () -> Unit
 ) {
-    val isConnected = vpnState.status == VpnStatus.CONNECTED
-    val isPaused = vpnState.status == VpnStatus.PAUSED
-    val isActiveOrPaused = isConnected || isPaused
+    val isReady = filterState.loadedRuleCount > 0
 
     val shieldColor by animateColorAsState(
-        targetValue = when (vpnState.status) {
-            VpnStatus.CONNECTED -> EmeraldPrimary
-            VpnStatus.PAUSED -> WarningAmber
-            VpnStatus.STARTING, VpnStatus.RECONNECTING -> CyberCyan
-            VpnStatus.ERROR -> AlertRed
-            VpnStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
+        targetValue = when {
+            isUpdatingFilters -> CyberCyan
+            isReady -> EmeraldPrimary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         label = "shield_color"
     )
 
     val shieldScale by animateFloatAsState(
-        targetValue = when (vpnState.status) {
-            VpnStatus.CONNECTED -> 1f
-            VpnStatus.PAUSED -> 0.94f
-            VpnStatus.STARTING, VpnStatus.RECONNECTING -> 1.08f
-            VpnStatus.ERROR -> 0.9f
-            VpnStatus.DISCONNECTED -> 0.86f
+        targetValue = when {
+            isUpdatingFilters -> 1.04f
+            isReady -> 1f
+            else -> 0.9f
         },
         animationSpec = tween(durationMillis = 420),
         label = "shield_state_scale"
     )
     val glowPulse = remember { Animatable(0f) }
-    LaunchedEffect(isConnected) {
-        if (!isConnected) {
+    LaunchedEffect(isReady) {
+        if (!isReady) {
             glowPulse.snapTo(0f)
             return@LaunchedEffect
         }
@@ -167,8 +149,8 @@ fun HomeScreen(
     }
     val outerWireRotation = remember { Animatable(0f) }
     val innerWireRotation = remember { Animatable(0f) }
-    LaunchedEffect(isConnected) {
-        if (!isConnected) {
+    LaunchedEffect(isReady) {
+        if (!isReady) {
             outerWireRotation.snapTo(0f)
             innerWireRotation.snapTo(0f)
             return@LaunchedEffect
@@ -189,15 +171,15 @@ fun HomeScreen(
         }
     }
     val ringScale by animateFloatAsState(
-        targetValue = if (vpnState.status == VpnStatus.STARTING || vpnState.status == VpnStatus.RECONNECTING) 1.1f else 1f,
+        targetValue = if (isUpdatingFilters) 1.08f else 1f,
         animationSpec = tween(durationMillis = 520),
         label = "shield_ring_scale"
     )
 
     // Combine session + historical stats safely (never fabricated)
-    val displayTotal = maxOf(vpnState.sessionTotalQueries, allTimeTotal)
-    val displayBlocked = maxOf(vpnState.sessionBlockedQueries, allTimeBlocked)
-    val displayAllowed = maxOf(vpnState.sessionAllowedQueries, allTimeAllowed)
+    val displayTotal = maxOf(filterState.sessionTotalQueries, allTimeTotal)
+    val displayBlocked = maxOf(filterState.sessionBlockedQueries, allTimeBlocked)
+    val displayAllowed = maxOf(filterState.sessionAllowedQueries, allTimeAllowed)
     val displayBlockPct = if (displayTotal > 0L) {
         (displayBlocked.toFloat() / displayTotal.toFloat()) * 100f
     } else 0f
@@ -236,7 +218,7 @@ fun HomeScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "v${BuildConfig.VERSION_NAME} • Multi-Layer Local DNS & Browser Firewall",
+                        text = "v${BuildConfig.VERSION_NAME} • Local Browser Ad Blocker & Phone Optimizer",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -276,7 +258,7 @@ fun HomeScreen(
             }
         }
 
-        // Main Hero Shield & One-Tap Switch Card
+        // Main Hero Shield & Filter Engine Status Card
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -304,7 +286,7 @@ fun HomeScreen(
                     .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                    // Bright halo and rotating signal arcs animate only while protection is active.
+                // Bright halo and rotating signal arcs animate while filter rules are active.
                 Box(
                     modifier = Modifier.fillMaxWidth().height(184.dp),
                     contentAlignment = Alignment.Center
@@ -313,7 +295,7 @@ fun HomeScreen(
                         modifier = Modifier.size(190.dp)
                             .graphicsLayer {
                                 val pulse = glowPulse.value
-                                alpha = if (isConnected) 0.68f + 0.30f * pulse else 0f
+                                alpha = if (isReady) 0.68f + 0.30f * pulse else 0f
                                 scaleX = 0.92f + 0.12f * pulse
                                 scaleY = 0.92f + 0.12f * pulse
                             }
@@ -333,7 +315,7 @@ fun HomeScreen(
                         modifier = Modifier.size(184.dp).graphicsLayer {
                             scaleX = ringScale
                             scaleY = ringScale
-                            alpha = if (isConnected) 1f else 0.48f
+                            alpha = if (isReady) 1f else 0.48f
                         }
                     ) {
                         val centerOffset = Offset(size.width / 2f, size.height / 2f)
@@ -341,7 +323,7 @@ fun HomeScreen(
                         val innerRadius = size.minDimension * 0.40f
                         drawCircle(shieldColor.copy(alpha = 0.25f), outerRadius, centerOffset, style = Stroke(1.dp.toPx()))
                         drawCircle(shieldColor.copy(alpha = 0.38f), innerRadius, centerOffset, style = Stroke(1.dp.toPx()))
-                        if (isConnected) {
+                        if (isReady) {
                             rotate(outerWireRotation.value, centerOffset) {
                                 drawArc(
                                     color = EmeraldGlow.copy(alpha = 0.32f), startAngle = 0f, sweepAngle = 92f,
@@ -382,21 +364,21 @@ fun HomeScreen(
                             .clip(CircleShape)
                             .background(shieldColor.copy(alpha = 0.14f))
                             .border(2.dp, shieldColor.copy(alpha = 0.6f), CircleShape)
-                            .clickable(onClickLabel = if (isActiveOrPaused) "Turn protection off" else "Turn protection on") {
-                                onToggleVpn(!isActiveOrPaused)
+                            .clickable(onClickLabel = "Open Ad Blocker and Privacy Browser") {
+                                onOpenAdBlockerTab()
                             }
                     ) {
                         Image(
                             painter = painterResource(R.drawable.ic_adshield_mark),
-                            contentDescription = "Protection status: ${vpnState.status.name.lowercase()}",
-                            alpha = if (isConnected) 1f else 0.82f,
+                            contentDescription = if (isReady) "Filter engine ready" else "Loading filter rules",
+                            alpha = if (isReady) 1f else 0.82f,
                             modifier = Modifier.size(84.dp)
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Actual VPN Connection Status Badge
+                // Filter Engine Status Badge
                 Surface(
                     color = shieldColor.copy(alpha = 0.18f),
                     shape = RoundedCornerShape(50)
@@ -413,13 +395,10 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = when (vpnState.status) {
-                                VpnStatus.CONNECTED -> "Protected • ${vpnState.activeNetworkLabel}"
-                                VpnStatus.PAUSED -> "Filtering paused"
-                                VpnStatus.STARTING -> "Starting protection…"
-                                VpnStatus.RECONNECTING -> "Reconnecting…"
-                                VpnStatus.ERROR -> "Protection needs attention"
-                                VpnStatus.DISCONNECTED -> "Protection off"
+                            text = when {
+                                isUpdatingFilters -> "Syncing filter lists…"
+                                isReady -> "Shield Ready • ${filterState.loadedRuleCount} rules"
+                                else -> "Loading filter rules…"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -431,97 +410,35 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = when (vpnState.status) {
-                        VpnStatus.CONNECTED -> "Filtering ads, trackers, and malware across apps via ${settings.resolverConfig.protocol.label}."
-                        VpnStatus.PAUSED -> "Your connection is active, but DNS filtering is paused. Tap Resume to restart filtering."
-                        VpnStatus.ERROR -> vpnState.lastError ?: "Unable to establish VPN tunnel."
-                        else -> "Tap the switch below to start device-wide non-root DNS & VPN protection."
-                    },
+                    text = "Local Privacy Browser ad blocking, custom rules, blocklists, and Smart Boost are ready without requiring VPN permission.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // One-Tap Switch Row (Cleanly separated from Pause/Resume button)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Button(
+                    onClick = onOpenAdBlockerTab,
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PowerSettingsNew,
-                            contentDescription = null,
-                            tint = shieldColor
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = when (vpnState.status) {
-                                    VpnStatus.CONNECTED -> "Protection is on"
-                                    VpnStatus.PAUSED -> "Filtering is paused"
-                                    VpnStatus.STARTING, VpnStatus.RECONNECTING -> "Connecting…"
-                                    VpnStatus.ERROR -> "Protection needs attention"
-                                    VpnStatus.DISCONNECTED -> "Turn on protection"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (isConnected) "${vpnState.loadedRuleCount} rules active" else if (isPaused) "Filtering is paused" else "Device-wide DNS filtering",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Switch(
-                        checked = isActiveOrPaused,
-                        onCheckedChange = { onToggleVpn(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = EmeraldPrimary,
-                            checkedBorderColor = EmeraldPrimary,
-                            uncheckedThumbColor = Color(0xFF9AA4B2),
-                            uncheckedTrackColor = Color(0xFF1E2636),
-                            uncheckedBorderColor = Color(0xFF3A4558)
-                        )
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-
-                if (isActiveOrPaused) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onPauseResumeVpn,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = if (isPaused) Icons.Default.PlayCircle else Icons.Default.PauseCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = if (isPaused) WarningAmber else EmeraldPrimary
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isPaused) "Resume filtering" else "Pause filtering",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Open Ad Blocker & Privacy Browser",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        // Live DNS Request Counters (4-Card Grid — Real Queries Only)
+        // Live Request Counters (4-Card Grid — Real Queries Only)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -530,7 +447,7 @@ fun HomeScreen(
                 modifier = Modifier.weight(1f),
                 title = "Total DNS Queries",
                 value = java.text.NumberFormat.getIntegerInstance().format(displayTotal),
-                subtitle = "Session: ${vpnState.sessionTotalQueries}",
+                subtitle = "Session: ${filterState.sessionTotalQueries}",
                 accentColor = CyberCyan
             )
             DashboardStatCard(
@@ -550,14 +467,14 @@ fun HomeScreen(
                 modifier = Modifier.weight(1f),
                 title = "Allowed Queries",
                 value = java.text.NumberFormat.getIntegerInstance().format(displayAllowed),
-                subtitle = "Cached: ${vpnState.sessionCachedQueries}",
+                subtitle = "Cached: ${filterState.sessionCachedQueries}",
                 accentColor = EmeraldPrimary
             )
             DashboardStatCard(
                 modifier = Modifier.weight(1f),
                 title = "Blocking Rate",
                 value = if (displayTotal > 0L) String.format(Locale.getDefault(), "%.1f%%", displayBlockPct) else "—",
-                subtitle = if (displayTotal > 0L) "Average latency: ${vpnState.averageLatencyMs} ms" else "No DNS requests yet",
+                subtitle = if (displayTotal > 0L) "Average latency: ${filterState.averageLatencyMs} ms" else "No DNS requests yet",
                 accentColor = WarningAmber
             )
         }
@@ -929,7 +846,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "AdShield Pro blocks third-party ad SDKs, trackers, and malicious domains across games, utilities, news apps, and browsers without root or HTTPS decryption. Official YouTube, Facebook, TikTok, and some streaming apps deliver video ads from the same first-party servers as primary content and cannot be 100% blocked via DNS alone.",
+                        text = "AdShield Pro runs locally without VPN permissions, root access, or HTTPS decryption. Ad, tracker, and cosmetic blocking operates inside the built-in Privacy Browser using your active blocklists and custom rules, alongside device optimization tools.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

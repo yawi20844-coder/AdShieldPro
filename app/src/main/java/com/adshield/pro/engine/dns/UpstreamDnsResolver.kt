@@ -21,7 +21,6 @@ import java.net.Socket
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import javax.net.SocketFactory
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -30,7 +29,7 @@ import javax.net.ssl.SSLSocketFactory
  * Multi-protocol Upstream DNS Client supporting:
  * - DNS-over-HTTPS (RFC 8484 wireformat)
  * - DNS-over-TLS (RFC 7858 port 853 with TLS hostname verification)
- * - Protected UDP & TCP Port 53 with automatic TCP fallback on truncation (TC=1)
+ * - UDP & TCP Port 53 with automatic TCP fallback on truncation (TC=1)
  * - Thread-safe TTL-aware LRU DNS cache
  */
 @Singleton
@@ -50,20 +49,6 @@ class UpstreamDnsResolver @Inject constructor() {
     )
 
     private val dnsCache = object : LruCache<String, CachedDnsEntry>(1024) {}
-
-    @Volatile
-    private var currentProtector: ((Socket) -> Boolean)? = null
-
-    @Volatile
-    private var currentDatagramProtector: ((DatagramSocket) -> Boolean)? = null
-
-    fun bindVpnSocketProtectors(
-        protectTcp: ((Socket) -> Boolean)?,
-        protectUdp: ((DatagramSocket) -> Boolean)?
-    ) {
-        currentProtector = protectTcp
-        currentDatagramProtector = protectUdp
-    }
 
     fun clearCache() {
         synchronized(dnsCache) {
@@ -92,26 +77,8 @@ class UpstreamDnsResolver @Inject constructor() {
         }
     }
 
-    private val protectedSocketFactory = object : SocketFactory() {
-        private val delegate = getDefault()
-
-        private fun protect(socket: Socket): Socket {
-            currentProtector?.invoke(socket)
-            return socket
-        }
-
-        override fun createSocket(): Socket = protect(delegate.createSocket())
-        override fun createSocket(host: String?, port: Int): Socket = protect(delegate.createSocket(host, port))
-        override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
-            protect(delegate.createSocket(host, port, localHost, localPort))
-        override fun createSocket(host: InetAddress?, port: Int): Socket = protect(delegate.createSocket(host, port))
-        override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
-            protect(delegate.createSocket(address, port, localAddress, localPort))
-    }
-
     /**
-     * Bootstrap DNS resolver for DoH endpoints so OkHttp never triggers a recursive DNS lookup
-     * through the VPN tunnel when resolving well-known DoH hostnames.
+     * Bootstrap DNS resolver for well-known DoH endpoints.
      */
     private val bootstrapDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
@@ -134,7 +101,6 @@ class UpstreamDnsResolver @Inject constructor() {
 
     private val dohHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .socketFactory(protectedSocketFactory)
             .dns(bootstrapDns)
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
@@ -254,7 +220,6 @@ class UpstreamDnsResolver @Inject constructor() {
      */
     fun queryDot(rawDnsQuery: ByteArray, config: DnsResolverConfig): ByteArray {
         val rawSocket = Socket()
-        currentProtector?.invoke(rawSocket)
         val targetIp = InetAddress.getByName(config.activePrimaryIpv4)
         rawSocket.connect(InetSocketAddress(targetIp, config.preset.dotPort), 3500)
         rawSocket.soTimeout = 3500
@@ -289,7 +254,7 @@ class UpstreamDnsResolver @Inject constructor() {
     }
 
     /**
-     * Executes a protected UDP port 53 DNS query, automatically upgrading to protected TCP port 53
+     * Executes a UDP port 53 DNS query, automatically upgrading to TCP port 53
      * if the response has the TC (Truncated) bit set.
      */
     fun queryUdpOrTcp(
@@ -317,7 +282,6 @@ class UpstreamDnsResolver @Inject constructor() {
 
     private fun querySingleUdpServer(rawDnsQuery: ByteArray, serverIp: String): ByteArray {
         DatagramSocket().use { socket ->
-            currentDatagramProtector?.invoke(socket)
             socket.soTimeout = 2500
             val address = InetAddress.getByName(serverIp)
             val requestPacket = DatagramPacket(rawDnsQuery, rawDnsQuery.size, address, 53)
@@ -335,7 +299,6 @@ class UpstreamDnsResolver @Inject constructor() {
 
     fun querySingleTcpServer(rawDnsQuery: ByteArray, serverIp: String): ByteArray {
         Socket().use { socket ->
-            currentProtector?.invoke(socket)
             socket.connect(InetSocketAddress(InetAddress.getByName(serverIp), 53), 3000)
             socket.soTimeout = 3000
             val out = DataOutputStream(socket.getOutputStream())

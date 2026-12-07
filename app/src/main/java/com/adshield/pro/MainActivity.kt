@@ -1,20 +1,10 @@
 package com.adshield.pro
 
-import android.Manifest
-import android.app.Activity
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.VpnService
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
-import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.BackHandler
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -24,7 +14,6 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -32,7 +21,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,13 +30,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.adshield.pro.domain.model.RuleMatchType
-import com.adshield.pro.domain.model.VpnStatus
 import com.adshield.pro.ui.screens.ActivityScreen
 import com.adshield.pro.ui.screens.AdBlockerHubScreen
 import com.adshield.pro.ui.screens.HomeScreen
@@ -84,14 +70,13 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AdShieldMainApp(viewModel: AdShieldViewModel) {
-    val context = LocalContext.current
     var currentTab by rememberSaveable { mutableStateOf(MainNavDestination.HOME) }
     var showAboutScreen by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     BackHandler(enabled = showAboutScreen) { showAboutScreen = false }
 
-    val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
+    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val recentLogs by viewModel.recentLogs.collectAsStateWithLifecycle()
     val liveTopApps by viewModel.liveTopApps.collectAsStateWithLifecycle()
@@ -106,7 +91,6 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
     val ruleConflicts by viewModel.ruleConflicts.collectAsStateWithLifecycle()
     val filterSources by viewModel.filterSources.collectAsStateWithLifecycle()
     val isUpdatingFilters by viewModel.isUpdatingFilters.collectAsStateWithLifecycle()
-    val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val sandboxResult by viewModel.sandboxTestResult.collectAsStateWithLifecycle()
     val uiFeedback by viewModel.uiFeedbackMessage.collectAsStateWithLifecycle()
     val isCheckingForUpdates by viewModel.isCheckingForUpdates.collectAsStateWithLifecycle()
@@ -125,102 +109,6 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
     val ramOptimizationResult by viewModel.ramOptimizationResult.collectAsStateWithLifecycle()
     val installedGames by viewModel.installedGames.collectAsStateWithLifecycle()
     val isDndPolicyGranted by viewModel.isDndPolicyGranted.collectAsStateWithLifecycle()
-
-    var showVpnConsentHelp by remember { mutableStateOf(false) }
-
-    // Optional Android 13+ notification permission launcher (requested AFTER VPN consent,
-    // so the two system dialogs never race each other). Service starts regardless of result.
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        viewModel.startVpnService()
-    }
-
-    val startAfterConsent: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            viewModel.startVpnService()
-        }
-    }
-
-    // Explicit Android VpnService consent dialog launcher
-    val vpnConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        // Some OEM ROMs return RESULT_CANCELED even after granting; re-verify with prepare().
-        if (result.resultCode == Activity.RESULT_OK || VpnService.prepare(context) == null) {
-            startAfterConsent()
-        } else {
-            showVpnConsentHelp = true
-        }
-    }
-
-    val launchVpnConsent: () -> Unit = {
-        val prepareIntent = try {
-            VpnService.prepare(context)
-        } catch (e: Exception) {
-            null.also { showVpnConsentHelp = true }
-        }
-        if (prepareIntent != null) {
-            try {
-                vpnConsentLauncher.launch(prepareIntent)
-            } catch (e: Exception) {
-                showVpnConsentHelp = true
-            }
-        } else if (!showVpnConsentHelp) {
-            startAfterConsent()
-        }
-    }
-
-    val handleToggleVpn: (Boolean) -> Unit = { enable ->
-        if (enable) {
-            launchVpnConsent()
-        } else {
-            viewModel.stopVpnService()
-        }
-    }
-
-    if (showVpnConsentHelp) {
-        AlertDialog(
-            onDismissRequest = { showVpnConsentHelp = false },
-            title = { Text("VPN permission needed") },
-            text = {
-                Text(
-                    "AdShield Pro filters ads through a local, on-device VPN. Android didn't grant " +
-                        "the VPN permission. This usually happens when:\n\n" +
-                        "• \"Cancel\" was tapped on the connection request, or\n" +
-                        "• Another VPN app is set as \"Always-on VPN\" (often with \"Block connections " +
-                        "without VPN\" enabled).\n\n" +
-                        "Tap Try Again and choose OK. If no dialog appears, open VPN settings, turn off " +
-                        "Always-on for the other VPN app, then try again."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showVpnConsentHelp = false
-                    launchVpnConsent()
-                }) { Text("Try Again") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showVpnConsentHelp = false
-                    try {
-                        context.startActivity(
-                            Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    } catch (e: Exception) {
-                        context.startActivity(
-                            Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }) { Text("Open VPN Settings") }
-            }
-        )
-    }
 
     LaunchedEffect(uiFeedback) {
         val msg = uiFeedback
@@ -268,7 +156,7 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
         ) {
             when (currentTab) {
                 MainNavDestination.HOME -> HomeScreen(
-                    vpnState = vpnState,
+                    filterState = filterState,
                     settings = settings,
                     allTimeTotal = allTimeTotal,
                     allTimeBlocked = allTimeBlocked,
@@ -283,14 +171,7 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     isRunningSmartBoost = isRunningSmartBoost,
                     isCheckingForUpdates = isCheckingForUpdates,
                     onCheckForUpdates = viewModel::checkForUpdates,
-                    onToggleVpn = handleToggleVpn,
-                    onPauseResumeVpn = {
-                        if (vpnState.status == VpnStatus.PAUSED) {
-                            viewModel.resumeVpnService()
-                        } else {
-                            viewModel.pauseVpnService()
-                        }
-                    },
+                    onOpenAdBlockerTab = { currentTab = MainNavDestination.AD_BLOCKER },
                     onSelectProtectionMode = viewModel::setProtectionMode,
                     onTriggerFilterSync = viewModel::triggerManualFilterUpdate,
                     onRunOptimizeNow = viewModel::runOneTapSmartBoost,
@@ -383,11 +264,7 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     onOpenAbout = { showAboutScreen = true },
                     onCloseAbout = { showAboutScreen = false },
                     settings = settings,
-                    installedApps = installedApps,
                     onUpdateResolverConfig = viewModel::updateDnsResolverConfig,
-                    onLoadInstalledApps = viewModel::loadInstalledApps,
-                    onToggleAppExclusion = viewModel::toggleAppExclusion,
-                    onToggleAutoStartBoot = viewModel::setAutoStartOnBoot,
                     onChangeThemePreference = viewModel::setDarkThemePreference,
                     onExportBackupJson = viewModel::exportFullBackupJson,
                     onRestoreBackupJson = viewModel::restoreFullBackupJson

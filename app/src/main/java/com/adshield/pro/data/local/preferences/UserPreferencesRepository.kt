@@ -32,8 +32,6 @@ private val Context.adShieldDataStore: DataStore<Preferences> by preferencesData
 )
 
 data class AppSettingsState(
-    val vpnShouldRemainActive: Boolean = false,
-    val autoStartOnBoot: Boolean = true,
     val darkThemeMode: DarkThemePreference = DarkThemePreference.DARK,
     val protectionMode: ProtectionMode = ProtectionMode.STANDARD,
     val resolverConfig: DnsResolverConfig = DnsResolverConfig(),
@@ -42,7 +40,6 @@ data class AppSettingsState(
     val autoUpdateFiltersEnabled: Boolean = true,
     val updateIntervalHours: Int = 24,
     val lastFilterUpdateEpochMs: Long = 0L,
-    val excludedAppPackages: Set<String> = emptySet(),
     val browserSiteExceptions: Set<String> = emptySet(),
     val browserCosmeticFilteringEnabled: Boolean = true,
     val browserPopupBlockingEnabled: Boolean = true,
@@ -80,8 +77,6 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     private object Keys {
-        val VPN_ACTIVE = booleanPreferencesKey("vpn_should_remain_active")
-        val AUTO_START_BOOT = booleanPreferencesKey("auto_start_on_boot")
         val DARK_THEME = stringPreferencesKey("dark_theme_mode")
         val PROTECTION_MODE = stringPreferencesKey("protection_mode")
         val DNS_PRESET = stringPreferencesKey("dns_preset")
@@ -96,7 +91,6 @@ class UserPreferencesRepository @Inject constructor(
         val AUTO_UPDATE_FILTERS = booleanPreferencesKey("auto_update_filters")
         val UPDATE_INTERVAL_HOURS = intPreferencesKey("update_interval_hours")
         val LAST_FILTER_UPDATE_MS = longPreferencesKey("last_filter_update_ms")
-        val EXCLUDED_PACKAGES = stringSetPreferencesKey("excluded_app_packages")
         val BROWSER_EXCEPTIONS = stringSetPreferencesKey("browser_site_exceptions")
         val BROWSER_COSMETIC = booleanPreferencesKey("browser_cosmetic_filtering")
         val BROWSER_POPUP_BLOCK = booleanPreferencesKey("browser_popup_blocking")
@@ -153,8 +147,6 @@ class UserPreferencesRepository @Inject constructor(
         } ?: emptyList()
 
         AppSettingsState(
-            vpnShouldRemainActive = prefs[Keys.VPN_ACTIVE] ?: false,
-            autoStartOnBoot = prefs[Keys.AUTO_START_BOOT] ?: true,
             darkThemeMode = theme,
             protectionMode = mode,
             resolverConfig = DnsResolverConfig(
@@ -171,7 +163,6 @@ class UserPreferencesRepository @Inject constructor(
             autoUpdateFiltersEnabled = prefs[Keys.AUTO_UPDATE_FILTERS] ?: true,
             updateIntervalHours = prefs[Keys.UPDATE_INTERVAL_HOURS] ?: 24,
             lastFilterUpdateEpochMs = prefs[Keys.LAST_FILTER_UPDATE_MS] ?: 0L,
-            excludedAppPackages = prefs[Keys.EXCLUDED_PACKAGES] ?: emptySet(),
             browserSiteExceptions = prefs[Keys.BROWSER_EXCEPTIONS] ?: emptySet(),
             browserCosmeticFilteringEnabled = prefs[Keys.BROWSER_COSMETIC] ?: true,
             browserPopupBlockingEnabled = prefs[Keys.BROWSER_POPUP_BLOCK] ?: true,
@@ -194,14 +185,6 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun getSettingsSnapshot(): AppSettingsState = settingsFlow.first()
-
-    suspend fun setVpnShouldRemainActive(active: Boolean) {
-        context.adShieldDataStore.edit { it[Keys.VPN_ACTIVE] = active }
-    }
-
-    suspend fun setAutoStartOnBoot(enabled: Boolean) {
-        context.adShieldDataStore.edit { it[Keys.AUTO_START_BOOT] = enabled }
-    }
 
     suspend fun setDarkThemePreference(pref: DarkThemePreference) {
         context.adShieldDataStore.edit { it[Keys.DARK_THEME] = pref.name }
@@ -240,14 +223,6 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun recordFilterUpdateTimestamp(epochMs: Long) {
         context.adShieldDataStore.edit { it[Keys.LAST_FILTER_UPDATE_MS] = epochMs }
-    }
-
-    suspend fun toggleExcludedAppPackage(packageName: String, excluded: Boolean) {
-        context.adShieldDataStore.edit { prefs ->
-            val current = prefs[Keys.EXCLUDED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
-            if (excluded) current.add(packageName) else current.remove(packageName)
-            prefs[Keys.EXCLUDED_PACKAGES] = current
-        }
     }
 
     suspend fun toggleBrowserSiteException(host: String, allowlisted: Boolean) {

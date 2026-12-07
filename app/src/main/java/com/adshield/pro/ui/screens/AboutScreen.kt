@@ -130,7 +130,7 @@ fun AboutScreen(onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Local DNS ad and tracker protection for Android",
+                            text = "Local privacy browser ad blocking and phone optimization for Android",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -159,7 +159,7 @@ fun AboutScreen(onBack: () -> Unit) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Privacy-first by design", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "DNS requests are filtered on your device. Allowed lookups go to the DNS provider you choose, and activity history is stored locally on your device.",
+                                text = "Filtering runs locally on your device without VPN permissions. Blocklists, custom rules, and activity history are stored locally on your device.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

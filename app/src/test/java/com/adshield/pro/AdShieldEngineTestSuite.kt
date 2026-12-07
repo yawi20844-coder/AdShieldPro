@@ -12,7 +12,6 @@ import com.adshield.pro.domain.model.RuleType
 import com.adshield.pro.domain.model.StorageMetrics
 import com.adshield.pro.engine.browser.BrowserContentBlocker
 import com.adshield.pro.engine.dns.DnsPacketCodec
-import com.adshield.pro.engine.dns.IpPacketFraming
 import com.adshield.pro.engine.filter.FilterRuleEngine
 import com.adshield.pro.engine.optimizer.RuleBasedOptimizationPredictor
 import org.junit.Assert.assertArrayEquals
@@ -33,11 +32,10 @@ import java.security.MessageDigest
  * Covers:
  * 1. RFC 1035 / IPv6 AAAA DNS Wire-Format Parsing & Blocked Response Synthesis
  * 2. Regression tests for Malformed DNS Packets & Cyclic Compression Pointer Loops
- * 3. IPv4 and IPv6 UDP & TCP Port 53 Packet Framing & RFC 1071 Checksums
- * 4. Multi-Layer FilterRuleEngine Accuracy, Protection Modes, Custom Rule Precedence & Conflict Detection
- * 5. Blocklist Parser Security (HTML/Script/Binary rejection, Hosts & Adblock syntax, Duplicate counting)
- * 6. Browser Content Blocker & Cosmetic CSS Injection
- * 7. Room Database Migration (v1 -> v2)
+ * 3. Multi-Layer FilterRuleEngine Accuracy, Protection Modes, Custom Rule Precedence & Conflict Detection
+ * 4. Blocklist Parser Security (HTML/Script/Binary rejection, Hosts & Adblock syntax, Duplicate counting)
+ * 5. Browser Content Blocker & Cosmetic CSS Injection
+ * 6. Room Database Migration (v1 -> v2)
  */
 class AdShieldEngineTestSuite {
 
@@ -144,63 +142,6 @@ class AdShieldEngineTestSuite {
         truncatedLabelPacket[5] = 0x01
         truncatedLabelPacket[12] = 50 // Claims 50-byte label in a 16-byte packet
         assertNull(DnsPacketCodec.parseQuery(truncatedLabelPacket))
-    }
-
-    @Test
-    fun testIpv4AndIpv6_udpAndTcpFramingAndChecksums() {
-        val dnsPayload = buildRawDnsQueryPacket(domain = "example.com")
-
-        // Build an IPv4 UDP request packet using IpPacketFraming and parse it back
-        val srcIpv4 = byteArrayOf(10, 215.toByte(), 173.toByte(), 1)
-        val dstIpv4 = byteArrayOf(10, 215.toByte(), 173.toByte(), 2)
-        val dummyReq = IpPacketFraming.ParsedTransportPacket.UdpPacket(
-            ipVersion = 4,
-            sourceAddress = dstIpv4, // swapped when building response
-            destinationAddress = srcIpv4,
-            sourcePort = 54321,
-            destinationPort = 53,
-            payload = dnsPayload
-        )
-        val rawIpv4Udp = IpPacketFraming.buildUdpResponsePacket(dummyReq, dnsPayload)
-
-        // Verify IPv4 header checksum validates to 0 when recomputed over the 20-byte header
-        assertEquals(0, IpPacketFraming.computeOnesComplementChecksum(rawIpv4Udp, 0, 20))
-
-        val parsedIpv4 = IpPacketFraming.parseIpPacket(rawIpv4Udp) as? IpPacketFraming.ParsedTransportPacket.UdpPacket
-        assertNotNull(parsedIpv4)
-        assertEquals(4, parsedIpv4!!.ipVersion)
-        assertEquals(53, parsedIpv4.sourcePort)
-        assertEquals(54321, parsedIpv4.destinationPort)
-        assertArrayEquals(dnsPayload, parsedIpv4.payload)
-
-        // Build an IPv6 TCP DNS response packet and parse it back
-        val srcIpv6 = ByteArray(16) { (it + 1).toByte() }
-        val dstIpv6 = ByteArray(16) { (it + 17).toByte() }
-        val dummyTcpReq = IpPacketFraming.ParsedTransportPacket.TcpPacket(
-            ipVersion = 6,
-            sourceAddress = srcIpv6,
-            destinationAddress = dstIpv6,
-            sourcePort = 49152,
-            destinationPort = 53,
-            sequenceNumber = 100L,
-            acknowledgmentNumber = 200L,
-            flags = IpPacketFraming.TCP_FLAG_SYN,
-            windowSize = 65535,
-            payload = ByteArray(0)
-        )
-        val rawIpv6Tcp = IpPacketFraming.buildTcpResponsePacket(
-            request = dummyTcpReq,
-            seqNum = 200L,
-            ackNum = 101L,
-            flags = IpPacketFraming.TCP_FLAG_SYN or IpPacketFraming.TCP_FLAG_ACK,
-            tcpPayload = dnsPayload
-        )
-        val parsedIpv6 = IpPacketFraming.parseIpPacket(rawIpv6Tcp) as? IpPacketFraming.ParsedTransportPacket.TcpPacket
-        assertNotNull(parsedIpv6)
-        assertEquals(6, parsedIpv6!!.ipVersion)
-        assertEquals(53, parsedIpv6.sourcePort)
-        assertEquals(49152, parsedIpv6.destinationPort)
-        assertArrayEquals(dnsPayload, parsedIpv6.payload)
     }
 
     @Test

@@ -924,12 +924,12 @@ class CoreIntelligenceTest {
         val text = manifest.readText()
         assertTrue("cleartext traffic must stay disabled", text.contains("android:usesCleartextTraffic=\"false\""))
         assertTrue("cloud backup must stay disabled", text.contains("android:allowBackup=\"false\""))
-        assertTrue("VPN service must be non-exported", text.contains("android:exported=\"false\"") &&
-            text.contains(".service.AdShieldVpnService"))
-        assertTrue("VPN service must require BIND_VPN_SERVICE",
-            text.contains("android:permission=\"android.permission.BIND_VPN_SERVICE\""))
-        assertTrue("foreground service type must be declared",
-            text.contains("android:foregroundServiceType="))
+        assertFalse("VPN service must not be declared", text.contains(".service.AdShieldVpnService") ||
+            text.contains("android.net.VpnService"))
+        assertFalse("BIND_VPN_SERVICE must not be declared",
+            text.contains("android.permission.BIND_VPN_SERVICE"))
+        assertFalse("VPN foreground service permissions must not be declared",
+            text.contains("android.permission.FOREGROUND_SERVICE"))
         assertFalse("no hardcoded http:// endpoints in the manifest", text.contains("http://schemas.android.com/apk/res/android\"\n        android:networkSecurityConfig=\"http"))
     }
 

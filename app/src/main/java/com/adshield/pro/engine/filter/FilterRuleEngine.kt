@@ -17,7 +17,7 @@ import javax.inject.Singleton
  * Uses an immutable [FilterSnapshot] held inside an [AtomicReference] so that:
  * - DNS packet threads perform lock-free lookups in microseconds.
  * - Protection mode changes, custom rule edits, and filter list updates swap atomically
- *   without restarting the Android VpnService tunnel.
+ *   in memory without interrupting filtering.
  */
 @Singleton
 class FilterRuleEngine @Inject constructor() {
@@ -66,7 +66,7 @@ class FilterRuleEngine @Inject constructor() {
     fun getCurrentSnapshot(): FilterSnapshot = snapshotRef.get()
 
     /**
-     * Atomically updates the active protection mode without rebuilding the filter lists or restarting the VPN.
+     * Atomically updates the active protection mode without rebuilding the filter lists.
      */
     fun updateProtectionMode(mode: ProtectionMode) {
         snapshotRef.updateAndGet { current ->

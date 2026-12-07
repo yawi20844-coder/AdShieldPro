@@ -65,7 +65,7 @@ enum class ProtectionMode(
 enum class DnsProtocol(val label: String, val description: String) {
     DOH("DNS-over-HTTPS (DoH)", "RFC 8484 encrypted HTTPS POST queries on port 443"),
     DOT("DNS-over-TLS (DoT)", "RFC 7858 TLS-encrypted TCP stream on port 853"),
-    UDP_TCP("Standard DNS (UDP/TCP)", "Protected low-latency UDP/TCP queries on port 53")
+    UDP_TCP("Standard DNS (UDP/TCP)", "Low-latency UDP/TCP queries on port 53")
 }
 
 @Serializable

@@ -1,8 +1,6 @@
 package com.adshield.pro.data.repository
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import com.adshield.pro.data.local.db.AdShieldDao
 import com.adshield.pro.data.local.db.CustomRuleEntity
 import com.adshield.pro.data.local.db.DailyStatEntity
@@ -10,12 +8,12 @@ import com.adshield.pro.data.local.db.DnsLogEntity
 import com.adshield.pro.data.local.db.FilterSourceEntity
 import com.adshield.pro.data.local.preferences.AppSettingsState
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
-import com.adshield.pro.domain.model.AppExclusionInfo
 import com.adshield.pro.domain.model.AppDnsActivity
 import com.adshield.pro.domain.model.CustomRule
 import com.adshield.pro.domain.model.DnsActivityRecord
 import com.adshield.pro.domain.model.DomainBlockCount
 import com.adshield.pro.domain.model.FilterListSource
+import com.adshield.pro.domain.model.FilterRuntimeState
 import com.adshield.pro.domain.model.ProtectionMode
 import com.adshield.pro.domain.model.RuleCategory
 import com.adshield.pro.domain.model.RuleConflictReport
@@ -23,8 +21,6 @@ import com.adshield.pro.domain.model.RuleMatchType
 import com.adshield.pro.domain.model.RuleType
 import com.adshield.pro.domain.model.SourceEffectiveness
 import com.adshield.pro.domain.model.TimeBucketStat
-import com.adshield.pro.domain.model.VpnRuntimeState
-import com.adshield.pro.domain.model.VpnStatus
 import com.adshield.pro.engine.filter.FilterRuleEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -82,8 +78,8 @@ class AdShieldRepository @Inject constructor(
         encodeDefaults = true
     }
 
-    private val _vpnRuntimeState = MutableStateFlow(VpnRuntimeState())
-    val vpnRuntimeState: StateFlow<VpnRuntimeState> = _vpnRuntimeState.asStateFlow()
+    private val _filterRuntimeState = MutableStateFlow(FilterRuntimeState())
+    val filterRuntimeState: StateFlow<FilterRuntimeState> = _filterRuntimeState.asStateFlow()
 
     private val _liveTopApps = MutableStateFlow<Map<String, AppDnsActivity>>(emptyMap())
     val liveTopAppsFlow: Flow<List<AppDnsActivity>> = _liveTopApps.map { apps ->
@@ -192,31 +188,10 @@ class AdShieldRepository @Inject constructor(
         }
     }
 
-    // --- VPN Runtime State Synchronization ---
-
-    fun updateVpnStatus(
-        status: VpnStatus,
-        networkLabel: String? = null,
-        error: String? = null
-    ) {
-        _vpnRuntimeState.update { current ->
-            val nowConnectedSince = when {
-                status == VpnStatus.CONNECTED && current.connectedSinceEpochMs == null -> System.currentTimeMillis()
-                status == VpnStatus.DISCONNECTED || status == VpnStatus.ERROR -> null
-                else -> current.connectedSinceEpochMs
-            }
-            current.copy(
-                status = status,
-                connectedSinceEpochMs = nowConnectedSince,
-                activeNetworkLabel = networkLabel ?: current.activeNetworkLabel,
-                loadedRuleCount = filterEngine.getCurrentSnapshot().totalLoadedRules,
-                lastError = error
-            )
-        }
-    }
+    // --- Filter Runtime State Synchronization ---
 
     fun syncRuntimeModeAndResolver(mode: ProtectionMode, settings: AppSettingsState) {
-        _vpnRuntimeState.update { current ->
+        _filterRuntimeState.update { current ->
             current.copy(
                 activeMode = mode,
                 resolverConfig = settings.resolverConfig,
@@ -226,13 +201,13 @@ class AdShieldRepository @Inject constructor(
     }
 
     private fun refreshRuntimeRuleCount() {
-        _vpnRuntimeState.update { current ->
+        _filterRuntimeState.update { current ->
             current.copy(loadedRuleCount = filterEngine.getCurrentSnapshot().totalLoadedRules)
         }
     }
 
     /**
-     * Records a real DNS query event from [com.adshield.pro.service.AdShieldVpnService].
+     * Records a real DNS query event.
      * Never fabricates numbers; updates both live session counters, daily aggregate counters,
      * and (if enabled by the user) local detailed DNS logs.
      */
@@ -262,7 +237,7 @@ class AdShieldRepository @Inject constructor(
         }
 
         // 1. Update live session state
-        _vpnRuntimeState.update { state ->
+        _filterRuntimeState.update { state ->
             val newTotal = state.sessionTotalQueries + 1
             val newBlocked = state.sessionBlockedQueries + if (isBlocked) 1 else 0
             val newAllowed = state.sessionAllowedQueries + if (isBlocked) 0 else 1
@@ -331,7 +306,7 @@ class AdShieldRepository @Inject constructor(
             dao.clearAllDailyStats()
         }
         _liveTopApps.value = emptyMap()
-        _vpnRuntimeState.update {
+        _filterRuntimeState.update {
             it.copy(
                 sessionTotalQueries = 0L,
                 sessionBlockedQueries = 0L,
@@ -348,12 +323,12 @@ class AdShieldRepository @Inject constructor(
         dao.pruneLogsOlderThan(cutoffMs)
     }
 
-    // --- Protection Mode & Custom Rules Management (Zero VPN Restart Required) ---
+    // --- Protection Mode & Custom Rules Management ---
 
     suspend fun selectProtectionMode(mode: ProtectionMode) {
         prefs.setProtectionMode(mode)
         filterEngine.updateProtectionMode(mode)
-        _vpnRuntimeState.update { it.copy(activeMode = mode) }
+        _filterRuntimeState.update { it.copy(activeMode = mode) }
     }
 
     suspend fun addCustomRule(
@@ -717,8 +692,7 @@ class AdShieldRepository @Inject constructor(
         val exportedAtEpochMs: Long = System.currentTimeMillis(),
         val protectionMode: ProtectionMode,
         val customRules: List<CustomRule>,
-        val browserSiteExceptions: Set<String>,
-        val excludedAppPackages: Set<String>
+        val browserSiteExceptions: Set<String>
     )
 
     suspend fun createConfigurationBackupJson(): String = withContext(Dispatchers.IO) {
@@ -727,8 +701,7 @@ class AdShieldRepository @Inject constructor(
         val backup = FullConfigurationBackup(
             protectionMode = settings.protectionMode,
             customRules = rules,
-            browserSiteExceptions = settings.browserSiteExceptions,
-            excludedAppPackages = settings.excludedAppPackages
+            browserSiteExceptions = settings.browserSiteExceptions
         )
         jsonSerializer.encodeToString(backup)
     }
@@ -755,50 +728,8 @@ class AdShieldRepository @Inject constructor(
             for (site in backup.browserSiteExceptions) {
                 prefs.toggleBrowserSiteException(site, true)
             }
-            for (pkg in backup.excludedAppPackages) {
-                prefs.toggleExcludedAppPackage(pkg, true)
-            }
             validEntities.size
         }
-    }
-
-    // --- Installed Apps & Per-App VPN Exclusions ---
-
-    suspend fun getInstalledApps(excludedPackages: Set<String>): List<AppExclusionInfo> = withContext(Dispatchers.IO) {
-        val pm = context.packageManager
-        val apps = runCatching {
-            pm.getInstalledApplications(PackageManager.GET_META_DATA)
-        }.getOrDefault(emptyList())
-
-        apps
-            .filter { appInfo ->
-                appInfo.packageName != context.packageName &&
-                    (pm.getLaunchIntentForPackage(appInfo.packageName) != null ||
-                        (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0)
-            }
-            .map { appInfo ->
-                val label = runCatching { pm.getApplicationLabel(appInfo).toString() }
-                    .getOrDefault(appInfo.packageName)
-                val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                val isFirstPartyMux = appInfo.packageName in FIRST_PARTY_MULTIPLEXED_AD_PACKAGES
-                val note = if (isFirstPartyMux) {
-                    "First-party multiplexed stream: In-stream video/feed ads are served from the same domain as primary content and cannot be completely blocked via DNS alone."
-                } else null
-
-                AppExclusionInfo(
-                    packageName = appInfo.packageName,
-                    appName = label,
-                    isSystemApp = isSystem,
-                    isExcludedFromVpn = excludedPackages.contains(appInfo.packageName),
-                    usesFirstPartyMultiplexedAds = isFirstPartyMux,
-                    compatibilityNote = note
-                )
-            }
-            .sortedWith(
-                compareByDescending<AppExclusionInfo> { it.isExcludedFromVpn }
-                    .thenByDescending { it.usesFirstPartyMultiplexedAds }
-                    .thenBy { it.appName.lowercase() }
-            )
     }
 
     private fun buildDefaultFilterSources(): List<FilterSourceEntity> {
@@ -964,18 +895,5 @@ class AdShieldRepository @Inject constructor(
 
     companion object {
         const val MILLIS_PER_DAY = 86_400_000L
-
-        val FIRST_PARTY_MULTIPLEXED_AD_PACKAGES = setOf(
-            "com.google.android.youtube",
-            "com.google.android.apps.youtube.music",
-            "com.facebook.katana",
-            "com.facebook.lite",
-            "com.instagram.android",
-            "com.zhiliaoapp.musically",
-            "com.ss.android.ugc.trill",
-            "tv.twitch.android.app",
-            "com.netflix.mediaclient",
-            "com.spotify.music"
-        )
     }
 }

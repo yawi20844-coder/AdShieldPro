@@ -32,15 +32,6 @@ data class TimeBucketStat(
     val allowedQueries: Long
 )
 
-data class AppExclusionInfo(
-    val packageName: String,
-    val appName: String,
-    val isSystemApp: Boolean,
-    val isExcludedFromVpn: Boolean,
-    val usesFirstPartyMultiplexedAds: Boolean,
-    val compatibilityNote: String?
-)
-
 /** Live per-application DNS counters; held in memory and reset when statistics are cleared. */
 data class AppDnsActivity(
     val packageName: String?,

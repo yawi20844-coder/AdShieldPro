@@ -101,24 +101,32 @@ object CodeAuditor {
             ),
             Rule(
                 id = "CA-2",
-                description = "Only DNS virtual addresses may be routed into the tunnel (no 0.0.0.0/0).",
-                anchor = "app/src/main/java/com/adshield/pro/service/AdShieldVpnService.kt",
-                files = { root -> kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/service")) },
+                description = "No Android VpnService or BIND_VPN_SERVICE permission may be declared (VPN feature removed).",
+                anchor = "app/src/main/AndroidManifest.xml",
+                files = { root ->
+                    listOfNotNull(java.io.File(root, "app/src/main/AndroidManifest.xml").takeIf { it.isFile }) +
+                        kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro"))
+                },
                 check = { files ->
-                    val svc = files.firstOrNull { it.first.endsWith("AdShieldVpnService.kt") }
-                    if (svc == null) false to listOf("AdShieldVpnService.kt not found")
-                    else {
-                        val code = stripComments(svc.second)
-                        val fullTunnel = Regex("addRoute\\(\\s*\"(0\\.0\\.0\\.0|::)/0\"").containsMatchIn(code)
-                        val dnsRoute = code.contains("addRoute(VIRTUAL_IPV4_DNS, 32)")
-                        val dnsRoute6 = code.contains("addRoute(VIRTUAL_IPV6_DNS, 128)")
-                        val ok = !fullTunnel && dnsRoute && dnsRoute6
-                        ok to listOf(
-                            if (fullTunnel) "FULL-TUNNEL ROUTE FOUND (policy violation)" else "no full-tunnel route",
-                            if (dnsRoute) "IPv4 /32 DNS route present" else "IPv4 /32 DNS route missing",
-                            if (dnsRoute6) "IPv6 /128 DNS route present" else "IPv6 /128 DNS route missing"
+                    val manifest = files.firstOrNull { it.first.endsWith("AndroidManifest.xml") }?.second
+                    val manifestHasVpn = manifest != null && (
+                        manifest.contains("BIND_VPN_SERVICE") ||
+                            manifest.contains("android.net.VpnService") ||
+                            manifest.contains("AdShieldVpnService")
                         )
-                    }
+                    val codeOffenders = files
+                        .filter { it.first.endsWith(".kt") && !it.first.replace('\\', '/').endsWith("core/audit/CodeAuditor.kt") }
+                        .filter { (_, source) ->
+                            val code = stripComments(source)
+                            Regex("^\\s*import\\s+android\\.net\\.VpnService\\b", RegexOption.MULTILINE).containsMatchIn(code) ||
+                                Regex(":\\s*VpnService\\s*\\(").containsMatchIn(code)
+                        }
+                        .map { it.first }
+                    val ok = !manifestHasVpn && codeOffenders.isEmpty()
+                    ok to listOf(
+                        if (manifestHasVpn) "VPN service/permission still declared in AndroidManifest.xml" else "manifest free of VpnService",
+                        if (codeOffenders.isEmpty()) "production sources free of VpnService" else "VpnService found in: $codeOffenders"
+                    )
                 }
             ),
             Rule(
@@ -184,7 +192,7 @@ object CodeAuditor {
             ),
             Rule(
                 id = "CA-6",
-                description = "Upstream sockets must be protected from the tunnel (VpnService.protect).",
+                description = "DNS-over-TLS connections must verify the server certificate hostname.",
                 anchor = "app/src/main/java/com/adshield/pro/engine/dns/UpstreamDnsResolver.kt",
                 files = { root -> kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/engine/dns")) },
                 check = { files ->
@@ -192,19 +200,21 @@ object CodeAuditor {
                     if (src == null) false to listOf("resolver missing")
                     else {
                         val code = stripComments(src)
-                        val protects = code.contains("currentProtector") || code.contains("protect(")
-                        protects to listOf(if (protects) "socket protectors wired" else "socket protection missing")
+                        val verifiesHost = code.contains("getDefaultHostnameVerifier().verify(")
+                        verifiesHost to listOf(
+                            if (verifiesHost) "DoT TLS hostname verification present" else "DoT TLS hostname verification missing"
+                        )
                     }
                 }
             ),
             Rule(
                 id = "CA-7",
                 description = "Optional intelligence must be isolated: the coordinator catches per-agent " +
-                    "failures and the DNS service must not depend on any agent.",
+                    "failures and the DNS engine must not depend on any agent.",
                 anchor = "app/src/main/java/com/adshield/pro/core/agents/AgentRuntime.kt",
                 files = { root ->
                     kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/core/agents")) +
-                        kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/service"))
+                        kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/engine/dns"))
                 },
                 check = { files ->
                     val coordinator = files.firstOrNull { it.first.endsWith("AgentRuntime.kt") }?.second
@@ -214,13 +224,13 @@ object CodeAuditor {
                         val catches = code.contains("catch (t: Throwable)")
                         val isolates = code.contains("MAX_CONSECUTIVE_FAILURES")
                         val dnsDependsOnAgents = files.any { (path, source) ->
-                            path.contains("/service/") && source.contains("AgentCoordinator")
+                            path.contains("/engine/dns/") && source.contains("AgentCoordinator")
                         }
                         (catches && isolates && !dnsDependsOnAgents) to listOf(
                             if (catches) "per-task catch present" else "NO per-task catch",
                             if (isolates) "failure isolation present" else "NO isolation",
-                            if (dnsDependsOnAgents) "DNS service references the coordinator (isolation broken)"
-                            else "DNS service independent of agents"
+                            if (dnsDependsOnAgents) "DNS engine references the coordinator (isolation broken)"
+                            else "DNS engine independent of agents"
                         )
                     }
                 }

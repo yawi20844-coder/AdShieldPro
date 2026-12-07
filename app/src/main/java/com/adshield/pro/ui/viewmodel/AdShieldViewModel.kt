@@ -2,7 +2,6 @@ package com.adshield.pro.ui.viewmodel
 
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.adshield.pro.data.local.preferences.AppSettingsState
@@ -10,7 +9,6 @@ import com.adshield.pro.data.local.preferences.DarkThemePreference
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.data.repository.AdShieldRepository
 import com.adshield.pro.BuildConfig
-import com.adshield.pro.domain.model.AppExclusionInfo
 import com.adshield.pro.domain.model.AppDnsActivity
 import com.adshield.pro.domain.model.BatteryMode
 import com.adshield.pro.domain.model.BatteryThermalSnapshot
@@ -21,6 +19,7 @@ import com.adshield.pro.domain.model.DnsResolverConfig
 import com.adshield.pro.domain.model.DomainBlockCount
 import com.adshield.pro.domain.model.FilterEvaluationResult
 import com.adshield.pro.domain.model.FilterListSource
+import com.adshield.pro.domain.model.FilterRuntimeState
 import com.adshield.pro.domain.model.GameAppInfo
 import com.adshield.pro.domain.model.GamingProfile
 import com.adshield.pro.domain.model.JunkCleanMode
@@ -36,13 +35,11 @@ import com.adshield.pro.domain.model.SmartBoostResult
 import com.adshield.pro.domain.model.SourceEffectiveness
 import com.adshield.pro.domain.model.StorageMetrics
 import com.adshield.pro.domain.model.TimeBucketStat
-import com.adshield.pro.domain.model.VpnRuntimeState
 import com.adshield.pro.engine.browser.BrowserContentBlocker
 import com.adshield.pro.engine.dns.UpstreamDnsResolver
 import com.adshield.pro.engine.filter.FilterRuleEngine
 import com.adshield.pro.engine.optimizer.RuleBasedOptimizationPredictor
 import com.adshield.pro.engine.optimizer.SystemOptimizerEngine
-import com.adshield.pro.service.AdShieldVpnService
 import com.adshield.pro.ui.UpdatePromptActivity
 import com.adshield.pro.update.GitHubReleaseClient
 import com.adshield.pro.worker.FilterUpdateWorker
@@ -79,7 +76,7 @@ class AdShieldViewModel @Inject constructor(
     private val optimizerEngine: SystemOptimizerEngine
 ) : ViewModel() {
 
-    val vpnState: StateFlow<VpnRuntimeState> = repository.vpnRuntimeState
+    val filterState: StateFlow<FilterRuntimeState> = repository.filterRuntimeState
 
     val settingsState: StateFlow<AppSettingsState> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettingsState())
@@ -121,9 +118,6 @@ class AdShieldViewModel @Inject constructor(
 
     private val _ruleConflicts = MutableStateFlow<List<RuleConflictReport>>(emptyList())
     val ruleConflicts: StateFlow<List<RuleConflictReport>> = _ruleConflicts.asStateFlow()
-
-    private val _installedApps = MutableStateFlow<List<AppExclusionInfo>>(emptyList())
-    val installedApps: StateFlow<List<AppExclusionInfo>> = _installedApps.asStateFlow()
 
     private val _isUpdatingFilters = MutableStateFlow(false)
     val isUpdatingFilters: StateFlow<Boolean> = _isUpdatingFilters.asStateFlow()
@@ -399,43 +393,13 @@ class AdShieldViewModel @Inject constructor(
         }
     }
 
-    // --- VPN Lifecycle Controls ---
-
-    fun startVpnService() {
-        val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_START_VPN
-        }
-        ContextCompat.startForegroundService(appContext, intent)
-    }
-
-    fun stopVpnService() {
-        val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_STOP_VPN
-        }
-        appContext.startService(intent)
-    }
-
-    fun pauseVpnService() {
-        val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_PAUSE_VPN
-        }
-        appContext.startService(intent)
-    }
-
-    fun resumeVpnService() {
-        val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_RESUME_VPN
-        }
-        appContext.startService(intent)
-    }
-
     // --- Protection Modes ---
 
     fun setProtectionMode(mode: ProtectionMode) {
         viewModelScope.launch {
             repository.selectProtectionMode(mode)
             upstreamDnsResolver.clearCache()
-            showFeedback("Switched to ${mode.title} (applied immediately without VPN restart)")
+            showFeedback("Switched to ${mode.title} (applied immediately)")
         }
     }
 
@@ -443,13 +407,12 @@ class AdShieldViewModel @Inject constructor(
 
     fun updateDnsResolverConfig(config: DnsResolverConfig) {
         viewModelScope.launch {
-            val prevIpv6 = settingsState.value.resolverConfig.enableIpv6
             preferencesRepository.updateResolverConfig(config)
             upstreamDnsResolver.clearCache()
-            repository.syncRuntimeModeAndResolver(settingsState.value.protectionMode, settingsState.value.copy(resolverConfig = config))
-            if (prevIpv6 != config.enableIpv6) {
-                reloadTunnelIfConnected()
-            }
+            repository.syncRuntimeModeAndResolver(
+                settingsState.value.protectionMode,
+                settingsState.value.copy(resolverConfig = config)
+            )
             showFeedback("DNS Resolver updated to ${config.preset.displayName} (${config.protocol.label})")
         }
     }
@@ -633,32 +596,7 @@ class AdShieldViewModel @Inject constructor(
         }
     }
 
-    // --- Per-App Exclusions & System Settings ---
-
-    fun loadInstalledApps() {
-        viewModelScope.launch {
-            val excluded = settingsState.value.excludedAppPackages
-            _installedApps.value = repository.getInstalledApps(excluded)
-        }
-    }
-
-    fun toggleAppExclusion(packageName: String, excluded: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.toggleExcludedAppPackage(packageName, excluded)
-            loadInstalledApps()
-            reloadTunnelIfConnected()
-            showFeedback(
-                if (excluded) "Excluded $packageName from VPN tunnel."
-                else "Included $packageName in VPN protection."
-            )
-        }
-    }
-
-    fun setAutoStartOnBoot(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.setAutoStartOnBoot(enabled)
-        }
-    }
+    // --- System Settings ---
 
     fun setDarkThemePreference(pref: DarkThemePreference) {
         viewModelScope.launch {
@@ -724,18 +662,6 @@ class AdShieldViewModel @Inject constructor(
                     showFeedback("Restore failed: ${err.message}")
                 }
             )
-        }
-    }
-
-    private fun reloadTunnelIfConnected() {
-        val currentStatus = vpnState.value.status
-        if (currentStatus == com.adshield.pro.domain.model.VpnStatus.CONNECTED ||
-            currentStatus == com.adshield.pro.domain.model.VpnStatus.PAUSED
-        ) {
-            val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-                action = AdShieldVpnService.ACTION_RELOAD_TUNNEL_CONFIG
-            }
-            appContext.startService(intent)
         }
     }
 }
