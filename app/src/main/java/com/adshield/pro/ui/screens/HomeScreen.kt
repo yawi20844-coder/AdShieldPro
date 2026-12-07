@@ -709,10 +709,10 @@ fun HomeScreen(
                 }
             }
         }
-        // OMNISHIELD X intelligence entry point. Deliberately one card in the existing Home
-        // list: no new tab, no new palette, same Card shape and typography as its neighbours.
+        // OMNISHIELD X intelligence entry point. The Home screen root is a scrolling Column (not a
+        // LazyColumn), so this is emitted directly rather than wrapped in item {}.
         if (onOpenIntelligence != null) {
-            item {
+            run {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
