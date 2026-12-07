@@ -182,6 +182,31 @@ object DnsPacketCodec {
     }
 
     /**
+     * Returns the raw QNAME bytes of a query's question section (the label sequence, including the
+     * terminating zero, WITHOUT the QTYPE/QCLASS that follow it).
+     *
+     * Used to undo the QNAME case randomisation before an upstream answer is forwarded to the
+     * client: the answer echoes the case we invented, and a client that compares question bytes
+     * exactly (rather than case-insensitively per RFC 4343) discards such an answer.
+     *
+     * Returns null when the name cannot be walked, so the caller forwards untouched rather than
+     * corrupting the packet.
+     */
+    fun questionNameBytes(rawQuery: ByteArray): ByteArray? {
+        if (rawQuery.size < 13) return null
+        var pos = 12
+        while (pos < rawQuery.size) {
+            val len = rawQuery[pos].toInt() and 0xFF
+            if (len == 0) return rawQuery.copyOfRange(12, pos + 1)
+            // A compression pointer is illegal in a query QNAME; refuse to guess.
+            if (len and 0xC0 != 0) return null
+            if (pos + 1 + len > rawQuery.size) return null
+            pos += 1 + len
+        }
+        return null
+    }
+
+    /**
      * Synthesizes a wire-format DNS response for a blocked domain.
      *
      * @param query Parsed incoming DNS query

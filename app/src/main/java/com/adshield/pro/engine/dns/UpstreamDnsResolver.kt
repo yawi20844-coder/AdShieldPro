@@ -358,7 +358,11 @@ class UpstreamDnsResolver @Inject constructor() {
                 expectedTxId = query.transactionId,
                 questionName = query.questionDomain.trimEnd('.').lowercase(java.util.Locale.ROOT),
                 questionType = query.qType,
-                servFailBytes = DnsPacketCodec.buildServFailResponse(query)
+                servFailBytes = DnsPacketCodec.buildServFailResponse(query),
+                // The CLIENT's own QNAME bytes, not the 0x20-randomised copy we sent upstream.
+                // Forwarding the randomised echo gives the client a question it never asked,
+                // which strict stub resolvers reject outright.
+                clientQuestionNameBytes = DnsPacketCodec.questionNameBytes(query.rawPayload)
             )
             if (outcome.validated) acceptedAnswers.incrementAndGet() else rejectedAnswers.incrementAndGet()
             body = outcome.forwardBytes

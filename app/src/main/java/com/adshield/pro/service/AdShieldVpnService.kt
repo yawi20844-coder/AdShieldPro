@@ -60,6 +60,9 @@ class AdShieldVpnService : VpnService() {
     @Inject lateinit var filterRuleEngine: FilterRuleEngine
     @Inject lateinit var upstreamDnsResolver: UpstreamDnsResolver
 
+    /** Bounds how many DNS lookups this service runs at once. See QueryDispatcher. */
+    private val queryDispatcher = com.adshield.pro.core.dns.QueryDispatcher()
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var vpnInterface: ParcelFileDescriptor? = null
     private var tunnelJob: Job? = null
@@ -272,7 +275,24 @@ class AdShieldVpnService : VpnService() {
     ) {
         val dnsQuery = DnsPacketCodec.parseQuery(udpPacket.payload) ?: return
         val app = resolveDnsOwner(IpPacketFraming.PROTOCOL_UDP, udpPacket)
-        val dnsResponseBytes = processDnsQuery(dnsQuery, app)
+
+        // Admission control. The packet loop launches one coroutine per packet, and a stalled
+        // upstream makes a phone emit MORE queries, not fewer. Without a ceiling every one of
+        // them blocked a thread for up to 2.5s and the whole app's DNS queue never drained.
+        // Answering SERVFAIL here is a correct answer the client retries; dropping the packet
+        // would leave it waiting out its own timeout.
+        val key = dnsQuery.cacheKey
+        val admission = queryDispatcher.admit(key, System.currentTimeMillis())
+        if (admission.admission == com.adshield.pro.core.dns.QueryDispatcher.Admission.REJECTED) {
+            val servFail = DnsPacketCodec.buildServFailResponse(dnsQuery)
+            writeToTunSafe(outputStream, IpPacketFraming.buildUdpResponsePacket(udpPacket, servFail))
+            return
+        }
+        val dnsResponseBytes = try {
+            processDnsQuery(dnsQuery, app)
+        } finally {
+            queryDispatcher.release(key)
+        }
         val responseIpPacket = IpPacketFraming.buildUdpResponsePacket(udpPacket, dnsResponseBytes)
         writeToTunSafe(outputStream, responseIpPacket)
     }
@@ -293,7 +313,7 @@ class AdShieldVpnService : VpnService() {
         if ((flags and IpPacketFraming.TCP_FLAG_SYN) != 0 && (flags and IpPacketFraming.TCP_FLAG_ACK) == 0) {
             val synAck = IpPacketFraming.buildTcpResponsePacket(
                 request = tcpPacket,
-                seqNum = 1000L,
+                seqNum = TCP_SERVER_ISN,
                 ackNum = (tcpPacket.sequenceNumber + 1L) and 0xFFFFFFFFL,
                 flags = IpPacketFraming.TCP_FLAG_SYN or IpPacketFraming.TCP_FLAG_ACK
             )
@@ -308,15 +328,29 @@ class AdShieldVpnService : VpnService() {
                 val dnsQuery = DnsPacketCodec.parseQuery(tcpPacket.payload, 2, dnsLen)
                 if (dnsQuery != null) {
                     val app = resolveDnsOwner(IpPacketFraming.PROTOCOL_TCP, tcpPacket)
-                    val dnsResp = processDnsQuery(dnsQuery, app)
+                    val key = dnsQuery.cacheKey
+                    val admission = queryDispatcher.admit(key, System.currentTimeMillis())
+                    val dnsResp = if (admission.admission == com.adshield.pro.core.dns.QueryDispatcher.Admission.REJECTED) {
+                        DnsPacketCodec.buildServFailResponse(dnsQuery)
+                    } else {
+                        try {
+                            processDnsQuery(dnsQuery, app)
+                        } finally {
+                            queryDispatcher.release(key)
+                        }
+                    }
                     val tcpDnsPayload = ByteArray(2 + dnsResp.size)
                     tcpDnsPayload[0] = ((dnsResp.size ushr 8) and 0xFF).toByte()
                     tcpDnsPayload[1] = (dnsResp.size and 0xFF).toByte()
                     System.arraycopy(dnsResp, 0, tcpDnsPayload, 2, dnsResp.size)
 
+                    // The SYN consumed exactly one sequence number, so the client's
+                    // RCV.NXT is ISN+1. Sending our data segment at the bare ISN put it
+                    // *before* that point: the client treats it as an old duplicate and
+                    // silently drops it, which is what made TCP fallback hang until timeout.
                     val respSegment = IpPacketFraming.buildTcpResponsePacket(
                         request = tcpPacket,
-                        seqNum = tcpPacket.acknowledgmentNumber,
+                        seqNum = (TCP_SERVER_ISN + 1L) and 0xFFFFFFFFL,
                         ackNum = (tcpPacket.sequenceNumber + tcpPacket.payload.size) and 0xFFFFFFFFL,
                         flags = IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK,
                         tcpPayload = tcpDnsPayload
@@ -329,7 +363,7 @@ class AdShieldVpnService : VpnService() {
         if ((flags and IpPacketFraming.TCP_FLAG_FIN) != 0) {
             val finAck = IpPacketFraming.buildTcpResponsePacket(
                 request = tcpPacket,
-                seqNum = tcpPacket.acknowledgmentNumber,
+                seqNum = (TCP_SERVER_ISN + 1L) and 0xFFFFFFFFL,
                 ackNum = (tcpPacket.sequenceNumber + tcpPacket.payload.size + 1L) and 0xFFFFFFFFL,
                 flags = IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK
             )
@@ -644,6 +678,15 @@ class AdShieldVpnService : VpnService() {
 
         private const val VPN_MTU = 1500
         private const val MAX_PACKET_SIZE = 32767
+
+        /**
+         * The sequence number our stateless TCP responder uses for SYN-ACK.
+         *
+         * Every DATA and FIN segment we send must be at ISN+1, because the SYN consumed one
+         * sequence number. A single constant here (rather than a literal in three places) is what
+         * keeps the handshake and the data segment from drifting apart again.
+         */
+        private const val TCP_SERVER_ISN = 1000L
 
         const val VIRTUAL_IPV4_CLIENT = "10.215.173.1"
         const val VIRTUAL_IPV4_DNS = "10.215.173.2"

@@ -101,8 +101,26 @@ object DnsCachePolicy {
         }
 
         val negative = rcode != 0
+
+        // RFC 2181 section 8: a TTL of 0 means the record is valid for this transaction ONLY and
+        // must not be cached at all. Failover and load-balancing DNS deliberately use TTL 0 to
+        // keep the answer set moving, and a zero-downtime cutover relies on it. Clamping 0 up to
+        // MIN_TTL_SECONDS (which this code did) pins that answer for 15 seconds and serves a
+        // stale address the operator explicitly asked us not to keep - the client keeps hitting a
+        // machine that was moved out of rotation.
+        //
+        // A null TTL is different: that means the packet was well-formed but we could not read a
+        // lifetime out of it, so the fallback below applies.
+        if (minAnswerTtlSeconds != null && minAnswerTtlSeconds <= 0) {
+            return Decision(
+                cache = false,
+                ttlSeconds = 0,
+                reason = "not cached: record TTL is 0 (valid for this transaction only, RFC 2181)"
+            )
+        }
+
         val ceiling = if (negative) NEGATIVE_MAX_TTL_SECONDS else MAX_TTL_SECONDS
-        val floor = if (negative) MIN_TTL_SECONDS else MIN_TTL_SECONDS
+        val floor = MIN_TTL_SECONDS
         val raw = minAnswerTtlSeconds ?: FALLBACK_TTL_SECONDS
         val clamped = raw.coerceIn(floor, ceiling)
 

@@ -53,14 +53,44 @@ class DnsCachePolicyTest {
 
     @Test
     fun tinyTtlIsRaisedToTheFloorAndHugeTtlIsCapped() {
+        // A positive but very small TTL is raised to the floor: serving for 15s is the minimum
+        // useful lifetime, and 1-second churn records would otherwise re-resolve continuously.
         assertEquals(
             DnsCachePolicy.MIN_TTL_SECONDS,
-            DnsCachePolicy.decide(100, 0, false, 0).ttlSeconds
+            DnsCachePolicy.decide(100, 0, false, 1).ttlSeconds
         )
         assertEquals(
             DnsCachePolicy.MAX_TTL_SECONDS,
             DnsCachePolicy.decide(100, 0, false, 604_800).ttlSeconds
         )
+    }
+
+    @Test
+    fun aZeroTtlIsNeverCached() {
+        // RFC 2181 section 8: TTL 0 means "valid for this transaction only". Failover and
+        // load-balancing DNS use it deliberately, so clamping it up to the 15s floor kept
+        // serving an address the operator had already moved away from.
+        val d = DnsCachePolicy.decide(100, 0, false, 0)
+        assertFalse("a zero-TTL record must not be cached", d.cache)
+        assertEquals(0, d.ttlSeconds)
+        assertTrue(
+            "the reason must cite the rule so the decision is auditable",
+            d.reason.contains("RFC 2181")
+        )
+    }
+
+    @Test
+    fun aZeroTtlIsNotCachedForNegativeAnswersEither() {
+        val d = DnsCachePolicy.decide(100, 3, false, 0)
+        assertFalse(d.cache)
+    }
+
+    @Test
+    fun anUnknownTtlStillFallsBackToTheDefault() {
+        // null means "we could not read a lifetime", which is different from "the record says 0".
+        val d = DnsCachePolicy.decide(100, 0, false, null)
+        assertTrue(d.cache)
+        assertEquals(DnsCachePolicy.FALLBACK_TTL_SECONDS, d.ttlSeconds)
     }
 
     @Test

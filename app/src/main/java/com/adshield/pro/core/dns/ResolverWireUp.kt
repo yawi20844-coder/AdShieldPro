@@ -34,7 +34,16 @@ interface AnswerValidationAdapter {
         expectedTxId: Int,
         questionName: String,
         questionType: Int,
-        servFailBytes: ByteArray
+        servFailBytes: ByteArray,
+        /**
+         * The question name bytes from the CLIENT's original query, exactly as the client wrote
+         * them. The resolver sends upstream a case-randomised copy (RFC draft "0x20") and the
+         * upstream echoes that case, so a forwarded answer would carry a QNAME the client never
+         * sent. Restoring these bytes keeps the answer byte-consistent with the question and stops
+         * our randomisation leaking to local stub resolvers, which reject a mismatched question.
+         * Null when unavailable, in which case the answer is forwarded untouched.
+         */
+        clientQuestionNameBytes: ByteArray? = null
     ): AdapterOutcome
 }
 
@@ -53,7 +62,8 @@ object StrictAnswerValidation : AnswerValidationAdapter {
         expectedTxId: Int,
         questionName: String,
         questionType: Int,
-        servFailBytes: ByteArray
+        servFailBytes: ByteArray,
+        clientQuestionNameBytes: ByteArray?
     ): AnswerValidationAdapter.AdapterOutcome {
         val result = DnsResponseValidator.validate(
             response = answer,
@@ -61,12 +71,13 @@ object StrictAnswerValidation : AnswerValidationAdapter {
             questionName = questionName,
             questionType = questionType
         )
+        val forward = restoreClientQuestionCase(answer, result, clientQuestionNameBytes)
         return when (result.verdict) {
             DnsResponseValidator.Verdict.ACCEPT ->
-                AnswerValidationAdapter.AdapterOutcome(answer, bypassCache = false, protocolTag = "", validated = true)
+                AnswerValidationAdapter.AdapterOutcome(forward, bypassCache = false, protocolTag = "", validated = true)
 
             DnsResponseValidator.Verdict.ACCEPT_TRUNCATED_USE_TCP ->
-                AnswerValidationAdapter.AdapterOutcome(answer, bypassCache = true, protocolTag = " (truncated, TCP retry)", validated = true)
+                AnswerValidationAdapter.AdapterOutcome(forward, bypassCache = true, protocolTag = " (truncated, TCP retry)", validated = true)
 
             else ->
                 AnswerValidationAdapter.AdapterOutcome(
@@ -76,5 +87,35 @@ object StrictAnswerValidation : AnswerValidationAdapter {
                     validated = false
                 )
         }
+    }
+
+    /**
+     * Puts the client's original question-name bytes back into an answer we are about to forward.
+     *
+     * The answer upstream echoed OUR randomisation, so without this the client receives a question
+     * section it never sent. RFC 4343 says comparisons must be case-insensitive, but a strict stub
+     * resolver (and some applications bundled with a pinned resolver) compare the QNAME bytes and
+     * discard the answer as "not for this question". The length is checked first: if the echoed
+     * name is a different length the packet is not one we can safely edit, so it is returned as-is.
+     */
+    private fun restoreClientQuestionCase(
+        answer: ByteArray,
+        result: DnsResponseValidator.ValidationResult,
+        clientQuestionNameBytes: ByteArray?
+    ): ByteArray {
+        if (clientQuestionNameBytes == null || clientQuestionNameBytes.isEmpty()) return answer
+        val at = result.questionNameOffset
+        val len = result.questionNameLength
+        if (at < 12 || len != clientQuestionNameBytes.size) return answer
+        if (at + len > answer.size) return answer
+        // Only rewrite when the bytes actually differ; avoids a needless copy on the hot path.
+        var differs = false
+        for (i in 0 until len) {
+            if (answer[at + i] != clientQuestionNameBytes[i]) { differs = true; break }
+        }
+        if (!differs) return answer
+        val copy = answer.copyOf()
+        System.arraycopy(clientQuestionNameBytes, 0, copy, at, len)
+        return copy
     }
 }

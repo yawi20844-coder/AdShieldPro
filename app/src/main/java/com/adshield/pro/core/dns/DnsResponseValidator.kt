@@ -57,7 +57,18 @@ object DnsResponseValidator {
         val details: String,
         val truncated: Boolean = false,
         val rcode: Int = -1,
-        val answers: List<AnswerRecord> = emptyList()
+        val answers: List<AnswerRecord> = emptyList(),
+        /**
+         * Offset of the question section's QNAME (always 12 in practice) and its length in bytes.
+         *
+         * The resolver sends the upstream a case-randomised QNAME (RFC draft "0x20") and the
+         * upstream echoes that case back. Forwarding those bytes to the client unchanged leaks our
+         * randomisation and, more importantly, hands the client an answer whose question does not
+         * byte-match the question it asked - which a strict stub resolver will discard. The caller
+         * uses this span to put the client's original bytes back. -1 means "not available".
+         */
+        val questionNameOffset: Int = -1,
+        val questionNameLength: Int = -1
     ) {
         val accepted: Boolean
             get() = verdict == Verdict.ACCEPT || verdict == Verdict.ACCEPT_TRUNCATED_USE_TCP
@@ -138,12 +149,19 @@ object DnsResponseValidator {
         var offset = 12
         var echoedName = ""
         var echoedType = -1
+        var qnameOffset = -1
+        var qnameLength = -1
         for (i in 0 until qdCount) {
+            val nameStart = offset
             val name = reader.readName(offset) ?: return ValidationResult(
                 Verdict.REJECT_COMPRESSION_LOOP,
                 "Malformed or cyclic compression pointer in question section"
             )
             offset = reader.nextOffset
+            if (i == 0) {
+                qnameOffset = nameStart
+                qnameLength = offset - nameStart
+            }
             if (offset + 4 > response.size) {
                 return ValidationResult(Verdict.REJECT_MALFORMED, "Truncated question section")
             }
@@ -182,7 +200,9 @@ object DnsResponseValidator {
                 Verdict.ACCEPT_TRUNCATED_USE_TCP,
                 "Upstream set TC=1; caller must retry over TCP rather than trust a partial answer",
                 truncated = true,
-                rcode = rcode
+                rcode = rcode,
+                questionNameOffset = qnameOffset,
+                questionNameLength = qnameLength
             )
         }
 
@@ -274,7 +294,9 @@ object DnsResponseValidator {
             verdict = Verdict.ACCEPT,
             details = "Validated: id match, question echo match, $anCount answer(s), rcode $rcode",
             rcode = rcode,
-            answers = answers
+            answers = answers,
+            questionNameOffset = qnameOffset,
+            questionNameLength = qnameLength
         )
     }
 
