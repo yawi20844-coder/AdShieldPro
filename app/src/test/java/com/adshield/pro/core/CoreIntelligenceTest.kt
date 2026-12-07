@@ -1721,4 +1721,38 @@ class CoreIntelligenceTest {
         assertTrue("normalisation must preserve ordering", norm[1] < norm[3] && norm[2] < norm[1])
     }
 
+    /**
+     * The bar and the text must come from the same number. If someone later recomputes one of them
+     * differently, the card would show two different confidences side by side - a subtle lie.
+     */
+    @Test
+    fun presentation_confidenceBarMatchesPrintedPercentage() {
+        val now = 1_700_000_000_000L
+        for (weight in listOf(0.2, 0.5, 0.95)) {
+            val finding = com.adshield.pro.core.evidence.Finding(
+                id = "F", engineId = "SENTINEL", title = "t", subject = "x.test",
+                severity = com.adshield.pro.core.evidence.Severity.MEDIUM,
+                evidence = listOf(
+                    com.adshield.pro.core.evidence.EvidenceRecord(
+                        com.adshield.pro.core.evidence.EvidenceKind.OBSERVED,
+                        com.adshield.pro.core.evidence.EvidenceSource.BUNDLED_CURATED_FEED,
+                        "s", "d", com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS,
+                        weight, now, "x.test"
+                    )
+                ),
+                recommendedAction = com.adshield.pro.core.evidence.RecommendedAction.OBSERVE,
+                detectedAtMs = now
+            )
+            val card = com.adshield.pro.core.presentation.IntelligenceText.toCard(finding)
+            // "18.0% confidence (...)" -> take the integer part before the decimal point.
+            val printed = card.confidenceLine.substringBefore("%").substringBefore(".").trim().toInt()
+            assertEquals(
+                "the drawn fraction must equal the printed percentage (${card.confidenceLine})",
+                printed,
+                (card.confidenceFraction * 100).toInt()
+            )
+            assertTrue("fraction must be in range", card.confidenceFraction in 0f..1f)
+        }
+    }
+
 }

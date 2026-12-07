@@ -34,7 +34,9 @@ object IntelligenceText {
         val actionLine: String,
         val limitation: String?,
         val isCategorical: Boolean,
-        val tone: Tone
+        val tone: Tone,
+        /** Raw 0..1 confidence, so the UI can draw a bar from the same number it prints. */
+        val confidenceFraction: Float = 0f
     )
 
     enum class Tone { CRITICAL, HIGH, MEDIUM, LOW, INFO, CLEAN }
@@ -67,7 +69,8 @@ object IntelligenceText {
             actionLine = actionLabel(finding.recommendedAction),
             limitation = finding.limitations.takeIf { it.isNotBlank() },
             isCategorical = finding.claimType == ClaimType.CATEGORICAL,
-            tone = toneOf(finding.severity)
+            tone = toneOf(finding.severity),
+            confidenceFraction = confidence.toFloat().coerceIn(0f, 1f)
         )
     }
 

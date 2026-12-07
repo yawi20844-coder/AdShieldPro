@@ -629,6 +629,16 @@ private fun FindingCard(card: IntelligenceText.Card) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(text = card.confidenceLine, style = MaterialTheme.typography.labelSmall)
+            // Confidence bar: the same number as the text above, drawn to scale so relative
+            // strength is readable at a glance. Redundant encoding on purpose.
+            BarMeter(
+                fraction = card.confidenceFraction,
+                tint = tint,
+                height = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
+            )
             Text(
                 text = card.evidenceLine,
                 style = MaterialTheme.typography.labelSmall,
