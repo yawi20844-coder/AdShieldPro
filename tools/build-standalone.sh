@@ -54,6 +54,7 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/HomoglyphTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/TyposquatEngineTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/UrlInspectorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DnsAnomalyDetectorTest.kt" \
   "$ROOT/tools/standalone/TestSuiteRunner.kt"
 
 echo "[4/4] Running verification suite"

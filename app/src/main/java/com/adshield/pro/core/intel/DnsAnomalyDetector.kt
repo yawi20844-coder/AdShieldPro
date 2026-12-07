@@ -84,8 +84,22 @@ object DnsAnomalyDetector {
         if (events.isEmpty()) return emptyList()
         val reports = ArrayList<AnomalyReport>()
 
-        fun isInfrastructure(host: String): Boolean =
-            cdnSuffixes.any { host.endsWith(it) }
+        // Suffix matching must respect a LABEL BOUNDARY. A bare endsWith() means the attacker
+        // chooses whether their domain is analysed: "evilcloudfront.net" and "notcloudflare.com"
+        // are ordinary registrations that merely END with a CDN's registrable name, and each one
+        // silenced every detector for itself. Measured before this fix: a perfect 60-second
+        // beacon to "evilcloudfront.net" produced zero anomaly reports.
+        //
+        // A host is infrastructure when it IS the CDN's registrable domain or a true subdomain
+        // of it ("x.cloudfront.net"), never when it happens to end with those characters.
+        fun isInfrastructure(host: String): Boolean {
+            val h = DomainUtils.normalize(host)
+            if (h.isEmpty()) return false
+            return cdnSuffixes.any { suffix ->
+                val s = DomainUtils.normalize(suffix)
+                s.isNotEmpty() && (h == s || h.endsWith(".$s"))
+            }
+        }
 
         val bySite: Map<String, List<DnsEvent>> = events.groupBy { DomainUtils.registrableDomain(it.host) }
 
@@ -147,10 +161,27 @@ object DnsAnomalyDetector {
                 .coerceAtLeast(1.0)
             val rate = siteEvents.size / windowMinutes
             if (longLabels >= 3 || (entropyHosts.size >= 3 && txtRate > 0) || rate >= config.tunnelingRatePerMinute) {
+                // Each reason must restate a condition that actually holds. The old code listed
+                // "high-entropy subdomains" whenever ANY existed - even when the report fired for
+                // a different reason - and listed TXT traffic whenever a single TXT query was seen,
+                // even though the TXT condition also requires three distinct high-entropy names.
+                // The user reads these lines as the evidence for the verdict; a list that includes
+                // a condition the data does not satisfy is a fabricated finding.
                 val reasons = ArrayList<String>()
                 if (longLabels >= 3) reasons.add("$longLabels queries with labels ≥ ${config.longLabelThreshold} chars")
-                if (entropyHosts.isNotEmpty()) reasons.add("high-entropy subdomains (e.g. '${entropyHosts.first()}')")
-                if (txtRate > 0) reasons.add("$txtRate TXT/NULL/CNAME queries")
+                val entropyAndTxt = entropyHosts.size >= 3 && txtRate > 0
+                if (entropyHosts.isNotEmpty()) {
+                    reasons.add(
+                        "high-entropy subdomains (e.g. '${entropyHosts.first()}')" +
+                            (if (entropyAndTxt) "" else " [corroborating signal, below the 3-name threshold]")
+                    )
+                }
+                if (txtRate > 0) {
+                    reasons.add(
+                        "$txtRate TXT/NULL/CNAME queries" +
+                            (if (entropyAndTxt) "" else " [observed, not itself a trigger at this entropy]")
+                    )
+                }
                 if (rate >= config.tunnelingRatePerMinute) reasons.add("rate ${fixed(rate, 1)} queries/min to one site")
                 reports.add(
                     AnomalyReport(

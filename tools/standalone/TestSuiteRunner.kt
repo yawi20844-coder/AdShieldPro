@@ -34,7 +34,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.DomainUtilsTest",
             "com.adshield.pro.core.HomoglyphTest",
             "com.adshield.pro.core.TyposquatEngineTest",
-            "com.adshield.pro.core.UrlInspectorTest"
+            "com.adshield.pro.core.UrlInspectorTest",
+            "com.adshield.pro.core.DnsAnomalyDetectorTest"
         )
     }
 
