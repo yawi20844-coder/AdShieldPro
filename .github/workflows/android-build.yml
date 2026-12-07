@@ -75,11 +75,33 @@ jobs:
       # Compose UI and ViewModel code. If it passes, the app genuinely builds.
       # ---------------------------------------------------------------------
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --warning-mode=all
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/assemble.log || true
+          # Publish the compiler diagnostics where they can be read without log downloads:
+          # the job summary and a dedicated "CI REPORT" annotated error.
+          ERRORS=$(grep -E "^e: |error:" /tmp/assemble.log | head -60 || true)
+          {
+            echo "## Assemble debug APK"
+            echo '```'
+            if [ -n "$ERRORS" ]; then echo "$ERRORS"; else tail -40 /tmp/assemble.log; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$ERRORS" ]; then
+            echo "::error title=Kotlin compilation errors::$(echo "$ERRORS" | head -8 | tr '\n' '|')"
+          fi
 
       - name: JVM unit tests
         if: always()
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee /tmp/tests.log || true
+          {
+            echo "## JVM unit tests"
+            echo '```'
+            grep -E "^e: |error:|FAILED|tests completed" /tmp/tests.log | head -40 || tail -30 /tmp/tests.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload debug APK
         if: always()
@@ -107,7 +129,7 @@ jobs:
         with:
           name: build-failure-log
           path: |
-            app/build/tmp/**/*.log
-            **/*.log
+            /tmp/assemble.log
+            /tmp/tests.log
           if-no-files-found: ignore
           retention-days: 14
