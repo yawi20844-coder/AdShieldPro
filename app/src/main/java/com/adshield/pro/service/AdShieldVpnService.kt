@@ -375,7 +375,7 @@ class AdShieldVpnService : VpnService() {
         query: DnsPacketCodec.ParsedDnsQuery,
         app: AppAttribution?
     ): ByteArray {
-        val currentSettings = preferencesRepository.getSettingsSnapshot()
+        val currentSettings = preferencesRepository.getHotSettings()
 
         // If protection is temporarily paused by user, forward directly to encrypted upstream DNS
         if (isPaused) {
@@ -391,7 +391,8 @@ class AdShieldVpnService : VpnService() {
                 protocolUsed = upstream.protocolUsed,
                 fromCache = upstream.fromCache,
                 appPackageName = app?.packageName,
-                appName = app?.label
+                appName = app?.label,
+                detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             return upstream.responseBytes
         }
@@ -416,7 +417,8 @@ class AdShieldVpnService : VpnService() {
                 protocolUsed = if (mode.blockSinkholeZeroIp) "Sinkhole 0.0.0.0" else "Local NXDOMAIN",
                 fromCache = false,
                 appPackageName = app?.packageName,
-                appName = app?.label
+                appName = app?.label,
+                detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             maybeRefreshNotificationCounter()
             return blockedBytes

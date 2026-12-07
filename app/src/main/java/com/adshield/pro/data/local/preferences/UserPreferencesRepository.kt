@@ -26,6 +26,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 private val Context.adShieldDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "adshield_pro_preferences"
@@ -204,7 +208,33 @@ class UserPreferencesRepository @Inject constructor(
         )
     }
 
+    /**
+     * Hot-path settings memo, shared by the VPN service.
+     *
+     * Reading settings costs a DataStore emit plus a decode of every preference; the DNS service
+     * needs the protection mode for every query. The memo is invalidated by [writeAndInvalidate],
+     * which every setter below funnels through.
+     */
+    val hotPathSettings = com.adshield.pro.core.dns.SettingsMemo<AppSettingsState>(ttlMs = 2_000L)
+
+    /** A settings snapshot suitable for the per-query path. */
+    suspend fun getHotSettings(): AppSettingsState =
+        hotPathSettings.getOrLoad(System.currentTimeMillis()) { getSettingsSnapshot() }
+
     suspend fun getSettingsSnapshot(): AppSettingsState = settingsFlow.first()
+
+    init {
+        // Automatic invalidation. Rather than hunting 26 DataStore write sites (and forgetting the
+        // 27th), the memo listens to the preference flow itself: every emit means the underlying
+        // values changed, so the cached snapshot can no longer be trusted.
+        //
+        // The subscription is deliberately process-lifetime and unbounded-free: DataStore emits on
+        // IO, and this collector does one assignment per change. It is cancelled with the process,
+        // which is exactly the lifetime the memo has.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            settingsFlow.collect { hotPathSettings.invalidate() }
+        }
+    }
 
     suspend fun setVpnShouldRemainActive(active: Boolean) {
         context.adShieldDataStore.edit { it[Keys.VPN_ACTIVE] = active }

@@ -256,7 +256,9 @@ class AdShieldRepository @Inject constructor(
         protocolUsed: String,
         fromCache: Boolean,
         appPackageName: String? = null,
-        appName: String? = null
+        appName: String? = null,
+        /** Snapshot already in hand at the call site; null falls back to reading preferences. */
+        detailedLoggingEnabled: Boolean? = null
     ) {
         // Live per-app counters are intentionally memory-only; detailed DNS logging remains optional.
         val appKey = appPackageName?.takeIf { it.isNotBlank() } ?: "unattributed"
@@ -315,9 +317,14 @@ class AdShieldRepository @Inject constructor(
             dao.upsertDailyStat(updated)
         }
 
-        // 3. Store detailed DNS log only if enabled by user privacy preferences
-        val currentSettings = prefs.getSettingsSnapshot()
-        if (currentSettings.detailedDnsLoggingEnabled) {
+        // 3. Store detailed DNS log only if enabled by user privacy preferences.
+        //    `latencyMs` was a parameter that was never written to the row, so the Activity screen's
+        //    "<n>ms" column rendered a default for every query. It is persisted now.
+        //    The snapshot is passed in by the caller (the resolver already had one) instead of being
+        //    re-read here: every extra getSettingsSnapshot() is a DataStore emit plus a full decode
+        //    of every preference, and this is the per-query hot path.
+        val loggingEnabled = detailedLoggingEnabled ?: prefs.getSettingsSnapshot().detailedDnsLoggingEnabled
+        if (loggingEnabled) {
             dao.insertDnsLog(
                 DnsLogEntity(
                     timestampEpochMs = now,

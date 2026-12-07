@@ -25,22 +25,29 @@ echo "[1/4] Compiling JUnit shim"
 "$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt"
 
 echo "[2/4] Compiling intelligence core"
-"$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core"
+# kotlinx-coroutines ships inside the Kotlin compiler distribution. SettingsMemo is a suspend-using
+# cache on the DNS hot path, so the suite needs it to compile and run.
+KOTLIN_LIB="$(dirname "$(command -v "$KOTLINC")")/../lib"
+COROUTINES="$KOTLIN_LIB/kotlinx-coroutines-core-jvm.jar"
+CP_EXTRA=""
+if [ -f "$COROUTINES" ]; then CP_EXTRA="$COROUTINES"; else echo "WARNING: coroutines jar not found; SettingsMemo tests will not compile" >&2; fi
+"$KOTLINC" -nowarn -classpath "$CP_EXTRA" -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core"
 
 echo "[3/4] Compiling verification suite + runner"
-"$KOTLINC" -nowarn -cp "$OUT/classes" -d "$OUT/classes" \
+"$KOTLINC" -nowarn -cp "$OUT/classes:$CP_EXTRA" -d "$OUT/classes" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/DnsCachePolicyTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/TunnelLoopGuardTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/UidAttributionCacheTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/RestorePlannerTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/SettingsMemoTest.kt" \
   "$ROOT/tools/standalone/TestSuiteRunner.kt"
 
 echo "[4/4] Running verification suite"
 # The Kotlin runtime ships with the compiler distribution; add it so the suite runs on a
 # bare JRE (no Gradle-provided stdlib).
 STDLIB="$(dirname "$(command -v "$KOTLINC")")/../lib/kotlin-stdlib.jar"
-if [ -f "$STDLIB" ]; then CP="$OUT/classes:$STDLIB"; else CP="$OUT/classes"; fi
+if [ -f "$STDLIB" ]; then CP="$OUT/classes:$STDLIB${CP_EXTRA:+:$CP_EXTRA}"; else CP="$OUT/classes"; fi
 # Pinned locale + timezone: the suite asserts that human-readable numbers are
 # locale-independent (Turkish locale maps "i" to a dotless "ı" and would break naive
 # lowercase(), and a comma-decimal locale would break number formatting). Pinning them here
