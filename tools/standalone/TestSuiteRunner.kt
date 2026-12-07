@@ -44,7 +44,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.EvidenceFreshnessTest",
             "com.adshield.pro.core.SbomEngineTest",
             "com.adshield.pro.core.CryptoInventoryTest",
-            "com.adshield.pro.core.ApkRiskAssessorTest"
+            "com.adshield.pro.core.ApkRiskAssessorTest",
+            "com.adshield.pro.core.BinaryXmlParserTest"
         )
     }
 

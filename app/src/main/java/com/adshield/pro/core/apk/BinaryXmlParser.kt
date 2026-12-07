@@ -385,35 +385,54 @@ object BinaryXmlParser {
         return result
     }
 
+    /**
+     * Reads a UTF-8-prefixed string, returning "" for any malformed or out-of-range input.
+     *
+     * EVERY read is bounds-checked before it happens. The previous version read `buf[pos]`
+     * first and only validated `pos + len` afterwards, so an attacker-supplied string-pool
+     * offset pointing at the last byte (with a long-form 0x80 length prefix, which requires a
+     * second byte) caused an ArrayIndexOutOfBoundsException. That was masked by the blanket
+     * catch in parse(), so the caller saw "parser aborted" instead of a warning - and a
+     * blanket catch is not a memory-safety strategy. Bounds checks make the failure
+     * impossible rather than invisible.
+     */
     private fun readUtf8String(buf: ByteArray, start: Int): String {
+        if (start < 0 || start >= buf.size) return ""
         var pos = start
         var len = buf[pos].toInt() and 0xFF
         pos++
         if (len and 0x80 != 0) {
+            if (pos >= buf.size) return ""
             len = ((len and 0x7F) shl 8) or (buf[pos].toInt() and 0xFF)
             pos++
         }
-        if (len < 0 || pos + len > buf.size) return ""
+        if (len < 0 || pos >= buf.size || pos + len > buf.size) return ""
         val byteLen = buf[pos].toInt() and 0xFF
         pos++
         var actualLen = byteLen
         if (byteLen and 0x80 != 0) {
+            if (pos >= buf.size) return ""
             actualLen = ((byteLen and 0x7F) shl 8) or (buf[pos].toInt() and 0xFF)
             pos++
         }
-        if (actualLen < 0 || pos + actualLen > buf.size) return ""
+        // Reject a length that cannot possibly fit before constructing the string.
+        if (actualLen < 0 || pos + actualLen > buf.size || pos + actualLen < pos) return ""
         return String(buf, pos, actualLen, Charsets.UTF_8)
     }
 
+    /** Reads a UTF-16LE-prefixed string, bounds-checked before every read. */
     private fun readUtf16String(buf: ByteArray, start: Int): String {
+        if (start < 0 || start + 2 > buf.size) return ""
         var pos = start
         var len = u16(buf, pos)
         pos += 2
         if (len and 0x8000 != 0) {
+            if (pos + 2 > buf.size) return ""
             len = ((len and 0x7FFF) shl 16) or u16(buf, pos)
             pos += 2
         }
-        if (len < 0 || pos + len * 2 > buf.size) return ""
+        // len * 2 can overflow for a hostile 31-bit length; compare in Long.
+        if (len < 0 || pos.toLong() + len.toLong() * 2L > buf.size.toLong()) return ""
         return String(buf, pos, len * 2, Charsets.UTF_16LE)
     }
 
