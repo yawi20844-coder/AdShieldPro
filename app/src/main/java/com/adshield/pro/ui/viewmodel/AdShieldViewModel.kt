@@ -204,7 +204,26 @@ class AdShieldViewModel @Inject constructor(
         val current = _intelligenceState.value
         val now = System.currentTimeMillis()
         val policy = TrustCompiler.compile(trustStates.values, now)
+        // Same snapshot the scan uses, recomputed here so the card is populated even before the
+        // first full analysis pass (the user should not have to press "Analyse" to see that a
+        // beacon is happening). Pure function over the log flow: no extra I/O.
+        val anomalySnapshot = runCatching {
+            com.adshield.pro.core.intel.DnsAnomalyDetector.analyze(
+                recentLogs.value
+                    .filter { it.timestampEpochMs >= now - 30L * 60_000L }
+                    .map { log ->
+                        com.adshield.pro.core.intel.DnsAnomalyDetector.DnsEvent(
+                            timestampMs = log.timestampEpochMs,
+                            host = log.domain,
+                            qType = log.queryType
+                        )
+                    },
+                now
+            )
+        }.getOrDefault(emptyList())
         _intelligenceState.value = current.copy(
+            anomalyLeads = anomalySnapshot.size,
+            lastAnomalyLead = anomalySnapshot.firstOrNull()?.let { "${it.detector}: ${it.subject}" },
             trustedNames = policy.trustedNames.size,
             revokedNames = policy.revokedNames.size,
             trustCandidates = trustStates.size - policy.trustedNames.size - policy.revokedNames.size,
@@ -260,6 +279,33 @@ class AdShieldViewModel @Inject constructor(
             val findings = ArrayList<com.adshield.pro.core.evidence.Finding>()
             val now = System.currentTimeMillis()
 
+            // 0. Behavioural analysis of the session's query stream.
+            //
+            // DnsAnomalyDetector (beaconing, tunnelling, NXDOMAIN bursts, rebinding) was fully
+            // implemented and unit-tested but had NO caller in the running app: the findings it
+            // can produce never reached a user. Reconstructing the events here from the log the
+            // resolver already writes keeps the detector's contract intact - it is pure and works
+            // on a snapshot - and makes the detectors live.
+            //
+            // rcode is deliberately left null. Blocked names never reach an upstream, so their
+            // RCODE is unknown, and the block decision itself is already reported by the rule
+            // engine. Passing a fabricated 3 here would invent NXDOMAINs.
+            val recentWindowMs = 30L * 60_000L
+            val anomalyWindow = recentLogs.value.filter { it.timestampEpochMs >= now - recentWindowMs }
+            val anomalyEvents = anomalyWindow.map { log ->
+                com.adshield.pro.core.intel.DnsAnomalyDetector.DnsEvent(
+                    timestampMs = log.timestampEpochMs,
+                    host = log.domain,
+                    qType = log.queryType,
+                    rcode = null,
+                    answerAddresses = emptyList()
+                )
+            }
+            val anomalyReports = com.adshield.pro.core.intel.DnsAnomalyDetector.analyze(anomalyEvents, now)
+            val leadsBySite = anomalyReports.groupBy { report ->
+                com.adshield.pro.core.intel.DomainUtils.registrableDomain(report.subject)
+            }
+
             // 1. Structural analysis of names the user actually resolved this session.
             // Uses the already-exposed StateFlow instead of reaching into the DAO: no new
             // repository API, no database read on this path.
@@ -268,10 +314,12 @@ class AdShieldViewModel @Inject constructor(
                 .distinct()
                 .take(200)
             for (domain in domains) {
+                val site = com.adshield.pro.core.intel.DomainUtils.registrableDomain(domain)
                 val assessment = com.adshield.pro.core.intel.ThreatEngine.analyze(
                     com.adshield.pro.core.intel.ThreatEngine.Input(
                         host = domain,
-                        nowMs = now
+                        nowMs = now,
+                        anomalyLeads = leadsBySite[site].orEmpty()
                     )
                 )
                 if (assessment.severity.rank >= com.adshield.pro.core.evidence.Severity.LOW.rank) {

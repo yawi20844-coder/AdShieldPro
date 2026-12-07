@@ -79,6 +79,13 @@ data class IntelligenceUiState(
     val cloakingObservations: Long = 0,
     /** Most recent such chain, if any, as "alias -> alias". Null until one is seen. */
     val lastCloakingChain: String? = null,
+    /**
+     * Behavioural anomaly leads found in this session's query stream (beaconing, tunnelling,
+     * NXDOMAIN bursts). Each is a LEAD derived from timing/volume, never proof of compromise.
+     */
+    val anomalyLeads: Int = 0,
+    /** Most recent anomaly lead, e.g. "D1-REGULAR-INTERVAL: host.example". */
+    val lastAnomalyLead: String? = null,
     /** Answers that arrived carrying DNSSEC records. OBSERVATION, not verification. */
     val dnssecBearingAnswers: Long = 0,
     val edns0Active: Boolean = true,
@@ -440,6 +447,35 @@ fun IntelligenceScreen(
                     )
                     Text(
                         text = state.lastCloakingChain ?: "Nothing to report — this is not evidence of safety.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // ---- Behavioural anomaly leads ---------------------------------------
+        item {
+            IntelligenceCard(
+                icon = Icons.Default.Shield,
+                tint = if (state.anomalyLeads > 0) WarningAmber else CyberCyan,
+                title = "Behavioural anomaly watch",
+                subtitle = "Periodic check-ins, high-entropy subdomains and NXDOMAIN bursts are " +
+                    "detected from the query stream itself, which is the only place they appear. " +
+                    "These are leads from timing and volume, not proof of compromise."
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (state.anomalyLeads > 0)
+                            "${state.anomalyLeads} behavioural lead(s) in the last 30 minutes"
+                        else "No behavioural leads in the last 30 minutes",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (state.anomalyLeads > 0) WarningAmber else EmeraldGlow
+                    )
+                    Text(
+                        text = state.lastAnomalyLead
+                            ?: "Nothing to report — an idle stream cannot prove a device is clean.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
