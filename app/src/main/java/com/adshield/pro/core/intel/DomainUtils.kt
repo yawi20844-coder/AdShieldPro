@@ -97,10 +97,16 @@ object DomainUtils {
         val labels = host.split('.')
         if (labels.size < 2) return false
         return labels.all { label ->
-            label.isNotEmpty() && label.length <= 63 &&
-                label.first().isLetterOrDigit() &&
-                label.last().isLetterOrDigit() &&
-                label.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+            if (label.isEmpty() || label.length > 63) return@all false
+            // Service labels ("_dmarc", "_sip._tcp") legitimately begin with an underscore
+            // (RFC 8552 / 2782). They are not valid hostnames in the RFC 952 sense but they ARE
+            // valid names that appear in DNS queries, and the platform must be able to reason
+            // about them rather than silently declaring them invalid.
+            val body = if (label.startsWith('_')) label.substring(1) else label
+            if (body.isEmpty()) return@all false
+            body.first().isLetterOrDigit() &&
+                body.last().isLetterOrDigit() &&
+                body.all { it.isLetterOrDigit() || it == '-' || it == '_' }
         }
     }
 
@@ -113,8 +119,21 @@ object DomainUtils {
         }
     }
 
-    fun isIpLiteral(text: String): Boolean =
-        isIpv4Literal(text) || text.contains(':') && text.any { it.isLetterOrDigit() }
+    /**
+     * True for an IPv4 dotted quad or an IPv6 literal.
+     *
+     * An IPv6 literal consists only of hex digits, ':' and '.' (with an optional zone id). The
+     * previous check accepted anything containing ':' plus an alphanumeric, so "example.com:443"
+     * was classified as an IP literal and skipped every suffix-based decision.
+     */
+    fun isIpLiteral(text: String): Boolean {
+        if (isIpv4Literal(text)) return true
+        if (!text.contains(':')) return false
+        // Zone id ("%eth0") is legal in a scoped address; validate the address part.
+        val addr = text.substringBefore('%')
+        if (addr.isEmpty() || addr.count { it == ':' } < 2) return false
+        return addr.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+    }
 
     /**
      * Returns the registrable domain ("site") using the bundled suffix table.
@@ -133,6 +152,20 @@ object DomainUtils {
         }
         return lastTwo
     }
+
+    /**
+     * True when [host] IS a public suffix and therefore has no registrable name of its own.
+     *
+     * "co.uk" is a namespace, not a site: treating it as the registrable domain of "evil.co.uk"
+     * would make a rule for evil.co.uk indistinguishable from a rule for the whole of co.uk.
+     */
+    fun isPublicSuffixOnly(host: String): Boolean {
+        val h = normalize(host)
+        return h in MULTI_LABEL_SUFFIXES || (isSingleLabelTld(h))
+    }
+
+    private fun isSingleLabelTld(h: String): Boolean =
+        h.isNotEmpty() && !h.contains('.') && h.all { it.isLetter() }
 
     /** The public suffix ("co.uk") for a host, per the same conservative table. */
     fun publicSuffix(host: String): String {
@@ -156,11 +189,24 @@ object DomainUtils {
      * Ordered suffixes from most specific to registrable domain — the lookup order used
      * by the block/allow rule engine.
      */
+    /**
+     * Suffixes from most specific down to the registrable domain, or the bare host when it has
+     * no dot.
+     *
+     * The chain deliberately stops at the registrable domain: a rule written against a bare TLD
+     * ("com") or a public suffix ("co.uk") would match every site in that namespace, so neither is
+     * emitted as a rule candidate. Emitting "com" for "a.b.example.com" is the difference between
+     * blocking one site and blocking the internet. For a one-label host the host itself is the only candidate -
+     * previously the loop never ran and the list came back empty, which silently disabled matching
+     * for names like "localhost".
+     */
     fun suffixes(host: String): List<String> {
         val h = normalize(host)
+        if (h.isEmpty()) return emptyList()
+        if (isIpLiteral(h)) return listOf(h)
+        val registrable = registrableDomain(h)
         val out = ArrayList<String>(6)
         var current = h
-        val registrable = registrableDomain(h)
         while (current.length >= registrable.length && current.contains('.')) {
             out.add(current)
             if (current == registrable) break
