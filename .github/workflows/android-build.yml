@@ -157,7 +157,10 @@ jobs:
               echo "zip entries: $(unzip -l "$APK" | tail -1)"
               unzip -l "$APK" | grep -E "classes.*dex|AndroidManifest" | head -5
               echo "--- badging ---"
-              "$ANDROID_HOME/build-tools/"*/aapt2 dump badging "$APK" 2>/dev/null | head -8 || true
+              AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | head -1)
+              "$AAPT" dump badging "$APK" 2>/dev/null | head -12 || true
+              echo "--- dex classes ---"
+              unzip -p "$APK" classes.dex 2>/dev/null | head -c 8 | xxd | head -1 || true
             else
               echo "NO APK PRODUCED"
             fi
