@@ -22,7 +22,9 @@ rm -rf "$OUT"
 mkdir -p "$OUT/classes"
 
 echo "[1/4] Compiling JUnit shim"
-"$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt"
+"$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt" \
+  "$ROOT/tools/standalone/inject-shim/javax/inject/InjectShim.kt" \
+  "$ROOT/tools/standalone/serialization-shim/kotlinx/serialization/SerializationShim.kt"
 
 echo "[2/4] Compiling intelligence core"
 # kotlinx-coroutines ships inside the Kotlin compiler distribution. SettingsMemo is a suspend-using
@@ -31,7 +33,10 @@ KOTLIN_LIB="$(dirname "$(command -v "$KOTLINC")")/../lib"
 COROUTINES="$KOTLIN_LIB/kotlinx-coroutines-core-jvm.jar"
 CP_EXTRA=""
 if [ -f "$COROUTINES" ]; then CP_EXTRA="$COROUTINES"; else echo "WARNING: coroutines jar not found; SettingsMemo tests will not compile" >&2; fi
-"$KOTLINC" -nowarn -classpath "$CP_EXTRA" -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core"
+"$KOTLINC" -nowarn -classpath "$OUT/classes${CP_EXTRA:+:$CP_EXTRA}" -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/filter/FilterRuleEngine.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/domain/model/RuleAndVpnModels.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ProtectionModels.kt"
 
 echo "[3/4] Compiling verification suite + runner"
 "$KOTLINC" -nowarn -cp "$OUT/classes:$CP_EXTRA" -d "$OUT/classes" \
@@ -42,6 +47,7 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/RestorePlannerTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/SettingsMemoTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/AppBlockTallyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/FilterRuleEngineTest.kt" \
   "$ROOT/tools/standalone/TestSuiteRunner.kt"
 
 echo "[4/4] Running verification suite"
