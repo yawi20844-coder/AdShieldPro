@@ -1,6 +1,6 @@
-package com.adshield.pro.core.intel
+package com.adshield.pro.engine.dns
 
-import com.adshield.pro.engine.dns.DnsPacketCodec
+import com.adshield.pro.core.intel.CnameAnalyzer
 
 /**
  * Extracts the CNAME chain from a real upstream DNS answer, so [CnameAnalyzer] can run on traffic

@@ -321,7 +321,7 @@ class UpstreamDnsResolver @Inject constructor() {
         //     Wrapped in runCatching and done last, so a parser edge case can never fail a resolve.
         if (!usedProtocol.startsWith("SERVFAIL") && body.size >= 12) {
             runCatching {
-                val extracted = com.adshield.pro.core.intel.CnameChainExtractor
+                val extracted = com.adshield.pro.engine.dns.CnameChainExtractor
                     .extract(body, query.questionDomain)
                 if (extracted != null) {
                     val analysis = com.adshield.pro.core.intel.CnameAnalyzer.analyze(

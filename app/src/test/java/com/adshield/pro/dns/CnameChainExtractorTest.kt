@@ -1,7 +1,7 @@
 package com.adshield.pro.dns
 
 import com.adshield.pro.core.intel.CnameAnalyzer
-import com.adshield.pro.core.intel.CnameChainExtractor
+import com.adshield.pro.engine.dns.CnameChainExtractor
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

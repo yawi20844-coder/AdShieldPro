@@ -33,7 +33,7 @@ rm -rf "$OUT"; mkdir -p "$OUT/classes"
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/IpPacketFraming.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/DnsPacketCodec.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/core/intel/CnameAnalyzer.kt" \
-  "$ROOT/app/src/main/java/com/adshield/pro/core/intel/CnameChainExtractor.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/CnameChainExtractor.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/core/intel/DomainUtils.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/core/evidence/Evidence.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/core/util/CanonicalJson.kt" \
