@@ -1,5 +1,6 @@
-import kotlinx.serialization.Serializable
 package com.adshield.pro.domain.model
+
+import kotlinx.serialization.Serializable
 
 data class DnsActivityRecord(
     val id: Long = 0L,
