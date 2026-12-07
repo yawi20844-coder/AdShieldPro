@@ -269,6 +269,20 @@ class AdShieldViewModel @Inject constructor(
             val elapsed = System.currentTimeMillis() - startedAt
             lastFindings = findings
                 .sortedByDescending { it.severity.rank * 1000.0 + it.confidence }
+            val risk = com.adshield.pro.core.presentation.RiskIndex.compute(
+                findings = findings.map { it.severity },
+                rejectedAnswers = upstreamDnsResolver.rejectedAnswerCount()
+            ).toFloat()
+            val constellation = findings
+                .take(24)
+                .mapIndexed { index, finding ->
+                    com.adshield.pro.ui.components.ConstellationNode(
+                        label = finding.subject,
+                        ring = 1 + (index % 3),
+                        severity = (finding.severity.rank / 4f).coerceIn(0f, 1f),
+                        confidence = finding.confidence.toFloat()
+                    )
+                }
             _intelligenceState.value = _intelligenceState.value.copy(
                 findings = findings
                     .sortedByDescending { it.severity.rank * 1000.0 + it.confidence }
@@ -276,6 +290,10 @@ class AdShieldViewModel @Inject constructor(
                 highOrCritical = findings.count {
                     it.severity.rank >= com.adshield.pro.core.evidence.Severity.HIGH.rank
                 },
+                riskTrend = com.adshield.pro.core.presentation.RiskIndex.pushTrend(
+                    _intelligenceState.value.riskTrend, risk
+                ),
+                constellation = constellation,
                 isAnalysing = false,
                 lastRunLabel = if (elapsed < 1000) "${elapsed}ms ago" else "${elapsed / 1000}s ago",
                 auditTrail = auditViolations.mapIndexed { index, violation ->

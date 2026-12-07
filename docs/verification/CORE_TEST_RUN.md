@@ -5,13 +5,22 @@
 **Date:** 2026-12-06
 
 ```
-SUMMARY passed=52 failed=0
+SUMMARY passed=58 failed=0
 ```
 
-All 52 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass. The same
+All 58 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass. The same
 class runs under JUnit 4 in `./gradlew testDebugUnitTest` when the Android toolchain is present
 (the standalone harness only supplies a source-compatible shim so the suite is executable
 anywhere).
+
+## Added: UI upgrade round 2
+
+| Area | Tests |
+|---|---|
+| Canvas geometry | `kitGeometry_producesFiniteCoordinatesForEveryComponent`, `kitGeometry_normalisationIsMonotonicAndSane` |
+| Risk index | 4 tests incl. `riskIndex_criticalCannotBeDilutedByNoise`, `riskIndex_rejectionsAreCapped` |
+
+Details: `docs/reports/UI_UPGRADE_2.md`.
 
 ## Added: UI integration round 1
 

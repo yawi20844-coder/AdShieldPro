@@ -1585,4 +1585,140 @@ class CoreIntelligenceTest {
         assertTrue("the payload must contain the real severity", critical.payload.contains("CRITICAL"))
     }
 
+    // ---------------------------------------------------------------- risk index
+
+    @Test
+    fun riskIndex_criticalCannotBeDilutedByNoise() {
+        val ri = com.adshield.pro.core.presentation.RiskIndex
+        val critical = ri.compute(listOf(com.adshield.pro.core.evidence.Severity.CRITICAL))
+        val criticalPlusNoise = ri.compute(
+            listOf(com.adshield.pro.core.evidence.Severity.CRITICAL) +
+                List(100) { com.adshield.pro.core.evidence.Severity.INFO }
+        )
+        assertTrue("a CRITICAL finding must be high risk, got $critical", critical >= 0.9)
+        assertTrue(
+            "adding 100 INFO findings must not lower the index ($critical -> $criticalPlusNoise)",
+            criticalPlusNoise >= critical
+        )
+
+        val onlyInfo = ri.compute(List(20) { com.adshield.pro.core.evidence.Severity.INFO })
+        assertTrue("many INFO findings must stay low risk, got $onlyInfo", onlyInfo < 0.5)
+
+        assertEquals(0.0, ri.compute(emptyList()), 1e-9)
+        // Bounded by construction.
+        val extreme = ri.compute(
+            List(500) { com.adshield.pro.core.evidence.Severity.CRITICAL },
+            rejectedAnswers = 10_000
+        )
+        assertTrue("risk index must never exceed 1.0", extreme <= 1.0)
+    }
+
+    @Test
+    fun riskIndex_rejectedAnswersAddBoundedEvidence() {
+        val ri = com.adshield.pro.core.presentation.RiskIndex
+        val none = ri.compute(emptyList(), 0)
+        val many = ri.compute(emptyList(), 20)
+        val absurd = ri.compute(emptyList(), 100_000)
+        assertEquals(0.0, none, 1e-9)
+        assertTrue("rejections must register as risk", many > none)
+        assertTrue("rejections alone must stay bounded", many <= 0.15)
+        assertEquals("rejection contribution must be capped, not linear", many, absurd, 1e-9)
+    }
+
+    @Test
+    fun riskIndex_captionsNeverClaimSafety() {
+        val ri = com.adshield.pro.core.presentation.RiskIndex
+        val all = listOf(0.0, 0.3, 0.6, 0.9).map { ri.caption(it) }
+        assertTrue("captions must describe risk, not safety posture", all.none {
+            it.contains("secure") || it.contains("safe") || it.contains("protected")
+        })
+        assertEquals("quiet", ri.caption(0.0))
+        assertEquals("active concern", ri.caption(0.9))
+    }
+
+    @Test
+    fun riskIndex_trendIsBoundedAndOrdered() {
+        val ri = com.adshield.pro.core.presentation.RiskIndex
+        var trend = emptyList<Float>()
+        repeat(100) { trend = ri.pushTrend(trend, it / 100f, maxPoints = 32) }
+        assertEquals("trend must stay bounded", 32, trend.size)
+        assertTrue("trend must keep the most recent values", trend.last() > trend.first())
+        assertTrue("values must be clamped", ri.pushTrend(emptyList(), 5f).single() == 1f)
+    }
+
+    // ---------------------------------------------------------------- UI geometry (canvas maths)
+
+    /*
+     * Compose Canvas cannot execute on the JVM, but every coordinate it draws comes from
+     * KitGeometry, which can. A NaN reaching a DrawScope renders as a silently blank layer on some
+     * Android versions — invisible to a screenshot review, which is exactly how it survives.
+     */
+
+    @Test
+    fun kitGeometry_producesFiniteCoordinatesForEveryComponent() {
+        val g = com.adshield.pro.core.presentation.KitGeometry
+
+        // Gauge: every value from 0..1, including the boundaries and out-of-range inputs.
+        for (v in listOf(-1f, 0f, 0.0001f, 0.5f, 0.999f, 1f, 2f)) {
+            val sweep = g.gaugeSweep(v)
+            assertTrue("sweep must stay in 0..270 for value $v, got $sweep", sweep in 0f..270f)
+            val endpoint = g.gaugeEndpoint(50f, 50f, 40f, v)
+            if (v <= 0f) {
+                assertNull("zero progress must have no endpoint (value $v)", endpoint)
+            } else {
+                assertNotNull("positive progress must have an endpoint (value $v)", endpoint)
+                assertTrue("endpoint must be finite for value $v", endpoint!!.isFinitePoint)
+                val dx = endpoint.x - 50f
+                val dy = endpoint.y - 50f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                assertTrue("endpoint must lie on the arc radius, got $radius", kotlin.math.abs(radius - 40f) < 0.5f)
+            }
+        }
+
+        // Rim ticks: none may leave the circle, and a degenerate input must not throw.
+        val ticks = g.rimTicks(50f, 50f, 40f, 72, longLength = 10f, shortLength = 5f)
+        assertEquals(72, ticks.size)
+        assertTrue("all ticks must be finite", ticks.all { it.first.isFinitePoint && it.second.isFinitePoint })
+        assertTrue("all ticks must sit inside the rim", ticks.all { it.first.x in 9.9f..90.1f })
+        assertEquals("zero radius must yield no ticks", 0, g.rimTicks(0f, 0f, 0f, 72, 1f, 1f).size)
+        assertEquals("zero count must yield no ticks", 0, g.rimTicks(0f, 0f, 10f, 0, 1f, 1f).size)
+
+        // Sparkline normalisation: flat and NaN-containing series must not produce NaN.
+        val flat = g.normalise(listOf(5f, 5f, 5f))
+        assertTrue("flat series must centre, got $flat", flat.all { kotlin.math.abs(it - 0.5f) < 1e-6f })
+        val withNaN = g.normalise(listOf(1f, Float.NaN, 3f))
+        assertTrue("NaN must be replaced, not propagated", g.isRenderable(withNaN))
+        assertEquals("empty series stays empty", emptyList<Float>(), g.normalise(emptyList()))
+
+        // Spark vertices must stay inside the box.
+        for (i in 0 until 10) {
+            val v = g.sparkVertex(i, 10, 0.5f, 100f, 40f)
+            assertTrue("vertex $i must be inside the box", v.x in 0f..100.0001f && v.y in 0f..40.0001f)
+        }
+        val single = g.sparkVertex(0, 1, 1f, 100f, 40f)
+        assertTrue("a single point must not divide by zero", single.isFinitePoint)
+
+        // Constellation nodes: rings 1..3 stay within maxRadius.
+        for (ring in 1..3) {
+            val p = g.constellationNode(3, 24, ring, 100f, 100f, 80f, phase = 0.4f)
+            assertTrue("constellation node must be finite", p.isFinitePoint)
+            val distance = kotlin.math.sqrt((p.x - 100f) * (p.x - 100f) + (p.y - 100f) * (p.y - 100f))
+            assertTrue("node must stay within the canvas", distance <= 80.5f)
+        }
+        val degenerate = g.constellationNode(0, 0, 1, 10f, 10f, 50f)
+        assertTrue("zero nodes must not divide by zero", degenerate.isFinitePoint)
+    }
+
+    @Test
+    fun kitGeometry_normalisationIsMonotonicAndSane() {
+        val g = com.adshield.pro.core.presentation.KitGeometry
+        val series = listOf(0f, 10f, 5f, 20f)
+        val norm = g.normalise(series)
+        assertEquals(series.size, norm.size)
+        assertEquals(0f, norm[0], 1e-6f)
+        assertEquals(1f, norm[3], 1e-6f)
+        // Order preserved: normalisation must not reorder data
+        assertTrue("normalisation must preserve ordering", norm[1] < norm[3] && norm[2] < norm[1])
+    }
+
 }

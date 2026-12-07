@@ -77,6 +77,14 @@ object Assert {
     }
 
     @JvmStatic
+    fun assertEquals(expected: Float, actual: Float, delta: Float) =
+        assertEquals(null, expected.toDouble(), actual.toDouble(), delta.toDouble())
+
+    @JvmStatic
+    fun assertEquals(message: String?, expected: Float, actual: Float, delta: Float) =
+        assertEquals(message, expected.toDouble(), actual.toDouble(), delta.toDouble())
+
+    @JvmStatic
     fun assertEquals(expected: Double, actual: Double, delta: Double) = assertEquals(null, expected, actual, delta)
 
     @JvmStatic

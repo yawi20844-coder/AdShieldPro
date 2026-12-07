@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.adshield.pro.ui.components.ConicHalo
 import com.adshield.pro.ui.theme.PurpleAccent
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Bolt
@@ -380,6 +381,16 @@ fun HomeScreen(
                             }
                         }
                     }
+                    // Ambient halo behind the shield: same palette, purely additive, and it only
+                    // animates while protection is connected (no idle frames).
+                    ConicHalo(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(184.dp)
+                            .scale(ringScale),
+                        active = isConnected,
+                        strokeWidth = 1.5.dp
+                    )
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.size(128.dp).scale(shieldScale)

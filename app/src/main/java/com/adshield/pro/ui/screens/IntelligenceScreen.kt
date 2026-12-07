@@ -43,8 +43,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.adshield.pro.core.presentation.IntelligenceText
+import com.adshield.pro.ui.components.AnimatedCount
+import com.adshield.pro.ui.components.BarMeter
+import com.adshield.pro.ui.components.ConstellationNode
+import com.adshield.pro.ui.components.ConicHalo
+import com.adshield.pro.ui.components.MetricReadout
+import com.adshield.pro.ui.components.RiskGauge
+import com.adshield.pro.ui.components.ScanLinePanel
+import com.adshield.pro.ui.components.SegmentedBar
+import com.adshield.pro.ui.components.Sparkline
+import com.adshield.pro.ui.components.StatusPill
+import com.adshield.pro.ui.components.ThreatConstellation
+import com.adshield.pro.ui.components.constellationNote
+import com.adshield.pro.ui.components.riskTint
+import com.adshield.pro.ui.theme.TextPrimaryDark
 import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldGlow
@@ -64,6 +79,10 @@ data class IntelligenceUiState(
     val trustCandidates: Int = 0,
     val isAnalysing: Boolean = false,
     val lastRunLabel: String = "never",
+    /** Rolling risk index history for the sparkline (bounded). */
+    val riskTrend: List<Float> = emptyList(),
+    /** Abstract relationship nodes for the constellation. */
+    val constellation: List<ConstellationNode> = emptyList(),
     val auditTrail: List<AuditRow> = emptyList(),
     val researchNotes: List<ResearchNote> = emptyList(),
     val evolutionProposals: List<EvolutionProposalUi> = emptyList(),
@@ -85,6 +104,20 @@ data class IntelligenceUiState(
  * Honesty constraints honoured: every number is paired with its evidence counts; nothing renders a
  * "security score"; the empty state says an empty list is not proof of safety.
  */
+/** Risk fraction for the gauge, computed from the same rules the core tests assert. */
+private fun riskFraction(state: IntelligenceUiState): Float =
+    com.adshield.pro.core.presentation.RiskIndex.compute(
+        findings = state.findings.map { card ->
+            com.adshield.pro.core.evidence.Severity.entries
+                .firstOrNull { it.label == card.severityLabel }
+                ?: com.adshield.pro.core.evidence.Severity.INFO
+        },
+        rejectedAnswers = state.rejectedAnswers
+    ).toFloat()
+
+private fun riskCaption(state: IntelligenceUiState): String =
+    com.adshield.pro.core.presentation.RiskIndex.caption(riskFraction(state).toDouble())
+
 @Composable
 fun IntelligenceScreen(
     state: IntelligenceUiState,
@@ -113,65 +146,192 @@ fun IntelligenceScreen(
             )
         }
 
-        // ---- summary -------------------------------------------------------
+        // ---- command deck ---------------------------------------------------
+        // A single hero block that communicates state three ways at once: colour (risk tint),
+        // shape (gauge sweep) and text (counts with evidence). Redundant encoding matters on a
+        // security screen because colour alone fails for colour-blind users and in sunlight.
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(
-                    1.dp,
-                    if (state.highOrCritical > 0) AlertRed.copy(alpha = 0.45f)
-                    else EmeraldPrimary.copy(alpha = 0.35f)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                ConicHalo(
+                    modifier = Modifier
+                        .size(260.dp)
+                        .align(Alignment.Center),
+                    active = state.isAnalysing || state.highOrCritical > 0
                 )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ScanLinePanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    active = state.isAnalysing,
+                    tint = if (state.highOrCritical > 0) AlertRed else CyberCyan
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Security,
-                            contentDescription = null,
-                            tint = if (state.highOrCritical > 0) AlertRed else EmeraldPrimary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = IntelligenceText.summaryHeadline(
-                                total = state.findings.size,
-                                highOrCritical = state.highOrCritical,
-                                rejectedAnswers = state.rejectedAnswers
-                            ),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                    Text(
-                        text = IntelligenceText.rejectedAnswersLine(state.rejectedAnswers),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (state.findings.isEmpty()) {
-                        Text(
-                            text = IntelligenceText.emptyStateExplanation,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusPill(
+                                text = when {
+                                    state.isAnalysing -> "ANALYSING"
+                                    state.highOrCritical > 0 -> "ATTENTION"
+                                    else -> "MONITORING"
+                                },
+                                tint = when {
+                                    state.isAnalysing -> CyberCyan
+                                    state.highOrCritical > 0 -> AlertRed
+                                    else -> EmeraldGlow
+                                },
+                                pulsing = state.isAnalysing || state.highOrCritical > 0
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = if (state.isAnalysing) "running" else state.lastRunLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.size(132.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                RiskGauge(
+                                    value = riskFraction(state),
+                                    modifier = Modifier.fillMaxSize(),
+                                    label = "RISK INDEX",
+                                    caption = riskCaption(state)
+                                )
+                            }
+                            Spacer(Modifier.width(18.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    MetricReadout(
+                                        value = state.findings.size.toString(),
+                                        label = "FINDINGS",
+                                        tint = TextPrimaryDark
+                                    )
+                                    MetricReadout(
+                                        value = state.highOrCritical.toString(),
+                                        label = "HIGH+",
+                                        tint = if (state.highOrCritical > 0) AlertRed else EmeraldGlow
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    MetricReadout(
+                                        value = state.rejectedAnswers.toString(),
+                                        label = "REJECTED",
+                                        tint = CyberCyan
+                                    )
+                                    MetricReadout(
+                                        value = state.trustedNames.toString(),
+                                        label = "TRUSTED",
+                                        tint = PurpleAccent
+                                    )
+                                }
+                                BarMeter(
+                                    fraction = if (state.findings.isEmpty()) 0f
+                                    else state.highOrCritical.toFloat() / state.findings.size,
+                                    tint = if (state.highOrCritical > 0) AlertRed else EmeraldPrimary,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                        if (state.riskTrend.size >= 2) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "RISK HISTORY",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 9.sp,
+                                    letterSpacing = 1.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Sparkline(
+                                    points = state.riskTrend,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(38.dp),
+                                    tint = riskTint(riskFraction(state))
+                                )
+                            }
+                        }
+
+                        if (state.findings.isEmpty()) {
+                            Text(
+                                text = IntelligenceText.emptyStateExplanation,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill(
+                                text = if (state.validationActive) "ANSWER VALIDATION ON" else "VALIDATION OFF",
+                                tint = if (state.validationActive) EmeraldPrimary else WarningAmber
+                            )
+                            Text(
+                                text = if (state.isAnalysing) "Working…" else "RUN ANALYSIS",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = if (state.isAnalysing) MaterialTheme.colorScheme.onSurfaceVariant else CyberCyan,
+                                modifier = Modifier.clickable(enabled = !state.isAnalysing) { onRunAnalysis() }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- constellation --------------------------------------------------
+        if (state.constellation.isNotEmpty() || state.findings.isNotEmpty()) {
+            item {
+                ScanLinePanel(modifier = Modifier.fillMaxWidth(), active = false, tint = PurpleAccent) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Threat constellation",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatusPill(
+                                text = "${state.constellation.size} LINKED",
+                                tint = PurpleAccent
+                            )
+                        }
                         Text(
-                            text = if (state.isAnalysing) "Analysing…" else "Last run: ${state.lastRunLabel}",
+                            text = "Abstract relationship view — related names and how strongly " +
+                                "the evidence links them. Not a map, and not a claim of ownership.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = "Run analysis",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = CyberCyan,
-                            modifier = Modifier.clickable { onRunAnalysis() }
+                        ThreatConstellation(
+                            nodes = state.constellation,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            active = state.isAnalysing
                         )
+                        constellationNote(state.constellation.size)?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WarningAmber
+                            )
+                        }
                     }
                 }
             }
