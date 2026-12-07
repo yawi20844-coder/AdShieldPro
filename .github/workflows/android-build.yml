@@ -74,6 +74,22 @@ jobs:
       # The decisive step: this compiles every source file, including all
       # Compose UI and ViewModel code. If it passes, the app genuinely builds.
       # ---------------------------------------------------------------------
+      - name: Diagnose Gradle project structure
+        if: always()
+        run: |
+          ./gradlew projects --no-daemon 2>&1 | tee /tmp/projects.log || true
+          ./gradlew :app:tasks --all --no-daemon 2>&1 | grep -iE "assemble|^app:" | head -20 | tee /tmp/tasks.log || true
+          {
+            echo "## Gradle projects"
+            echo '```'
+            grep -E "Project|app|Root" /tmp/projects.log | head -20
+            echo '```'
+            echo "## assemble tasks found"
+            echo '```'
+            cat /tmp/tasks.log 2>/dev/null | head -20
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Assemble debug APK
         run: |
           set -o pipefail
