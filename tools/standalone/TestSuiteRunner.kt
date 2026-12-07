@@ -31,7 +31,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.FilterRuleEngineTest",
             "com.adshield.pro.core.CodeAuditorDowngradeRuleTest",
             "com.adshield.pro.core.ExtendedRcodeTest",
-            "com.adshield.pro.core.DomainUtilsTest"
+            "com.adshield.pro.core.DomainUtilsTest",
+            "com.adshield.pro.core.HomoglyphTest"
         )
     }
 
