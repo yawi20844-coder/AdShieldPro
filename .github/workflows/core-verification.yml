@@ -42,6 +42,9 @@ jobs:
       - name: Run core verification suite
         run: tools/build-standalone.sh | tee /tmp/core-suite.log
 
+      - name: Verify Room migration against real SQLite
+        run: python3 tools/verification/verify_room_migration.py 2 3
+
       - name: Assert suite result
         run: |
           grep -q "failed=0" /tmp/core-suite.log || { echo "Core suite reported failures"; exit 1; }

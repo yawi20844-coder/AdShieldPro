@@ -93,6 +93,9 @@ jobs:
       - name: DNS wire-format suite (no Android SDK needed)
         run: bash tools/standalone/dns-harness.sh
 
+      - name: Verify Room migration against real SQLite
+        run: python3 tools/verification/verify_room_migration.py 2 3
+
       - name: Diagnose Gradle project structure
         if: always()
         run: |
