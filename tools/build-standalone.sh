@@ -69,6 +69,14 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/ApkRiskAssessorTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/BinaryXmlParserTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/DetectionMetricsTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/AdaptiveRuleEngineTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ListDeltaTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/AppPrivacySummaryTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/UpdateDriftDetectorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/BypassVisibilityTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ThreatPackTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ShareGateTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/RulesCiReplayTest.kt" \
   "$ROOT/tools/standalone/TestSuiteRunner.kt"
 
 echo "[4/4] Running verification suite"

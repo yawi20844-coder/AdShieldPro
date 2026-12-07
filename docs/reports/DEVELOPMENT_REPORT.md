@@ -326,3 +326,37 @@ signing handling), `.github/workflows/{android-build,core-verification}.yml`,
 plus the merge commit (43 files from the parallel work stream).
 **Added:** `.github/workflows/apk-publish.yml`, `tools/{sign-apk.mjs,package.json}`.
 **Release:** `v2.2.6` with `AdShieldPro-2.2.6.apk`.
+
+---
+
+# Report #4 (2026-12-07): evolution intake EV-006 … EV-013 implemented (cores)
+
+Task: *"What ef all your idea I add it" / "Add all"* — implement the eight improvement
+proposals.
+
+## What was built
+
+All eight cores are platform-free, tested, and green in the standalone suite
+(**371 passed, 0 failed** — 35 new tests):
+
+| Item | Module | Safety property pinned by tests |
+|---|---|---|
+| EV-006 | `core/rules/AdaptiveRuleEngine.kt` | consent gate · probation · auto-revert (user report + anchored failures) · allowlist precedence · feature-flag rollback |
+| EV-007 | `core/lists/ListDelta.kt` | signature mandatory (ECDSA P-256) · tamper/wrong-key rejected · expiry → bundled snapshot · atomic apply + revert · contradictory payloads malformed |
+| EV-008 | `core/stats/AppPrivacySummary.kt` | per-app grouping · honest vendor breakdown · 7-day retention pruning |
+| EV-009 | `core/stats/UpdateDriftDetector.kt` | new endpoints = leads · known-parent churn suppressed · empty baseline = no leads |
+| EV-010 | `core/dns/BypassVisibility.kt` | exact resolver matching · honest Private-DNS parsing · coverage labels never claim the whole device |
+| EV-011 | `core/intel/ThreatPack.kt` | boundary-safe pack matching · PH brand watchlist from `SENSITIVE_BRANDS` · lookalike lead, brand itself never |
+| EV-012 | `core/federated/ShareGate.kt` | consent · local threshold · payload is domain+shape only (type-level) |
+| EV-013 | `RulesCiReplayTest` + `tools/verification/rules-ci/` | known-good never blocked · known-bad always blocked · label-boundary matching |
+
+## Honest status
+
+- UI wiring (consent sheet, per-app screen, drift notification, settings rows) is **pending**
+  and will ship in a CI-verified pass — BUG_HUNT_2 proved uncompiled UI is where bugs hide.
+- EV-007's delta authoring pipeline and bundled public key are pending; the format and
+  verifier are ready and tested.
+- EV-011 ships **no fabricated ad domains**: the loader + brand watchlist are live, and
+  domain entries arrive via EV-007 deltas after curation review.
+- EV-012 is client-side only; the server/relay needs its own approved design first.
+- Nothing here changes runtime behaviour yet: every entry point is additive and gated.

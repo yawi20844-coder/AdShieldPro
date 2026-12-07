@@ -49,7 +49,15 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.CryptoInventoryTest",
             "com.adshield.pro.core.ApkRiskAssessorTest",
             "com.adshield.pro.core.BinaryXmlParserTest",
-            "com.adshield.pro.core.DetectionMetricsTest"
+            "com.adshield.pro.core.DetectionMetricsTest",
+            "com.adshield.pro.core.AdaptiveRuleEngineTest",
+            "com.adshield.pro.core.ListDeltaTest",
+            "com.adshield.pro.core.AppPrivacySummaryTest",
+            "com.adshield.pro.core.UpdateDriftDetectorTest",
+            "com.adshield.pro.core.BypassVisibilityTest",
+            "com.adshield.pro.core.ThreatPackTest",
+            "com.adshield.pro.core.ShareGateTest",
+            "com.adshield.pro.core.RulesCiReplayTest"
         )
     }
 

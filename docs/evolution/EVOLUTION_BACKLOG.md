@@ -66,13 +66,17 @@ silent production changes; every item needs approval and its own gates.
 ---
 ## 2026-12-07 intake — EV-006 … EV-013
 
-Eight proposals, grouped by tier (value ÷ risk ordered within each tier). Tier 1 = shippable
+Eight proposals, grouped by tier (value ÷ risk ordered within each tier). **All eight cores are now
+implemented and tested (371-test suite) as of 2026-12-07** — see each item's status line for what
+remains (UI wiring, pipelines, and the EV-012 server design review). Tier 1 = shippable
 soon with strict safety rails; Tier 2 = new capability, moderate work; Tier 3 = large,
 needs its own approved design before any code.
 
 ### Tier 1 — coverage growth with zero steady-state breakage
 
 ## EV-006 — Adaptive vendor rules with probation and auto-revert
+
+**Status: CORE IMPLEMENTED 2026-12-07** — `core/rules/AdaptiveRuleEngine.kt` + 8 tests (consent gate, probation, auto-revert on user report and on anchored failures, allowlist precedence, feature-flag rollback). UI consent sheet + service wiring pending the CI-verified pass.
 1. **Problem:** heuristic detections (CNAME cloaking, beacon shapes) only ever count as measure-only evidence; brand-new ad domains stay unblocked until a curated list catches up.
 2. **Evidence:** `core/intel/AetherPlaybook.kt` (BREAKAGE_RISK / MEASURE_ONLY classes, "recommendations only — never silently writes rules"), `core/intel/CnameAnalyzer.kt`, `core/intel/DnsAnomalyDetector.kt`, `core/agents/AgentRuntime.kt` (DeterministicActionGate).
 3. **Explanation:** grouping heuristic signals per vendor yields actionable rules. The breakage risk is contained not by never blocking but by **probation**: every accepted rule auto-reverts when breakage signals appear (resolution failures anchored to the affected site/app, or an explicit user report), and the revert is recorded as a labelled sample for EV-003.
@@ -90,6 +94,8 @@ needs its own approved design before any code.
 15. **Expected improvement:** blocks ad domains that are in **no** list at all, at zero steady-state breakage risk.
 
 ## EV-007 — Signed blocklist delta updates
+
+**Status: CORE IMPLEMENTED 2026-12-07** — `core/lists/ListDelta.kt` (signed delta format, detached ECDSA P-256 verification, atomic applier with revert + expiry) + 6 tests. Delta authoring pipeline and bundled public key pending.
 1. **Problem:** the curated feed is bundled at build time; new ad/domains age in only with an app release.
 2. **Evidence:** `EvidenceSource.BUNDLED_CURATED_FEED` is static; release cadence is manual (v2.2.6).
 3. **Explanation:** the release channel the app already trusts and verifies (tag→versionCode mapping, SHA-256 asset digest, `update/GitHubUpdate.kt`) can carry list deltas signed the same way.
@@ -109,6 +115,8 @@ needs its own approved design before any code.
 ### Tier 2 — capabilities that make it personal
 
 ## EV-008 — Per-app privacy dashboard
+
+**Status: CORE IMPLEMENTED 2026-12-07** — `core/stats/AppPrivacySummary.kt` + 3 tests (grouping, vendor breakdown, 7-day retention pruning). The screen/UI is pending.
 1. **Problem:** users cannot see WHICH app produced blocked/allowed ad traffic; stats are aggregate.
 2. **Evidence:** `core/dns/UidAttributionCache.kt` (query→uid attribution exists), `core/stats/AppBlockTally.kt` (top apps).
 3. **Explanation:** attribution turns "1,200 trackers blocked" into "GCash tried 3 ad endpoints; TikTok tried 240" — the feature that makes the value legible per app.
@@ -126,6 +134,8 @@ needs its own approved design before any code.
 15. **Expected improvement:** the noisiest offender is visible in seconds; trust in the numbers rises.
 
 ## EV-009 — App-update tracker drift detection
+
+**Status: CORE IMPLEMENTED 2026-12-07** — `core/stats/UpdateDriftDetector.kt` + 4 tests (shared-parent suppression, empty-baseline rule, honest describe). PACKAGE_REPLACED wiring + notification pending.
 1. **Problem:** an app update can silently add new tracker endpoints and nobody notices.
 2. **Evidence:** UidAttributionCache first-seen tracking; `ACTION_PACKAGE_REPLACED` is a normal broadcast.
 3. **Explanation:** compare an app's observed endpoint set across its versions; domains newly seen after an update are "drift leads" (evidence only — they can feed EV-006 proposals with consent, never auto-block).
@@ -143,6 +153,8 @@ needs its own approved design before any code.
 15. **Expected improvement:** catches "the update snuck in a tracker" — currently invisible in every blocker.
 
 ## EV-010 — DoH / Private-DNS bypass visibility (detection only)
+
+**Status: CORE IMPLEMENTED 2026-12-07** — `core/dns/BypassVisibility.kt` + 3 tests (exact endpoint matching, Private-DNS parsing, coverage labels that never claim the whole device). Settings-reading wiring pending.
 1. **Problem:** apps using their own DoH, or the device's Private DNS setting, can bypass local DNS filtering silently while the user believes coverage is total.
 2. **Evidence:** architecture invariant "DNS-only routing, fail-closed resolver" (`core/agents/AgentRuntime.kt`); the known-gaps list below.
 3. **Explanation:** interception is deliberately off the table (it needs TLS interception). Detection is not: we can check the Private DNS setting, match connections to known public-resolver endpoints where our routing sees them, and name apps with known in-app DoH — then report coverage honestly.
@@ -160,6 +172,8 @@ needs its own approved design before any code.
 15. **Expected improvement:** trust through honest coverage reporting instead of implied perfection.
 
 ## EV-011 — Philippine threat pack
+
+**Status: CORE IMPLEMENTED 2026-12-07** — `core/intel/ThreatPack.kt` (boundary-safe loader + PH brand watchlist derived from `SENSITIVE_BRANDS` + golden lookalike rule) + 4 tests. Ad-network domain entries deliberately ship via EV-007 deltas after curation review — none are fabricated here.
 1. **Problem:** generic global lists under-detect local PH ad networks and PH-brand phishing.
 2. **Evidence:** `UrlInspector.SENSITIVE_BRANDS` is already PH-weighted (gcash, maya/paymaya, bpi, bdo, unionbank, landbank, metrobank, securitybank, chinabank, rcbc, …).
 3. **Explanation:** a curated local pack (PH ad-network tracker domains + active PH-brand phishing domains) compounds with the existing brand-lookalike heuristics — same tooling, better priors.
@@ -179,6 +193,8 @@ needs its own approved design before any code.
 ### Tier 3 — the large future (needs its own approved design first)
 
 ## EV-012 — Federated, privacy-preserving new-tracker discovery
+
+**Status: CLIENT GATE IMPLEMENTED 2026-12-07** — `core/federated/ShareGate.kt` + 4 tests (consent, local threshold, payload = domain+shape only). The server/relay/aggregate still requires its own approved design before any networked part exists.
 1. **Problem:** one device only sees its own traffic; a brand-new tracker is invisible locally until it ages into lists.
 2. **Evidence:** EV-003 corpus thresholds; `DetectionMetrics.MIN_SAMPLES_FOR_RATE`.
 3. **Explanation:** count-only, threshold-gated sharing: a device shares a domain + a coarse shape label only after a local threshold, through a relay that strips IP/timing; a result is published only after ≥ N independent devices report it; every client verifies the signed aggregate and cross-checks against local evidence before applying. Documented k-anonymity floor.
@@ -196,6 +212,8 @@ needs its own approved design before any code.
 15. **Expected improvement:** tracker discovery latency from weeks to hours — without a surveillance business model.
 
 ## EV-013 — Rules CI: replay rulesets against recorded DNS flows before shipping
+
+**Status: GATE LIVE 2026-12-07** — `RulesCiReplayTest` runs in the standalone suite on every push (3 tests: known-good never blocked, known-bad always blocked, label-boundary matching) with the corpus mirrored at `tools/verification/rules-ci/`. Advisory → blocking after one release cycle, per field 12.
 1. **Problem:** any rule or delta can break an app; EV-006's probation only catches it AFTER shipping.
 2. **Evidence:** BUG_HUNT_2's methodology ("defects found by making the code run") applied to rules.
 3. **Explanation:** a CI harness replays the DNS question flows of a corpus (top sites + documented PH-app endpoints — queries only, no user data) against the proposed ruleset; any resolution regression blocks the delta.

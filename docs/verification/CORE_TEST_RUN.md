@@ -5,10 +5,10 @@
 **Date:** 2026-12-07 (merged work streams; earlier runs below)
 
 ```
-SUMMARY passed=336 failed=0
+SUMMARY passed=371 failed=0
 ```
 
-All 336 tests pass across the full standalone suite: `CoreIntelligenceTest.kt` and the
+All 371 tests pass across the full standalone suite: `CoreIntelligenceTest.kt` and the
 per-module test classes (DNS cache policy, wire checksums, ENS/EDNS, coalescing, AXML,
 crypto inventory, SBOM, URL inspector, detection metrics, …). A second, independent
 suite covers the DNS wire layer:
@@ -17,6 +17,22 @@ suite covers the DNS wire layer:
 $ tools/standalone/dns-harness.sh
 DNS WIRE SUITE: 12 passed, 0 failed
 ```
+
+## Evolution intake (2026-12-07, EV-006 … EV-013)
+
+The eight improvement proposals in `docs/evolution/EVOLUTION_BACKLOG.md` shipped as
+platform-free core modules with 35 new tests (336 → 371):
+
+| Suite | Covers |
+|---|---|
+| `AdaptiveRuleEngineTest` (8) | consent gate, probation, auto-revert (user report + anchored failures), allowlist precedence, flag rollback |
+| `ListDeltaTest` (6) | signature mandatory, tamper/wrong-key rejection, expiry, atomic apply + revert, malformed/contradictory payloads |
+| `AppPrivacySummaryTest` (3) | per-app grouping, vendor breakdown, retention pruning |
+| `UpdateDriftDetectorTest` (4) | drift leads, shared-parent suppression, empty-baseline rule |
+| `BypassVisibilityTest` (3) | exact resolver matching, Private-DNS parsing, honest coverage labels |
+| `ThreatPackTest` (4) | pack loader, boundary-safe matching, PH brand watchlist, golden lookalike rule |
+| `ShareGateTest` (4) | consent, local threshold, domain+shape-only payload |
+| `RulesCiReplayTest` (3) | known-good never blocked, known-bad always blocked, label-boundary matching (EV-013 gate) |
 
 ## Merged work-stream verification (2026-12-07)
 
