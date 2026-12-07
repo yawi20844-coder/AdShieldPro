@@ -3,6 +3,7 @@ package com.adshield.pro.data.repository
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import com.adshield.pro.data.local.db.AppDailyStatEntity
 import com.adshield.pro.data.local.db.AdShieldDao
 import com.adshield.pro.data.local.db.CustomRuleEntity
 import com.adshield.pro.data.local.db.DailyStatEntity
@@ -93,6 +94,27 @@ class AdShieldRepository @Inject constructor(
 
     private val _vpnRuntimeState = MutableStateFlow(VpnRuntimeState())
     val vpnRuntimeState: StateFlow<VpnRuntimeState> = _vpnRuntimeState.asStateFlow()
+
+    /**
+     * Today's per-app tallies, read from the database.
+     *
+     * The previous source was the in-memory `_liveTopApps` map, which starts empty on every service
+     * restart. This reads what was actually persisted, so the ranking is stable across restarts.
+     */
+    suspend fun getTodayAppTallies(): List<com.adshield.pro.core.stats.AppBlockTally.Tally> =
+        withContext(Dispatchers.IO) {
+            val epochDay = System.currentTimeMillis() / MILLIS_PER_DAY
+            com.adshield.pro.core.stats.AppBlockTally.rank(
+                dao.getAppStatsForDay(epochDay).map {
+                    com.adshield.pro.core.stats.AppBlockTally.Tally(
+                        packageName = it.packageName,
+                        appName = it.appName,
+                        totalQueries = it.totalQueries,
+                        blockedQueries = it.blockedQueries
+                    )
+                }
+            )
+        }
 
     private val _liveTopApps = MutableStateFlow<Map<String, AppDnsActivity>>(emptyMap())
     val liveTopAppsFlow: Flow<List<AppDnsActivity>> = _liveTopApps.map { apps ->
@@ -272,6 +294,39 @@ class AdShieldRepository @Inject constructor(
             ))
         }
 
+        // 0. Persist the per-app tally, so "which app shows me ads" survives a service restart.
+        //    Only for attributed traffic: counting the "unattributed" bucket as an app would put a
+        //    fake entry at the top of the list whenever attribution failed.
+        val attributedPackage = appPackageName?.takeIf { it.isNotBlank() }
+        if (attributedPackage != null) {
+            val epochDayForApp = now / MILLIS_PER_DAY
+            statsMutex.withLock {
+                val existing = dao.getAppStat(attributedPackage, epochDayForApp)
+                val merged = com.adshield.pro.core.stats.AppBlockTally.merge(
+                    existing = existing?.let {
+                        com.adshield.pro.core.stats.AppBlockTally.Tally(
+                            packageName = it.packageName,
+                            appName = it.appName,
+                            totalQueries = it.totalQueries,
+                            blockedQueries = it.blockedQueries
+                        )
+                    },
+                    packageName = attributedPackage,
+                    appName = appName,
+                    blocked = isBlocked
+                )
+                dao.upsertAppDailyStat(
+                    AppDailyStatEntity(
+                        dateEpochDay = epochDayForApp,
+                        packageName = merged.packageName,
+                        appName = merged.appName,
+                        totalQueries = merged.totalQueries,
+                        blockedQueries = merged.blockedQueries
+                    )
+                )
+            }
+        }
+
         // 1. Update live session state
         _vpnRuntimeState.update { state ->
             val newTotal = state.sessionTotalQueries + 1
@@ -362,6 +417,9 @@ class AdShieldRepository @Inject constructor(
         val days = prefs.getSettingsSnapshot().logRetentionDays
         val cutoffMs = System.currentTimeMillis() - (days * MILLIS_PER_DAY)
         dao.pruneLogsOlderThan(cutoffMs)
+        // Per-app tallies follow the same retention window; keeping them forever would grow without
+        // bound and outlive the logs they explain.
+        dao.pruneAppStatsOlderThan(cutoffMs / MILLIS_PER_DAY)
     }
 
     // --- Protection Mode & Custom Rules Management (Zero VPN Restart Required) ---

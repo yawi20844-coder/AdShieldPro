@@ -16,6 +16,19 @@ interface AdShieldDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDnsLog(log: DnsLogEntity)
 
+    // --- Per-app daily tallies ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAppDailyStat(stat: AppDailyStatEntity)
+
+    @Query("SELECT * FROM app_daily_stats WHERE date_epoch_day = :epochDay")
+    suspend fun getAppStatsForDay(epochDay: Long): List<AppDailyStatEntity>
+
+    @Query("SELECT * FROM app_daily_stats WHERE package_name = :packageName AND date_epoch_day = :epochDay LIMIT 1")
+    suspend fun getAppStat(packageName: String, epochDay: Long): AppDailyStatEntity?
+
+    @Query("DELETE FROM app_daily_stats WHERE date_epoch_day < :cutoffEpochDay")
+    suspend fun pruneAppStatsOlderThan(cutoffEpochDay: Long)
+
     @Query("SELECT * FROM dns_logs ORDER BY timestamp_epoch_ms DESC LIMIT :limit")
     fun observeRecentLogs(limit: Int = 250): Flow<List<DnsLogEntity>>
 

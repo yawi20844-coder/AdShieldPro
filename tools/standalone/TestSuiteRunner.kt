@@ -26,7 +26,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.TunnelLoopGuardTest",
             "com.adshield.pro.core.UidAttributionCacheTest",
             "com.adshield.pro.core.RestorePlannerTest",
-            "com.adshield.pro.core.SettingsMemoTest"
+            "com.adshield.pro.core.SettingsMemoTest",
+            "com.adshield.pro.core.AppBlockTallyTest"
         )
     }
 
