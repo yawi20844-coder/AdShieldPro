@@ -1,3 +1,4 @@
+import kotlinx.serialization.Serializable
 package com.adshield.pro.domain.model
 
 data class DnsActivityRecord(
@@ -47,4 +48,31 @@ data class AppDnsActivity(
     val appName: String,
     val totalQueries: Long,
     val blockedQueries: Long
+)
+
+/**
+ * EV-009 update-drift state for one app (serialized into preferences, the same pattern
+ * as CleanHistoryRecord). `hosts` = endpoints seen from `appVersion`; when the version
+ * changes, the old pair slides into `previous*` and a watch starts for the new version.
+ */
+@Serializable
+data class UpdateDriftRecord(
+    val packageName: String,
+    val appName: String,
+    val appVersion: Long,
+    val hosts: List<String> = emptyList(),
+    val previousVersion: Long? = null,
+    val previousHosts: List<String> = emptyList(),
+    val watchStartedAtMs: Long? = null,
+    val updatedAtMs: Long = 0L
+)
+
+/** What a completed drift watch found — honest text, ready for a notification or panel. */
+@Serializable
+data class UpdateDriftNotice(
+    val packageName: String,
+    val appName: String,
+    val summary: String,
+    val newDomains: List<String> = emptyList(),
+    val detectedAtMs: Long = 0L
 )

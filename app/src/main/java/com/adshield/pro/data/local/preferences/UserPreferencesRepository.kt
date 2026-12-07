@@ -72,6 +72,7 @@ data class AppSettingsState(
     val lastSmartBoostEpochMs: Long = 0L,
     // --- EV-006 / EV-010: adaptive rules and honest coverage (default OFF for the
     // one that blocks anything; the others are visibility-only and default ON) ---
+    val updateDriftRecords: List<com.adshield.pro.domain.model.UpdateDriftRecord> = emptyList(),
     val adaptiveRulesEnabled: Boolean = false,
     val bypassVisibilityEnabled: Boolean = true
 )
@@ -118,6 +119,7 @@ class UserPreferencesRepository @Inject constructor(
         val BROWSER_JS_ENABLED = booleanPreferencesKey("browser_js_enabled")
         val CUSTOM_COSMETIC_SELECTORS = stringSetPreferencesKey("custom_cosmetic_selectors")
         val ADAPTIVE_RULES_ENABLED = booleanPreferencesKey("adaptive_rules_enabled")
+        val UPDATE_DRIFT_RECORDS = stringPreferencesKey("update_drift_records")
         val BYPASS_VISIBILITY_ENABLED = booleanPreferencesKey("bypass_visibility_enabled")
 
         // Optimizer & Smart Boost keys
@@ -199,6 +201,11 @@ class UserPreferencesRepository @Inject constructor(
             browserBlockThirdPartyCookies = prefs[Keys.BROWSER_BLOCK_3P_COOKIES] ?: true,
             browserJavaScriptEnabled = prefs[Keys.BROWSER_JS_ENABLED] ?: true,
             customCosmeticSelectors = prefs[Keys.CUSTOM_COSMETIC_SELECTORS] ?: emptySet(),
+            updateDriftRecords = runCatching {
+                json.decodeFromString<List<com.adshield.pro.domain.model.UpdateDriftRecord>>(
+                    prefs[Keys.UPDATE_DRIFT_RECORDS] ?: "[]"
+                )
+            }.getOrDefault(emptyList()),
             adaptiveRulesEnabled = prefs[Keys.ADAPTIVE_RULES_ENABLED] ?: false,
             bypassVisibilityEnabled = prefs[Keys.BYPASS_VISIBILITY_ENABLED] ?: true,
             smartAutoOptimizeEnabled = prefs[Keys.SMART_AUTO_OPTIMIZE] ?: true,
@@ -301,6 +308,105 @@ class UserPreferencesRepository @Inject constructor(
             )
         }.getOrNull()
         return com.adshield.pro.core.dns.BypassVisibility.parsePrivateDnsSetting(raw)
+    }
+
+    // ---------------------------------------------------------------- EV-009
+
+    /**
+     * Records one attributed endpoint for an app at its current version. Writes only on
+     * change (new host, or a version change that starts a drift watch), so the DNS path
+     * stays cheap. A version change is exactly the PACKAGE_REPLACED moment, so this
+     * detects updates from traffic alone — no broadcast receiver required.
+     */
+    suspend fun recordAppEndpoint(
+        packageName: String,
+        appName: String,
+        appVersionCode: Long,
+        host: String,
+        nowMs: Long
+    ) {
+        if (host.isBlank()) return
+        val current = settings.value.updateDriftRecords
+        val index = current.indexOfFirst { it.packageName == packageName }
+        val record = current.getOrNull(index)
+        val updated: com.adshield.pro.domain.model.UpdateDriftRecord
+        when {
+            record == null -> {
+                updated = com.adshield.pro.domain.model.UpdateDriftRecord(
+                    packageName = packageName,
+                    appName = appName,
+                    appVersion = appVersionCode,
+                    hosts = listOf(host),
+                    updatedAtMs = nowMs
+                )
+            }
+            record.appVersion == appVersionCode -> {
+                if (host in record.hosts || record.hosts.size >= DRIFT_MAX_HOSTS) return
+                updated = record.copy(
+                    hosts = (listOf(host) + record.hosts).take(DRIFT_MAX_HOSTS),
+                    updatedAtMs = nowMs
+                )
+            }
+            else -> {
+                // An app update: the old version's endpoints become the baseline and a
+                // watch starts for the new version. This is the drift-detection trigger.
+                updated = record.copy(
+                    appVersion = appVersionCode,
+                    hosts = listOf(host),
+                    previousVersion = record.appVersion,
+                    previousHosts = record.hosts,
+                    watchStartedAtMs = nowMs,
+                    updatedAtMs = nowMs
+                )
+            }
+        }
+        val next = if (index >= 0) current.toMutableList().also { it[index] = updated }
+        else (current + updated).take(DRIFT_MAX_APPS)
+        context.adShieldDataStore.edit { prefs -> prefs[Keys.UPDATE_DRIFT_RECORDS] = json.encodeToString(next) }
+    }
+
+    /**
+     * Completes any drift watch whose observation window is satisfied (enough distinct
+     * hosts from the new version, or the time cap hit). Empty baselines and shared-parent
+     * churn are suppressed inside UpdateDriftDetector — never reported as drift.
+     */
+    suspend fun runUpdateDriftCheck(nowMs: Long): List<com.adshield.pro.domain.model.UpdateDriftNotice> {
+        val current = settings.value.updateDriftRecords
+        val notices = mutableListOf<com.adshield.pro.domain.model.UpdateDriftNotice>()
+        var changed = false
+        val next = current.map { record ->
+            val startedAt = record.watchStartedAtMs ?: return@map record
+            val windowDone =
+                record.hosts.size >= DRIFT_MIN_WINDOW_HOSTS ||
+                    nowMs - startedAt >= DRIFT_MAX_WINDOW_MS
+            if (!windowDone || record.previousHosts.isEmpty()) return@map record
+            changed = true
+            val result = com.adshield.pro.core.stats.UpdateDriftDetector.detect(
+                baseline = record.previousHosts.toSet(),
+                observed = record.hosts.toSet()
+            )
+            if (result.hasDrift) {
+                notices += com.adshield.pro.domain.model.UpdateDriftNotice(
+                    packageName = record.packageName,
+                    appName = record.appName,
+                    summary = com.adshield.pro.core.stats.UpdateDriftDetector.describe(record.appName, result),
+                    newDomains = result.newDomains.toList(),
+                    detectedAtMs = nowMs
+                )
+            }
+            record.copy(previousVersion = null, previousHosts = emptyList(), watchStartedAtMs = null)
+        }
+        if (changed) {
+            context.adShieldDataStore.edit { prefs -> prefs[Keys.UPDATE_DRIFT_RECORDS] = json.encodeToString(next) }
+        }
+        return notices
+    }
+
+    private companion object DriftLimits {
+        const val DRIFT_MAX_HOSTS = 80
+        const val DRIFT_MAX_APPS = 60
+        const val DRIFT_MIN_WINDOW_HOSTS = 5
+        const val DRIFT_MAX_WINDOW_MS = 30 * 60 * 1000L
     }
 
     suspend fun setDetailedDnsLogging(enabled: Boolean) {

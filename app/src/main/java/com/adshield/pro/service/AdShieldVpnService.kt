@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -77,7 +78,21 @@ class AdShieldVpnService : VpnService() {
      * Bounded LRU of uid -> app. Replaces an unbounded ConcurrentHashMap that also cached transient
      * lookup failures forever. See UidAttributionCache for the reasoning.
      */
-    private val appAttributionByUid = UidAttributionCache(maxEntries = 512)
+    private var appAttributionByUid = UidAttributionCache(maxEntries = 512)
+
+    /**
+     * EV-009: cached versionCode per package (read on attribution only, never per packet).
+     * Cleared together with the attribution cache whenever any app is updated.
+     */
+    private val appVersionByPackage = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** EV-009: drop cached identity when any package changes on disk (update/replace). */
+    private val packageReplacedReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            appAttributionByUid = UidAttributionCache(maxEntries = 512)
+            appVersionByPackage.clear()
+        }
+    }
 
     @Volatile
     private var isPaused: Boolean = false
@@ -88,6 +103,12 @@ class AdShieldVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        runCatching {
+            registerReceiver(
+                packageReplacedReceiver,
+                IntentFilter(Intent.ACTION_PACKAGE_REPLACED).apply { addDataScheme("package") }
+            )
+        }
         upstreamDnsResolver.bindVpnSocketProtectors(
             protectTcp = { socket -> protect(socket) },
             protectUdp = { datagramSocket -> protect(datagramSocket) }
@@ -424,6 +445,17 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
+    private fun versionCodeFor(packageName: String): Long? {
+        appVersionByPackage[packageName]?.let { return it }
+        val version = runCatching {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode
+            else @Suppress("DEPRECATION") info.versionCode.toLong()
+        }.getOrNull() ?: return null
+        appVersionByPackage[packageName] = version
+        return version
+    }
+
     private fun resolveDnsOwner(
         protocol: Int,
         packet: IpPacketFraming.ParsedTransportPacket
@@ -479,6 +511,7 @@ class AdShieldVpnService : VpnService() {
                 fromCache = upstream.fromCache,
                 appPackageName = app?.packageName,
                 appName = app?.label,
+                appVersionCode = app?.packageName?.let { versionCodeFor(it) },
                 detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             return upstream.responseBytes
@@ -505,6 +538,7 @@ class AdShieldVpnService : VpnService() {
                 fromCache = false,
                 appPackageName = app?.packageName,
                 appName = app?.label,
+                appVersionCode = app?.packageName?.let { versionCodeFor(it) },
                 detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             maybeRefreshNotificationCounter()
@@ -545,6 +579,7 @@ class AdShieldVpnService : VpnService() {
                 fromCache = false,
                 appPackageName = app?.packageName,
                 appName = app?.label,
+                appVersionCode = app?.packageName?.let { versionCodeFor(it) },
                 detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             maybeRefreshNotificationCounter()
@@ -750,6 +785,7 @@ class AdShieldVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(packageReplacedReceiver) }
         networkCallback?.let { cb ->
             runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
         }

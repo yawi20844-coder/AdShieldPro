@@ -93,6 +93,23 @@ object ThreatEngine {
         val targetHost = input.rawUrl?.let { UrlInspector.parse(it).host }?.takeIf { it.isNotEmpty() } ?: host
         val lookalikes = TyposquatEngine.analyze(targetHost)
         evidence.addAll(TyposquatEngine.toEvidence(lookalikes, targetHost, input.nowMs))
+        // EV-011: the PH watchlist strengthens the verdict when the lure targets a brand
+        // that is actively abused in the Philippines (loaded boundary-safely, default set
+        // derived from UrlInspector.SENSITIVE_BRANDS).
+        val phWatchLead = PhilippineThreatPack.lookalikeLead(targetHost)
+        if (phWatchLead) {
+            evidence += EvidenceRecord(
+                kind = EvidenceKind.DERIVED,
+                source = EvidenceSource.BUNDLED_CURATED_FEED,
+                summary = "Lookalike of a Philippine-watchlist brand",
+                detail = "'$targetHost' resembles a brand on the Philippine watchlist " +
+                    "(derived from UrlInspector.SENSITIVE_BRANDS), a common local phishing target.",
+                polarity = EvidencePolarity.SUPPORTS,
+                weight = 0.7,
+                observedAtMs = input.nowMs,
+                subject = targetHost
+            )
+        }
 
         input.cname?.let { c ->
             if (c.leavesSite || c.vendor != null) {
@@ -121,7 +138,7 @@ object ThreatEngine {
 
         // Negative/corroboration evidence against over-claiming.
         val benignSignal = evidence.none { it.source == EvidenceSource.BUNDLED_CURATED_FEED } &&
-            lookalikes.isEmpty() && urlEvidence.all { it.weight < 0.4 } && input.cname == null &&
+            lookalikes.isEmpty() && !phWatchLead && urlEvidence.all { it.weight < 0.4 } && input.cname == null &&
             // A host with anomaly leads has an adverse signal by definition; telling the
             // operator "No adverse signal" next to a beacon lead is a flat contradiction.
             input.anomalyLeads.isEmpty()

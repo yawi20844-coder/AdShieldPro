@@ -135,7 +135,7 @@ needs its own approved design before any code.
 
 ## EV-009 — App-update tracker drift detection
 
-**Status: CORE IMPLEMENTED 2026-12-07** — `core/stats/UpdateDriftDetector.kt` + 4 tests (shared-parent suppression, empty-baseline rule, honest describe). PACKAGE_REPLACED wiring + notification pending.
+**Status: WIRED 2026-12-07** — `core/stats/UpdateDriftDetector.kt` + 4 tests (shared-parent suppression, empty-baseline rule, honest describe). **Live**: drift detected from traffic alone — every attributed endpoint is recorded per app version (DataStore records, bounded), a version change starts a watch, and completed watches feed EV-006 proposals (consent-gated) + the Settings panel. A `PACKAGE_REPLACED` receiver invalidates the attribution cache so version reads are fresh after updates.
 1. **Problem:** an app update can silently add new tracker endpoints and nobody notices.
 2. **Evidence:** UidAttributionCache first-seen tracking; `ACTION_PACKAGE_REPLACED` is a normal broadcast.
 3. **Explanation:** compare an app's observed endpoint set across its versions; domains newly seen after an update are "drift leads" (evidence only — they can feed EV-006 proposals with consent, never auto-block).
@@ -173,7 +173,7 @@ needs its own approved design before any code.
 
 ## EV-011 — Philippine threat pack
 
-**Status: CORE IMPLEMENTED 2026-12-07** — `core/intel/ThreatPack.kt` (boundary-safe loader + PH brand watchlist derived from `SENSITIVE_BRANDS` + golden lookalike rule) + 4 tests. Ad-network domain entries deliberately ship via EV-007 deltas after curation review — none are fabricated here.
+**Status: WIRED 2026-12-07** — `core/intel/ThreatPack.kt` (boundary-safe loader + PH brand watchlist derived from `SENSITIVE_BRANDS` + golden lookalike rule) + 4 tests. **Live**: `PhilippineThreatPack.lookalikeLead` runs inside `ThreatEngine`'s lookalike analysis (extra evidence + blocks the benign classification). Ad-network domain entries deliberately ship via EV-007 deltas after curation review — none are fabricated here.
 1. **Problem:** generic global lists under-detect local PH ad networks and PH-brand phishing.
 2. **Evidence:** `UrlInspector.SENSITIVE_BRANDS` is already PH-weighted (gcash, maya/paymaya, bpi, bdo, unionbank, landbank, metrobank, securitybank, chinabank, rcbc, …).
 3. **Explanation:** a curated local pack (PH ad-network tracker domains + active PH-brand phishing domains) compounds with the existing brand-lookalike heuristics — same tooling, better priors.

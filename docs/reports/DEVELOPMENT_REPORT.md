@@ -377,3 +377,17 @@ All eight cores are platform-free, tested, and green in the standalone suite
 **Design decisions worth keeping:** the learned layer can never block without explicit per-rule consent AND the master switch; an explicit user allowlist wins over any learned rule; the app-blocking UI (EV-007) waits for an OS filter-policy design instead of shipping a lying toggle.
 
 **Next:** app-kill-switch design (Android filter policy), update stability auto-off (EV-009), PACKAGE_REPLACED receiver, and the federation share flow (needs a server design).
+
+---
+
+## Report #6 — Update-drift (EV-009), PH watchlist in the engine (EV-011), new release key
+
+**Date:** 2026-12-07
+
+**Signing:** the original v2.2.6 keystore was confirmed unrecoverable; a NEW RSA-2048 release key was generated (`signing/adshield-release.jks`, alias `adshield`, recipe in `signing/credentials.txt` — gitignored as before). Consequence to state plainly in the next release notes: APKs signed with the new key cannot update the v2.2.6 install in place; users uninstall/reinstall once. If the original keystore is ever found, swap it back and the caveat disappears.
+
+**EV-009 update drift — now working without a schema migration:** every attributed DNS endpoint is recorded per app version in preferences (bounded: 80 hosts/app, 60 apps — the repo's own CleanHistoryRecord pattern, zero Room migration risk). A version change in traffic IS the update moment: the old version's endpoints become the baseline and a watch starts for the new version. Completed watches run `UpdateDriftDetector` (empty baselines and shared-parent churn are never drift), surface an honest line in the Settings panel, and feed EV-006 proposals when adaptive rules are on — evidence only, consent still required, nothing auto-blocks. A `PACKAGE_REPLACED` receiver invalidates the attribution/version caches so updates are noticed immediately.
+
+**EV-011 PH threat pack — wired:** `PhilippineThreatPack.lookalikeLead` now runs inside `ThreatEngine`'s lookalike analysis: a lookalike of a Philippine-watchlist brand adds curated evidence (weight 0.7) and cannot slip through the benign classification. Suite stays **372/0** (all goldens held).
+
+**Design decisions:** drift detection rides on observed traffic rather than broadcasts alone (works even if the VPN was off during the update); baselines live in preferences, not Room (the verifier protects real migrations — there is deliberately no blind hand-written one); drift never disables anything automatically.

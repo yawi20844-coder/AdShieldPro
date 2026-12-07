@@ -83,7 +83,8 @@ fun SettingsScreen(
     onToggleAdaptiveRules: (Boolean) -> Unit = {},
     onToggleBypassVisibility: (Boolean) -> Unit = {},
     onAdaptiveConsent: (String, Boolean) -> Unit = { _, _ -> },
-    onAdaptiveBreakage: (String) -> Unit = {}
+    onAdaptiveBreakage: (String) -> Unit = {},
+    updateDriftNotices: List<com.adshield.pro.domain.model.UpdateDriftNotice> = emptyList()
 ) {
     if (showAboutScreen) {
         AboutScreen(onBack = onCloseAbout)
@@ -582,6 +583,20 @@ fun SettingsScreen(
                                     Text("Report it broke something")
                                 }
                             }
+                        }
+                    }
+
+                    if (updateDriftNotices.isNotEmpty()) {
+                        Text(
+                            text = "App updates that changed behaviour",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        updateDriftNotices.take(3).forEach { notice ->
+                            Text(
+                                text = notice.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 

@@ -147,6 +147,12 @@ class AdShieldViewModel @Inject constructor(
     val appPrivacySummaries: StateFlow<List<com.adshield.pro.core.stats.AppSummary>> =
         _appPrivacySummaries.asStateFlow()
 
+    /** EV-009: completed drift watches ("this app update changed what it talks to"). */
+    private val _updateDriftNotices =
+        MutableStateFlow<List<com.adshield.pro.domain.model.UpdateDriftNotice>>(emptyList())
+    val updateDriftNotices: StateFlow<List<com.adshield.pro.domain.model.UpdateDriftNotice>> =
+        _updateDriftNotices.asStateFlow()
+
     /** EV-010: the honest coverage line — never claims to filter the whole device. */
     private val _bypassStatus = MutableStateFlow<String>("")
     val bypassStatus: StateFlow<String> = _bypassStatus.asStateFlow()
@@ -396,6 +402,26 @@ class AdShieldViewModel @Inject constructor(
 
             // 2. Surface the compiled trust table's own safety audit if it ever disagrees.
             val auditViolations = TrustCompiler.audit(trustStates.values, now)
+
+            // EV-009: complete any satisfied drift watches. Findings are evidence only —
+            // they feed adaptive proposals (which still require consent) and surface in
+            // the panel; nothing is auto-blocked and nothing is auto-disabled.
+            val driftNotices = preferencesRepository.runUpdateDriftCheck(now)
+            if (driftNotices.isNotEmpty()) {
+                _updateDriftNotices.value = (driftNotices + _updateDriftNotices.value).take(10)
+                if (settingsState.value.adaptiveRulesEnabled) {
+                    for (notice in driftNotices) {
+                        for (lead in notice.newDomains) {
+                            adaptiveRulesCoordinator.proposeFromEvidence(
+                                vendor = "Update drift (${notice.appName})",
+                                domain = lead,
+                                provenance = "EV-009 update drift: ${notice.summary}",
+                                nowMs = now
+                            )
+                        }
+                    }
+                }
+            }
 
             // EV-008: per-app privacy summary over the bounded in-memory window.
             _appPrivacySummaries.value = com.adshield.pro.core.stats.AppPrivacySummary.summarize(

@@ -291,6 +291,8 @@ class AdShieldRepository @Inject constructor(
         fromCache: Boolean,
         appPackageName: String? = null,
         appName: String? = null,
+        /** Version of the attributing app — EV-009 drift detection from traffic. */
+        appVersionCode: Long? = null,
         /** Snapshot already in hand at the call site; null falls back to reading preferences. */
         detailedLoggingEnabled: Boolean? = null
     ) {
@@ -318,6 +320,19 @@ class AdShieldRepository @Inject constructor(
                 )
             )
             while (perAppDomainRows.size > 4000) perAppDomainRows.removeFirst()
+        }
+
+        // EV-009: attribute this endpoint to the app's current version. A version change
+        // starts a drift watch (writes happen only on change, so this stays cheap).
+        val attributedPackage = appPackageName?.takeIf { it.isNotBlank() }
+        if (attributedPackage != null && appVersionCode != null) {
+            prefs.recordAppEndpoint(
+                packageName = attributedPackage,
+                appName = appName?.takeIf { it.isNotBlank() } ?: "Unattributed",
+                appVersionCode = appVersionCode,
+                host = domain,
+                nowMs = System.currentTimeMillis()
+            )
         }
 
         // 1. Update live session state
