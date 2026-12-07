@@ -17,6 +17,7 @@ import com.adshield.pro.domain.model.BatteryThermalSnapshot
 import com.adshield.pro.domain.model.CustomRule
 import com.adshield.pro.domain.model.DeviceHealthAssessment
 import com.adshield.pro.domain.model.DnsActivityRecord
+import com.adshield.pro.domain.model.DnsProviderPreset
 import com.adshield.pro.domain.model.DnsResolverConfig
 import com.adshield.pro.domain.model.DomainBlockCount
 import com.adshield.pro.domain.model.FilterEvaluationResult
@@ -734,7 +735,8 @@ class AdShieldViewModel @Inject constructor(
         val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
             action = AdShieldVpnService.ACTION_RESUME_VPN
         }
-        appContext.startService(intent)
+        // Resume may need to start the tunnel, so it must use the foreground-service path.
+        ContextCompat.startForegroundService(appContext, intent)
     }
 
     // --- Protection Modes ---
@@ -749,7 +751,12 @@ class AdShieldViewModel @Inject constructor(
 
     // --- DNS Resolver Settings ---
 
-    fun updateDnsResolverConfig(config: DnsResolverConfig) {
+    fun updateDnsResolverConfig(rawConfig: DnsResolverConfig) {
+        val config = if (rawConfig.preset == DnsProviderPreset.CUSTOM) {
+            validateCustomResolver(rawConfig) ?: return
+        } else {
+            rawConfig
+        }
         viewModelScope.launch {
             val prevIpv6 = settingsState.value.resolverConfig.enableIpv6
             preferencesRepository.updateResolverConfig(config)
@@ -760,6 +767,43 @@ class AdShieldViewModel @Inject constructor(
             }
             showFeedback("DNS Resolver updated to ${config.preset.displayName} (${config.protocol.label})")
         }
+    }
+
+    /** Trims and validates custom resolver fields. Returns null (and shows feedback) when any field is invalid. */
+    private fun validateCustomResolver(raw: DnsResolverConfig): DnsResolverConfig? {
+        val doh = raw.customDohUrl.trim()
+        val dohValid = doh.startsWith("https://", ignoreCase = true) &&
+            !runCatching { java.net.URI(doh).host }.getOrNull().isNullOrBlank()
+        if (!dohValid) {
+            showFeedback("Custom DoH endpoint must be a valid https:// URL. Settings were not saved.")
+            return null
+        }
+        val dot = raw.customDotHost.trim()
+        if (!DNS_HOSTNAME_REGEX.matches(dot)) {
+            showFeedback("Custom DoT hostname is not a valid host name. Settings were not saved.")
+            return null
+        }
+        val primary = raw.customPrimaryIpv4.trim()
+        if (!isValidIpv4(primary)) {
+            showFeedback("Custom primary IPv4 address is not valid. Settings were not saved.")
+            return null
+        }
+        val secondary = raw.customSecondaryIpv4.trim()
+        if (secondary.isNotEmpty() && !isValidIpv4(secondary)) {
+            showFeedback("Custom secondary IPv4 address is not valid. Settings were not saved.")
+            return null
+        }
+        return raw.copy(
+            customDohUrl = doh,
+            customDotHost = dot,
+            customPrimaryIpv4 = primary,
+            customSecondaryIpv4 = secondary
+        )
+    }
+
+    private fun isValidIpv4(value: String): Boolean {
+        val match = IPV4_REGEX.matchEntire(value) ?: return false
+        return match.groupValues.drop(1).all { it.toIntOrNull()?.let { n -> n in 0..255 } == true }
     }
 
     // --- Filter List Updates & Sources ---
@@ -1052,3 +1096,7 @@ class AdShieldViewModel @Inject constructor(
         }
     }
 }
+
+private val IPV4_REGEX = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
+private val DNS_HOSTNAME_REGEX =
+    Regex("""[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*""")

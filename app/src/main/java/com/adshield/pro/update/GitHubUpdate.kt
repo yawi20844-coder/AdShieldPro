@@ -24,26 +24,46 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class GitHubRelease(val tag: String, val name: String, val code: Int, val apk: String, val sha256: String?, val notes: String)
 
+/** Shared HTTP client for update checks and APK downloads: one connection pool, bounded timeouts. */
+internal val updateHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+}
+
 object GitHubReleaseClient {
     private const val API_BASE = "https://api.github.com/repos/"
+    private const val MAX_TAG_LENGTH = 32
+    private val REPOSITORY_REGEX = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+    private val SEMVER_TAG_REGEX = Regex("""^v?(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
+
+    /**
+     * Returns the latest usable release, or null when there is nothing to offer (no release, or a tag that is
+     * not MAJOR.MINOR.PATCH). Throws IOException on transport or server errors so callers can retry those.
+     */
+    @Throws(IOException::class)
     fun latest(): GitHubRelease? {
         val repository = BuildConfig.GITHUB_UPDATE_REPOSITORY.trim()
-        if (!repository.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) return null
+        if (!repository.matches(REPOSITORY_REGEX)) return null
         val endpoint = API_BASE + repository + "/releases/latest"
         val request = Request.Builder().url(endpoint)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "AdShieldPro-Android-Updater").get().build()
-        OkHttpClient().newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val json = JSONObject(response.body?.string() ?: return null)
+        updateHttpClient.newCall(request).execute().use { response ->
+            if (response.code == 404) return null // repository has no published release
+            if (!response.isSuccessful) throw IOException("GitHub returned HTTP " + response.code)
+            val json = JSONObject(response.body?.string() ?: throw IOException("Empty GitHub response"))
             val tag = json.optString("tag_name").trim()
-            val match = Regex("""v?(\d+)\.(\d+)\.(\d+)""").find(tag) ?: return null
+            if (tag.length > MAX_TAG_LENGTH) return null
+            val match = SEMVER_TAG_REGEX.matchEntire(tag) ?: return null
             val major = match.groupValues[1].toIntOrNull() ?: return null
             val minor = match.groupValues[2].toIntOrNull() ?: return null
             val patch = match.groupValues[3].toIntOrNull() ?: return null
@@ -73,7 +93,8 @@ class GitHubUpdateWorker @AssistedInject constructor(
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            val release = GitHubReleaseClient.latest() ?: return@withContext Result.retry()
+            // null means there is nothing usable to offer; retrying would not change that.
+            val release = GitHubReleaseClient.latest() ?: return@withContext Result.success()
             if (release.code <= BuildConfig.VERSION_CODE) return@withContext Result.success()
             if (Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -124,7 +145,7 @@ class GitHubUpdateWorker @AssistedInject constructor(
 object GitHubApkDownload {
     suspend fun get(context: Context, release: GitHubRelease): File = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(release.apk).header("User-Agent", "AdShieldPro-Android-Updater").get().build()
-        OkHttpClient().newCall(request).execute().use { response ->
+        updateHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw java.io.IOException("Download failed (HTTP " + response.code + ").")
             val body = response.body ?: throw java.io.IOException("APK download was empty.")
             val limit = 250L * 1024L * 1024L

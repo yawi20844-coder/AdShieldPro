@@ -313,6 +313,97 @@ class AdShieldEngineTestSuite {
     }
 
     @Test
+    fun regression_browserThirdPartyCheckRespectsLabelBoundaries() {
+        val engine = FilterRuleEngine()
+        val blocker = BrowserContentBlocker(engine)
+
+        // "notexample.com" is NOT a subdomain of "example.com", so the path heuristic must treat it as third-party.
+        val thirdParty = blocker.evaluateRequest(
+            requestUrl = "https://notexample.com/pagead/js/ad.js",
+            pageHost = "example.com",
+            allowlistedSites = emptySet()
+        )
+        assertTrue(thirdParty.shouldBlock)
+
+        // A real subdomain of the page host is first-party and must not be path-blocked.
+        val firstParty = blocker.evaluateRequest(
+            requestUrl = "https://cdn.example.com/pagead/js/ad.js",
+            pageHost = "example.com",
+            allowlistedSites = emptySet()
+        )
+        assertFalse(firstParty.shouldBlock)
+    }
+
+    @Test
+    fun regression_cosmeticScriptRejectsUnsafeSelectorsAndEscapesTemplateLiteral() {
+        val blocker = BrowserContentBlocker(FilterRuleEngine())
+
+        val script = blocker.buildCosmeticFilterScript(
+            pageHost = "news.example.com",
+            allowlistedSites = emptySet(),
+            customSelectors = setOf(".safe-slot", ".x{}body{display:none}", "\${alert(1)}", ".a;b")
+        )
+        assertNotNull(script)
+        assertTrue(script!!.contains(".safe-slot"))
+        // Selectors that could break out of the CSS block or the JS template literal are dropped.
+        assertFalse(script.contains(".x{"))
+        assertFalse(script.contains("alert(1)"))
+        assertFalse(script.contains(".a;b"))
+        // No raw, un-escaped template interpolation may survive into the generated script.
+        assertFalse(script.contains("\${"))
+    }
+
+    @Test
+    fun regression_exactRulesSurviveExportImportSyntax() {
+        val engine = FilterRuleEngine()
+
+        val exact = engine.validateAndParseRuleInput("|ads.example.com|").getOrThrow()
+        assertEquals(RuleMatchType.EXACT, exact.matchType)
+        assertEquals("ads.example.com", exact.normalizedPattern)
+
+        val exactAllow = engine.validateAndParseRuleInput("@@|safe.example.com|").getOrThrow()
+        assertEquals(RuleType.ALLOW, exactAllow.ruleType)
+        assertEquals(RuleMatchType.EXACT, exactAllow.matchType)
+
+        // Adblock-style inputs keep their existing meaning.
+        val subdomain = engine.validateAndParseRuleInput("||ads.example.com^").getOrThrow()
+        assertEquals(RuleMatchType.SUBDOMAIN, subdomain.matchType)
+    }
+
+    @Test
+    fun regression_maxLengthDomainAcceptedInsideAdblockWrapper() {
+        val engine = FilterRuleEngine()
+        // 253-character domain (the DNS maximum). With the @@ and ||...^ wrapper the raw input is longer than 253.
+        val domain = listOf("a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61)).joinToString(".")
+        assertEquals(253, domain.length)
+
+        val rule = engine.validateAndParseRuleInput("@@||$domain^").getOrThrow()
+        assertEquals(domain, rule.normalizedPattern)
+        assertEquals(RuleType.ALLOW, rule.ruleType)
+
+        // A domain longer than 253 characters is still rejected after normalization.
+        val tooLong = domain + ".e"
+        assertTrue(engine.validateAndParseRuleInput(tooLong).isFailure)
+    }
+
+    @Test
+    fun regression_controlDPresetsAreEncryptedEndpoints() {
+        val ads = com.adshield.pro.domain.model.DnsResolverConfig(
+            preset = com.adshield.pro.domain.model.DnsProviderPreset.CONTROLD_ADS,
+            protocol = com.adshield.pro.domain.model.DnsProtocol.DOH
+        )
+        assertEquals("https://freedns.controld.com/p2", ads.activeDohUrl)
+        assertEquals("p2.freedns.controld.com", ads.activeDotHost)
+        assertEquals(853, ads.preset.dotPort)
+
+        val unfiltered = com.adshield.pro.domain.model.DnsResolverConfig(
+            preset = com.adshield.pro.domain.model.DnsProviderPreset.CONTROLD_UNFILTERED
+        )
+        assertTrue(unfiltered.activeDohUrl.startsWith("https://"))
+        assertEquals("76.76.2.0", unfiltered.activePrimaryIpv4)
+    }
+
+    @Test
     fun testDatabaseMigrationVersion() {
         assertEquals(1, AdShieldDatabase.MIGRATION_1_2.startVersion)
         assertEquals(2, AdShieldDatabase.MIGRATION_1_2.endVersion)

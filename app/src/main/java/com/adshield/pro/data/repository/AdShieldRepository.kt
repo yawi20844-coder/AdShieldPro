@@ -532,33 +532,52 @@ class AdShieldRepository @Inject constructor(
             appendLine("# AdShield Pro v2.0 Custom Rules Export")
             appendLine("# Exported at: ${Date()}")
             for (r in rules) {
-                val prefix = if (r.ruleType == RuleType.ALLOW.name) "@@||" else "||"
-                val suffix = if (r.matchType == RuleMatchType.SUBDOMAIN.name) "^" else ""
+                val allowPrefix = if (r.ruleType == RuleType.ALLOW.name) "@@" else ""
+                // Each match type needs its own syntax, otherwise re-importing widens or narrows the rule:
+                // EXACT -> |domain|, SUBDOMAIN -> ||domain^, WILDCARD -> ||pattern
+                val line = when (r.matchType) {
+                    RuleMatchType.EXACT.name -> "|${r.normalizedPattern}|"
+                    RuleMatchType.SUBDOMAIN.name -> "||${r.normalizedPattern}^"
+                    else -> "||${r.normalizedPattern}"
+                }
                 if (r.comment.isNotBlank()) {
                     appendLine("# ${r.comment}")
                 }
-                appendLine("$prefix${r.normalizedPattern}$suffix")
+                // Disabled state is not part of the rule syntax, so it is recorded on a marker line before the rule.
+                if (!r.isEnabled) appendLine(RULE_DISABLED_MARKER)
+                appendLine("$allowPrefix$line")
             }
         }
     }
 
+    /**
+     * Imports rule lines and returns how many new rules were added. Rules that already exist (same pattern, type,
+     * and match type) are skipped, so importing the same export twice does not duplicate rules.
+     */
     suspend fun importRulesFromText(content: String): Int = withContext(Dispatchers.IO) {
-        var imported = 0
+        val seen = dao.getAllCustomRulesNow().mapTo(HashSet()) { ruleKey(it) }
         val toInsert = ArrayList<CustomRuleEntity>()
+        var nextRuleDisabled = false
         content.lineSequence().forEach { line ->
             val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) return@forEach
-            val parsed = filterEngine.validateAndParseRuleInput(trimmed).getOrNull()
-            if (parsed != null) {
-                toInsert.add(parsed.toEntity())
-                imported++
+            if (trimmed.startsWith("#")) {
+                if (trimmed == RULE_DISABLED_MARKER) nextRuleDisabled = true
+                return@forEach
+            }
+            if (trimmed.isEmpty() || trimmed.startsWith("!")) return@forEach
+            val entity = filterEngine.validateAndParseRuleInput(trimmed).getOrNull()?.let { parsed ->
+                parsed.copy(isEnabled = !nextRuleDisabled).toEntity()
+            }
+            nextRuleDisabled = false
+            if (entity != null && seen.add(ruleKey(entity))) {
+                toInsert.add(entity)
             }
         }
         if (toInsert.isNotEmpty()) {
             dao.insertCustomRules(toInsert)
             syncCustomRulesToEngine()
         }
-        imported
+        toInsert.size
     }
 
     private suspend fun syncCustomRulesToEngine() {
@@ -641,7 +660,7 @@ class AdShieldRepository @Inject constructor(
                     val assetContent = readBundledDefaultBlocklist()
                     val parsed = filterEngine.parseFilterListContent(
                         assetContent,
-                        RuleCategory.valueOf(source.category),
+                        runCatching { RuleCategory.valueOf(source.category) }.getOrDefault(RuleCategory.ADS),
                         source.name
                     ).getOrNull()
                     if (parsed != null) {
@@ -676,10 +695,26 @@ class AdShieldRepository @Inject constructor(
                         if (!resp.isSuccessful) {
                             throw IllegalStateException("HTTP ${resp.code}")
                         }
-                        val bodyStr = resp.body?.string() ?: throw IllegalStateException("Empty response")
-                        if (bodyStr.length > 15_000_000) {
+                        val body = resp.body ?: throw IllegalStateException("Empty response")
+                        val maxBytes = 15L * 1000L * 1000L
+                        if (body.contentLength() > maxBytes) {
                             throw IllegalStateException("Filter list exceeds safe memory limit (15 MB)")
                         }
+                        // Enforce the limit while streaming so an unbounded response cannot exhaust memory.
+                        val rawBytes = body.byteStream().use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                if (out.size() + read > maxBytes) {
+                                    throw IllegalStateException("Filter list exceeds safe memory limit (15 MB)")
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                            out.toByteArray()
+                        }
+                        val bodyStr = String(rawBytes, Charsets.UTF_8)
                         val category = runCatching { RuleCategory.valueOf(source.category) }
                             .getOrDefault(RuleCategory.ADS)
                         val parsed = filterEngine.parseFilterListContent(bodyStr, category, source.name)
@@ -913,8 +948,7 @@ class AdShieldRepository @Inject constructor(
                 ).getOrNull()?.copy(isEnabled = rule.isEnabled)?.toEntity()
             }
 
-            dao.clearAllCustomRules()
-            dao.insertCustomRules(validEntities)
+            dao.replaceAllCustomRules(validEntities)
             syncCustomRulesToEngine()
 
             // Replace, not merge: the restored state must be the file's state.
@@ -1148,3 +1182,8 @@ class AdShieldRepository @Inject constructor(
         )
     }
 }
+
+private const val RULE_DISABLED_MARKER = "# @disabled"
+
+private fun ruleKey(rule: CustomRuleEntity): String =
+    "${rule.normalizedPattern}:${rule.ruleType}:${rule.matchType}"

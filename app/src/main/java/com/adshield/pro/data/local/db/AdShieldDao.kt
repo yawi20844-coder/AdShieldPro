@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.adshield.pro.domain.model.DomainBlockCount
 import com.adshield.pro.domain.model.SourceEffectiveness
@@ -40,7 +41,7 @@ interface AdShieldDao {
 
     @Query(
         """
-        SELECT domain, category, COUNT(*) AS count 
+        SELECT domain, MAX(category) AS category, COUNT(*) AS count 
         FROM dns_logs 
         WHERE is_blocked = 1 
         GROUP BY domain 
@@ -113,6 +114,13 @@ interface AdShieldDao {
 
     @Query("DELETE FROM custom_rules")
     suspend fun clearAllCustomRules()
+
+    /** Replaces every custom rule in one transaction, so a failed insert cannot leave the rule set empty. */
+    @Transaction
+    suspend fun replaceAllCustomRules(rules: List<CustomRuleEntity>) {
+        clearAllCustomRules()
+        insertCustomRules(rules)
+    }
 
     // --- Filter List Sources ---
     @Query("SELECT * FROM filter_sources ORDER BY is_built_in DESC, name ASC")

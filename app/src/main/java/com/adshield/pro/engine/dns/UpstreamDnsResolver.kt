@@ -4,6 +4,8 @@ import android.util.LruCache
 import com.adshield.pro.domain.model.DnsProtocol
 import com.adshield.pro.domain.model.DnsProviderPreset
 import com.adshield.pro.domain.model.DnsResolverConfig
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
@@ -18,6 +20,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,7 +37,11 @@ import javax.net.ssl.SSLSocketFactory
  * - Thread-safe TTL-aware LRU DNS cache
  */
 @Singleton
-class UpstreamDnsResolver @Inject constructor() {
+class UpstreamDnsResolver @Inject constructor(
+    @ApplicationContext private val appContext: Context
+) {
+
+    private val cronetDoh: CronetDohClient by lazy { CronetDohClient(appContext) }
 
     data class UpstreamResult(
         val responseBytes: ByteArray,
@@ -189,6 +196,7 @@ class UpstreamDnsResolver @Inject constructor() {
                 "dns.quad9.net" -> listOf("9.9.9.9", "149.112.112.112")
                 "unfiltered.adguard-dns.com", "dns.adguard-dns.com" -> listOf("94.140.14.140", "94.140.14.141")
                 "dns.google" -> listOf("8.8.8.8", "8.8.4.4")
+                "freedns.controld.com" -> listOf("76.76.2.11", "76.76.10.11")
                 else -> emptyList()
             }
             if (presetIps.isNotEmpty()) {
@@ -219,7 +227,9 @@ class UpstreamDnsResolver @Inject constructor() {
         config: DnsResolverConfig
     ): UpstreamResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        val cacheKey = query.cacheKey
+        // Include the resolver identity so answers from one provider/protocol are never served after switching.
+        val cacheKey = "${config.protocol.name}|${config.activeDohUrl}|${config.activeDotHost}|" +
+            "${config.activePrimaryIpv4}|${query.cacheKey}"
 
         // 1. Check LRU TTL Cache
         val cached = synchronized(dnsCache) { dnsCache.get(cacheKey) }
@@ -265,24 +275,21 @@ class UpstreamDnsResolver @Inject constructor() {
         } else plainWireQuery
         var caseMismatch = false
 
-        // 2. Use only the protocol selected by the user. Encrypted DNS must never silently
-        // downgrade to plaintext UDP/TCP when its upstream is unavailable.
+        // 2. Encrypted protocols may fail over to the next encrypted protocol on the same provider.
+        // Every step stays encrypted, so failover never downgrades to plaintext. UDP/TCP is only used
+        // when the user selects it explicitly. The case-randomised, EDNS0-extended wire query is sent
+        // on every attempt, so anti-spoofing and large-answer support apply to failover attempts too.
         val (responseBytes, protocolUsed) = when (config.protocol) {
-            DnsProtocol.DOH -> {
-                val dohRes = runCatching { queryDoh(wireQuery, config.activeDohUrl) }.getOrNull()
-                if (dohRes != null) {
-                    dohRes to "DoH (${config.preset.displayName})"
-                } else {
-                    DnsPacketCodec.buildServFailResponse(query) to "SERVFAIL (DoH unavailable)"
+            DnsProtocol.DOH, DnsProtocol.DOH3, DnsProtocol.DOT -> {
+                val chain = encryptedFailoverChain(config.protocol)
+                var outcome: Pair<ByteArray, String>? = null
+                for ((index, protocol) in chain.withIndex()) {
+                    val attempt = tryEncryptedProtocol(protocol, config, wireQuery) ?: continue
+                    outcome = if (index == 0) attempt else attempt.first to "${attempt.second} (failover)"
+                    break
                 }
-            }
-            DnsProtocol.DOT -> {
-                val dotRes = runCatching { queryDot(wireQuery, config) }.getOrNull()
-                if (dotRes != null) {
-                    dotRes to "DoT (${config.activeDotHost})"
-                } else {
-                    DnsPacketCodec.buildServFailResponse(query) to "SERVFAIL (DoT unavailable)"
-                }
+                outcome ?: (DnsPacketCodec.buildServFailResponse(query) to
+                    "SERVFAIL (${shortProtocolName(config.protocol)} unavailable)")
             }
             DnsProtocol.UDP_TCP -> {
                 val udpRes = runCatching { queryUdpOrTcp(query, config, wireQuery) }.getOrNull()
@@ -454,6 +461,39 @@ class UpstreamDnsResolver @Inject constructor() {
         )
     }
 
+    private fun encryptedFailoverChain(protocol: DnsProtocol): List<DnsProtocol> = when (protocol) {
+        DnsProtocol.DOH3 -> listOf(DnsProtocol.DOH3, DnsProtocol.DOH, DnsProtocol.DOT)
+        DnsProtocol.DOH -> listOf(DnsProtocol.DOH, DnsProtocol.DOT)
+        DnsProtocol.DOT -> listOf(DnsProtocol.DOT, DnsProtocol.DOH)
+        DnsProtocol.UDP_TCP -> emptyList()
+    }
+
+    private fun shortProtocolName(protocol: DnsProtocol): String = when (protocol) {
+        DnsProtocol.DOH -> "DoH"
+        DnsProtocol.DOH3 -> "DoH3"
+        DnsProtocol.DOT -> "DoT"
+        DnsProtocol.UDP_TCP -> "UDP/TCP"
+    }
+
+    /**
+     * Runs one encrypted attempt on [wireQuery]; returns null on failure so the caller can fail over.
+     * The caller passes the case-randomised, EDNS0-extended bytes, so a failover attempt is defended
+     * exactly like the first attempt rather than silently reverting to the raw client payload.
+     */
+    private fun tryEncryptedProtocol(
+        protocol: DnsProtocol,
+        config: DnsResolverConfig,
+        wireQuery: ByteArray
+    ): Pair<ByteArray, String>? = when (protocol) {
+        DnsProtocol.DOH -> runCatching { queryDoh(wireQuery, config.activeDohUrl) }.getOrNull()
+            ?.let { it to "DoH (${config.preset.displayName})" }
+        DnsProtocol.DOH3 -> runCatching { cronetDoh.query(wireQuery, config.activeDohUrl) }.getOrNull()
+            ?.let { it to "DoH3 (${config.preset.displayName})" }
+        DnsProtocol.DOT -> runCatching { queryDot(wireQuery, config) }.getOrNull()
+            ?.let { it to "DoT (${config.activeDotHost})" }
+        DnsProtocol.UDP_TCP -> null
+    }
+
     /**
      * Sends [wireQuery] over exactly the transport the user selected.
      *
@@ -467,6 +507,7 @@ class UpstreamDnsResolver @Inject constructor() {
         wireQuery: ByteArray
     ): ByteArray = when (config.protocol) {
         DnsProtocol.DOH -> queryDoh(wireQuery, config.activeDohUrl)
+        DnsProtocol.DOH3 -> cronetDoh.query(wireQuery, config.activeDohUrl)
         DnsProtocol.DOT -> queryDot(wireQuery, config)
         DnsProtocol.UDP_TCP -> queryUdpOrTcp(query, config, wireQuery)
     }
@@ -475,6 +516,8 @@ class UpstreamDnsResolver @Inject constructor() {
      * Executes an RFC 8484 DNS-over-HTTPS wireformat POST query.
      */
     fun queryDoh(rawDnsQuery: ByteArray, dohUrl: String): ByteArray {
+        // Encrypted DNS must never fall back to a cleartext HTTP endpoint.
+        require(dohUrl.startsWith("https://", ignoreCase = true)) { "DoH endpoint must use https://" }
         val requestBody = rawDnsQuery.toRequestBody(DNS_MESSAGE_MEDIA_TYPE)
         val request = Request.Builder()
             .url(dohUrl)
@@ -500,14 +543,20 @@ class UpstreamDnsResolver @Inject constructor() {
      */
     fun queryDot(rawDnsQuery: ByteArray, config: DnsResolverConfig): ByteArray {
         val rawSocket = Socket()
-        currentProtector?.invoke(rawSocket)
-        val targetIp = resolveLiteralOrThrow(config.activePrimaryIpv4)
-        rawSocket.connect(InetSocketAddress(targetIp, config.preset.dotPort), 3500)
-        rawSocket.soTimeout = 3500
-
-        val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val dotHost = config.activeDotHost
-        val sslSocket = sslFactory.createSocket(rawSocket, dotHost, config.preset.dotPort, true) as SSLSocket
+        val sslSocket: SSLSocket = try {
+            currentProtector?.invoke(rawSocket)
+            val targetIp = resolveLiteralOrThrow(config.activePrimaryIpv4)
+            rawSocket.connect(InetSocketAddress(targetIp, config.preset.dotPort), 3500)
+            rawSocket.soTimeout = 3500
+
+            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            sslFactory.createSocket(rawSocket, dotHost, config.preset.dotPort, true) as SSLSocket
+        } catch (t: Throwable) {
+            // Do not leak the plain socket if setup fails before TLS takes ownership of it.
+            runCatching { rawSocket.close() }
+            throw t
+        }
         sslSocket.use { tls ->
             // Verify the hostname DURING the handshake, not after it.
             //
@@ -588,23 +637,32 @@ class UpstreamDnsResolver @Inject constructor() {
             val requestPacket = DatagramPacket(rawDnsQuery, rawDnsQuery.size, address, 53)
             socket.send(requestPacket)
 
+            val expectedId = readTransactionId(rawDnsQuery)
             // 64 KiB, not 4096: an IoT-friendly TXT answer (SPF/DKIM, ~4.2 KB) is larger than 4096
             // and was silently TRUNCATED here. The datagram arrived complete and the tail was cut
             // off by our own buffer, so no TC bit was raised and the TCP retry never happened. The
             // client received a syntactically broken packet and the domain simply failed to resolve
             // - intermittently, only for large records, which is the worst kind of bug to diagnose.
             val receiveBuf = ByteArray(DATAGRAM_BUFFER_BYTES)
-            val responsePacket = DatagramPacket(receiveBuf, receiveBuf.size)
-            socket.receive(responsePacket)
-            if (responsePacket.length < 12) {
-                throw IllegalStateException("Short UDP DNS response (${responsePacket.length} bytes)")
+            // Ignore stray or spoofed datagrams: only accept a reply from the queried server
+            // whose transaction ID matches the query. Keep listening until the timeout expires.
+            val deadline = System.currentTimeMillis() + 2500L
+            while (true) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) throw SocketTimeoutException("No matching UDP DNS reply from $serverIp")
+                socket.soTimeout = remaining.toInt().coerceAtLeast(1)
+                val responsePacket = DatagramPacket(receiveBuf, receiveBuf.size)
+                socket.receive(responsePacket)
+                if (responsePacket.address != address || responsePacket.port != 53) continue
+                if (responsePacket.length < 12) continue
+                if (readTransactionId(receiveBuf) != expectedId) continue
+                if (responsePacket.length >= receiveBuf.size) {
+                    // The datagram exactly filled the buffer, so we cannot know whether it was cut.
+                    // Retry over TCP rather than return bytes we are not sure are complete.
+                    throw IllegalStateException("UDP DNS response may be truncated at ${receiveBuf.size} bytes; retrying over TCP")
+                }
+                return receiveBuf.copyOfRange(0, responsePacket.length)
             }
-            if (responsePacket.length >= receiveBuf.size) {
-                // The datagram exactly filled the buffer, so we cannot know whether it was cut.
-                // Retry over TCP rather than return bytes we are not sure are complete.
-                throw IllegalStateException("UDP DNS response may be truncated at ${receiveBuf.size} bytes; retrying over TCP")
-            }
-            return receiveBuf.copyOfRange(0, responsePacket.length)
         }
     }
 
@@ -622,6 +680,9 @@ class UpstreamDnsResolver @Inject constructor() {
             if (len < 12) throw IllegalStateException("Short TCP DNS response: $len")
             val buf = ByteArray(len)
             input.readFully(buf)
+            if (readTransactionId(buf) != readTransactionId(rawDnsQuery)) {
+                throw IllegalStateException("TCP DNS response transaction ID mismatch")
+            }
             return buf
         }
     }
@@ -651,6 +712,9 @@ class UpstreamDnsResolver @Inject constructor() {
                 part.toIntOrNull()?.let { it in 0..255 } == true
         }
     }
+
+    private fun readTransactionId(message: ByteArray): Int =
+        ((message[0].toInt() and 0xFF) shl 8) or (message[1].toInt() and 0xFF)
 
     companion object {
         private val DNS_MESSAGE_MEDIA_TYPE = "application/dns-message".toMediaType()

@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +95,11 @@ fun BrowserScreen(
     }
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
+
+    // The WebView clients are created once inside AndroidView's factory. Read settings and the
+    // current page through these holders so toggles and navigations take effect immediately.
+    val latestSettings by rememberUpdatedState(settings)
+    val latestPageUrl by rememberUpdatedState(currentPageUrl)
 
     DisposableEffect(Unit) {
         onDispose {
@@ -259,8 +265,8 @@ fun BrowserScreen(
                             val reqUrl = request?.url?.toString() ?: return null
                             val decision = browserContentBlocker.evaluateRequest(
                                 requestUrl = reqUrl,
-                                pageHost = currentHost,
-                                allowlistedSites = appSettings.browserSiteExceptions
+                                pageHost = hostOfUrl(latestPageUrl),
+                                allowlistedSites = latestSettings.browserSiteExceptions
                             )
                             blockedSubresources = browserContentBlocker.getBlockedSubresourceCount()
                             return if (decision.shouldBlock) {
@@ -280,12 +286,13 @@ fun BrowserScreen(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            if (appSettings.browserCosmeticFilteringEnabled && view != null) {
+                            val currentSettings = latestSettings
+                            if (currentSettings.browserCosmeticFilteringEnabled && view != null) {
                                 val host = runCatching { Uri.parse(url).host }.getOrNull()
                                 val script = browserContentBlocker.buildCosmeticFilterScript(
                                     pageHost = host,
-                                    allowlistedSites = appSettings.browserSiteExceptions,
-                                    customSelectors = appSettings.customCosmeticSelectors
+                                    allowlistedSites = currentSettings.browserSiteExceptions,
+                                    customSelectors = currentSettings.customCosmeticSelectors
                                 )
                                 if (script != null) {
                                     view.evaluateJavascript(script, null)
@@ -305,7 +312,7 @@ fun BrowserScreen(
                             isUserGesture: Boolean,
                             resultMsg: Message?
                         ): Boolean {
-                            if (appSettings.browserPopupBlockingEnabled && !isUserGesture) {
+                            if (latestSettings.browserPopupBlockingEnabled && !isUserGesture) {
                                 browserContentBlocker.recordPopupBlocked()
                                 blockedPopups = browserContentBlocker.getBlockedPopupCount()
                                 return false
@@ -512,6 +519,9 @@ private fun BrowserSwitchRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+private fun hostOfUrl(url: String): String? =
+    runCatching { Uri.parse(url).host?.lowercase()?.removePrefix("www.") }.getOrNull()
 
 private fun normalizeNavigationInput(raw: String): String {
     val trimmed = raw.trim()
