@@ -779,6 +779,14 @@ class AdShieldRepository @Inject constructor(
                     )
                 } ?: emptyList()
 
+            // Backup files store enum NAMES. An unknown name from a future version must not crash the
+            // restore or silently become a different rule type: map it to null and let the engine
+            // infer from the pattern, which is exactly what a hand-typed rule does.
+            fun parseRuleType(raw: String?): RuleType? =
+                raw?.let { name -> RuleType.entries.firstOrNull { it.name == name } }
+            fun parseMatchType(raw: String?): RuleMatchType? =
+                raw?.let { name -> RuleMatchType.entries.firstOrNull { it.name == name } }
+
             fun readSet(key: String): Set<String> =
                 (root[key] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet() ?: emptySet()
 
@@ -794,9 +802,9 @@ class AdShieldRepository @Inject constructor(
                 validateRule = { rule ->
                     filterEngine.validateAndParseRuleInput(
                         rawInput = rule.rawPattern,
-                        explicitType = rule.ruleType,
-                        explicitMatchType = rule.matchType,
-                        comment = rule.comment
+                        explicitType = parseRuleType(rule.ruleType),
+                        explicitMatchType = parseMatchType(rule.matchType),
+                        comment = rule.comment ?: ""
                     ).isSuccess
                 },
                 presentProtectionModes = ProtectionMode.entries.map { it.name }.toSet()
@@ -814,9 +822,9 @@ class AdShieldRepository @Inject constructor(
             val validEntities = plan.validRules.mapNotNull { rule ->
                 filterEngine.validateAndParseRuleInput(
                     rawInput = rule.rawPattern,
-                    explicitType = rule.ruleType,
-                    explicitMatchType = rule.matchType,
-                    comment = rule.comment
+                    explicitType = parseRuleType(rule.ruleType),
+                    explicitMatchType = parseMatchType(rule.matchType),
+                    comment = rule.comment ?: ""
                 ).getOrNull()?.copy(isEnabled = rule.isEnabled)?.toEntity()
             }
 
