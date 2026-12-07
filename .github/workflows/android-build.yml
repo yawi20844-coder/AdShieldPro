@@ -118,18 +118,27 @@ jobs:
           # lines appear in successful builds too and must not raise a false annotation.
           if [ "$STATUS" -eq 0 ]; then
             ERRORS=""
+            DETAIL=""
           else
-            ERRORS=$(grep -E "^e: |error:|What went wrong|Could not (resolve|find|download)|^> Failed|Execution failed" /tmp/assemble.log | head -60)
-            [ -z "$ERRORS" ] && ERRORS=$(tail -40 /tmp/assemble.log)
+            ERRORS=$(grep -E "^e: |^w: .*error|error:|Could not (resolve|find|download)|^> Failed" /tmp/assemble.log | head -40)
+            # The "What went wrong" block is on the line AFTER the marker, so grep -A is required;
+            # a plain grep line-match reported only the marker itself and hid the actual cause.
+            DETAIL=$(grep -A 12 -E "\* What went wrong:|Execution failed for task" /tmp/assemble.log | head -40)
+            [ -z "$ERRORS" ] && ERRORS=$(tail -50 /tmp/assemble.log)
           fi
           {
             echo "## Assemble debug APK (exit $STATUS)"
             echo '```'
-            if [ -n "$ERRORS" ]; then echo "$ERRORS"; else tail -50 /tmp/assemble.log; fi
+            if [ -n "$ERRORS" ]; then echo "$ERRORS"; fi
+            if [ -n "${DETAIL:-}" ]; then echo "--- what went wrong ---"; echo "$DETAIL"; fi
+            if [ -z "$ERRORS" ] && [ -z "${DETAIL:-}" ]; then tail -50 /tmp/assemble.log; fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$ERRORS" ]; then
             echo "::error title=Build failed::$(echo "$ERRORS" | head -6 | tr '\n' '|')"
+            if [ -n "${DETAIL:-}" ]; then
+              echo "::error title=Gradle detail::$(echo "$DETAIL" | head -10 | tr '\n' '|')"
+            fi
           fi
           exit $STATUS
 
