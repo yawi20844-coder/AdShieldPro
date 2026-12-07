@@ -5,13 +5,31 @@
 **Date:** 2026-12-06
 
 ```
-SUMMARY passed=58 failed=0
+SUMMARY passed=69 failed=0
 ```
 
-All 58 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass. The same
+All 69 tests pass: 59 in `CoreIntelligenceTest.kt` plus 10 in the new
+`DnsCachePolicyTest.kt`. A second, independent suite covers the DNS wire layer:
+
+```
+$ tools/standalone/dns-harness.sh
+DNS WIRE SUITE: 12 passed, 0 failed
+``` The same
 class runs under JUnit 4 in `./gradlew testDebugUnitTest` when the Android toolchain is present
 (the standalone harness only supplies a source-compatible shim so the suite is executable
 anywhere).
+
+## Added: BUG HUNT 2 — build + DNS completeness
+
+| Area | Tests |
+|---|---|
+| Cache policy | 10 in `DnsCachePolicyTest.kt`: SERVFAIL/REFUSED/FORMERR/truncated never cached, TTL floor/ceiling, negative-answer ceiling, **no shortening of a better cached entry** |
+| Wire checksums | `ipv4_header_checksum_verifies`, `ipv4_udp_response_has_zero_transport_checksum_after_the_pseudo_header`, `ipv6_udp_response_transport_checksum_verifies`, `response_addresses_and_ports_are_swapped` |
+| Answer-set TTL | `ttlIsTheMinimumAcrossTheAnswerSet_notTheFirstRecord`, `ttlExtractionIgnoresTheOptPseudoRecord`, `ttlExtractionReturnsNullForAnEmptyAnswerSet`, `hostileTruncatedAnswerSetDoesNotThrow` |
+| QNAME 0x20 | `qnameCaseRandomisationUpperCasesOnlyLettersAndPreservesTheQueryShape`, `aSpoofedAnswerWithTheWrongLetterCaseIsDetected`, `randomisationIsSkippedForQueriesItCannotWalk`, `randomisationNeverTouchesNonLetterLabels` |
+
+Findings and severities: `docs/reports/BUG_HUNT_2.md`.
+Android build evidence (APK size + GitHub artifact digest): same document.
 
 ## Added: UI upgrade round 2
 
