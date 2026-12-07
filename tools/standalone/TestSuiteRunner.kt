@@ -37,7 +37,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.UrlInspectorTest",
             "com.adshield.pro.core.DnsAnomalyDetectorTest",
             "com.adshield.pro.core.ThreatEngineActionTest",
-            "com.adshield.pro.core.CnameAnalyzerTest"
+            "com.adshield.pro.core.CnameAnalyzerTest",
+            "com.adshield.pro.core.AetherPlaybookTest"
         )
     }
 
