@@ -245,6 +245,8 @@ jobs:
       # the release ships.
       # ---------------------------------------------------------------------
       - name: Stage unsigned release APK on tag apk-staging-unsigned
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
