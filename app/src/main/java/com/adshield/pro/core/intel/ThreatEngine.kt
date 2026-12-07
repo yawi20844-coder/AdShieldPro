@@ -121,7 +121,10 @@ object ThreatEngine {
 
         // Negative/corroboration evidence against over-claiming.
         val benignSignal = evidence.none { it.source == EvidenceSource.BUNDLED_CURATED_FEED } &&
-            lookalikes.isEmpty() && urlEvidence.all { it.weight < 0.4 } && input.cname == null
+            lookalikes.isEmpty() && urlEvidence.all { it.weight < 0.4 } && input.cname == null &&
+            // A host with anomaly leads has an adverse signal by definition; telling the
+            // operator "No adverse signal" next to a beacon lead is a flat contradiction.
+            input.anomalyLeads.isEmpty()
         if (benignSignal && evidence.none { it.polarity == EvidencePolarity.NEUTRAL && it.weight > 0.3 }) {
             evidence.add(
                 EvidenceRecord(

@@ -254,7 +254,13 @@ object DnsResponseValidator {
             }
             val ownerNorm = owner.trimEnd('.').lowercase()
 
-            if (ownerNorm !in knownTargets && !questionName.endsWith(ownerNorm) && ownerNorm != "*") {
+            // Ancestry must respect LABEL BOUNDARIES: "e.com" is a bare string-suffix of
+            // "www.example.com" but is not its parent domain. A bare endsWith would let an
+            // attacker-owned sibling name answer for a queried name it has no relationship
+            // to, which is exactly what a spoofed response looks like.
+            val qNorm = questionName.trimEnd('.').lowercase()
+            val isAncestry = qNorm == ownerNorm || qNorm.endsWith(".$ownerNorm")
+            if (ownerNorm !in knownTargets && !isAncestry && ownerNorm != "*") {
                 return ValidationResult(
                     Verdict.REJECT_UNRELATED_ANSWER,
                     "Answer owner '$ownerNorm' is unrelated to the queried name '$questionName'"

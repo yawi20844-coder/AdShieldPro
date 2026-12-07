@@ -118,7 +118,7 @@ object UrlInspector {
         "coinbase", "metamask", "trustwallet", "kraken", "kucoin", "okx", "bybit",
         "hsbc", "chase", "wellsfargo", "citibank", "bankofamerica", "santander",
         "barclays", "lloyds", "dbs", "bpi", "bdo", "metrobank", "landbank", "gcash",
-        "paymaya", "maya", "unionbank", "securitybank", "bpi", "chinabank", "rcbc",
+        "paymaya", "maya", "unionbank", "securitybank", "chinabank", "rcbc",
         "payoneer", "wise", "revolut", "skrill", "westernunion", "moneygram",
         "steam", "roblox", "discord", "tiktok", "telegram", "linkedin", "yahoo",
         "protonmail", "dropbox", "docusign", "adobe", "dhl", "fedex", "ups", "usps"
@@ -239,13 +239,27 @@ object UrlInspector {
 
         // Brand in subdomain but not the registrable owner of the domain.
         val brandSub = SENSITIVE_BRANDS.firstOrNull { brand ->
-            subdomains.split('.').any { it == brand || it.replace("-", "") == brand } ||
-                regName.replace("-", "").endsWith(brand) && regName.replace("-", "") != brand
+            subdomains.split('.').any { it == brand || it.replace("-", "") == brand }
         }
         if (brandSub != null && subdomains.isNotBlank()) {
             add(
                 "Brand name used as subdomain",
                 "'$brandSub' appears in the subdomain/path of '$parsed.host', but the registrable domain is '$reg'.",
+                0.7
+            )
+        }
+        // The brand can also hide inside the registrable label itself ("thebpi.com" for
+        // "bpi"). That case has nothing to do with subdomains and must not be silenced by
+        // the blank-subdomain guard above: with an empty subdomain list the guard used to
+        // swallow the finding even though the endWith match had fired.
+        val brandInReg = SENSITIVE_BRANDS.firstOrNull { brand ->
+            val flatReg = regName.replace("-", "")
+            flatReg.endsWith(brand) && flatReg != brand
+        }
+        if (brandInReg != null) {
+            add(
+                "Brand name embedded in the registrable domain",
+                "'$brandInReg' appears inside the registrable label '$regName' of '$parsed.host', which is not the brand's own domain.",
                 0.7
             )
         }

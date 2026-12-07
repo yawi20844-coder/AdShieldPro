@@ -1755,4 +1755,94 @@ class CoreIntelligenceTest {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Regression pins from the Verification-pass-2 / merged-work-stream
+    // review (2026-12-07). These four defects survived BOTH work streams'
+    // suites and must never come back.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun dnsValidator_ancestryChecksRespectLabelBoundaries() {
+        // "e.com" is a bare string-suffix of "www.example.com" but NOT a parent domain; an
+        // answer owned by it must be rejected (regression: suffix check without '.' boundary).
+        val impostor = AdversarialLab.buildResponse(
+            txId = 7, questionName = "www.example.com", questionType = 1,
+            answers = listOf(Triple("e.com", 1, byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        )
+        val result = DnsResponseValidator.validate(impostor, 7, "www.example.com", 1)
+        assertFalse("unrelated owner on a bare suffix must be rejected: ${result.details}", result.accepted)
+        assertEquals(DnsResponseValidator.Verdict.REJECT_UNRELATED_ANSWER, result.verdict)
+
+        // The true parent domain is legitimate ancestry and must still be accepted.
+        val parent = AdversarialLab.buildResponse(
+            txId = 8, questionName = "www.example.com", questionType = 1,
+            answers = listOf(Triple("example.com", 1, byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        )
+        assertTrue(DnsResponseValidator.validate(parent, 8, "www.example.com", 1).accepted)
+    }
+
+    @Test
+    fun threatEngine_anomalyLeadsAreNeverContradictedByNoAdverseSignal() {
+        val host = "checkin.example-telemetry.com"
+        val lead = DnsAnomalyDetector.AnomalyReport(
+            detector = "D1-REGULAR-INTERVAL",
+            subject = host,
+            evidence = listOf(
+                EvidenceRecord(
+                    EvidenceKind.DERIVED, EvidenceSource.DNS_OBSERVATION,
+                    "beacon", "d", EvidencePolarity.SUPPORTS, 0.55, now, host
+                )
+            ),
+            metrics = emptyMap()
+        )
+        val finding = ThreatEngine.analyze(ThreatEngine.Input(host = host, nowMs = now, anomalyLeads = listOf(lead)))
+        assertTrue(
+            "a host with anomaly leads must not get a 'No adverse signal' contradiction",
+            finding.evidence.none { it.summary == "No adverse signal" }
+        )
+    }
+
+    @Test
+    fun coordinator_timeBudgetIsFlaggedAndHealthLabelMatchesIsolation() {
+        val budgetSpec = AgentSpec(AgentId.AUDITOR, "budget test", AgentCapabilities(), timeBudgetMs = 0)
+        val coordinator = AgentCoordinator(specs = mapOf(AgentId.AUDITOR to budgetSpec))
+        val outcome = coordinator.run(
+            tasks = listOf(AgentTask(agentId = AgentId.AUDITOR, trigger = AgentTask.Trigger.PERIODIC, createdAtMs = 1)),
+            context = com.adshield.pro.core.agents.AgentContext(nowMs = now),
+            executors = mapOf(AgentId.AUDITOR to { _: com.adshield.pro.core.agents.AgentContext -> emptyList<Finding>() })
+        )
+        assertTrue(
+            "an over-budget run must be flagged in its notes: ${outcome.results.single().notes}",
+            outcome.results.single().notes.any { it.contains("time budget") }
+        )
+
+        val healthCoordinator = AgentCoordinator()
+        val failing: (com.adshield.pro.core.agents.AgentContext) -> List<Finding> = { throw RuntimeException("boom") }
+        repeat(3) {
+            healthCoordinator.run(
+                tasks = listOf(AgentTask(agentId = AgentId.AUDITOR, trigger = AgentTask.Trigger.PERIODIC, createdAtMs = 1)),
+                context = com.adshield.pro.core.agents.AgentContext(nowMs = now),
+                executors = mapOf(AgentId.AUDITOR to failing)
+            )
+        }
+        val label = healthCoordinator.healthOf(AgentId.AUDITOR).statusLabel
+        assertTrue("3 failures must be labelled degraded: $label", label.contains("Degraded"))
+        assertFalse(
+            "isolation must only be claimed at ${AgentCoordinator.MAX_CONSECUTIVE_FAILURES} failures: $label",
+            label.contains("isolated")
+        )
+    }
+
+    @Test
+    fun urlInspector_brandInRegistrableLabelIsReportedWithoutSubdomains() {
+        // "thebpi.com" embeds the brand "bpi" in the registrable label and has NO subdomain.
+        // The blank-subdomain guard used to swallow the finding entirely.
+        val parsed = UrlInspector.parse("https://thebpi.com/login")
+        val evidence = UrlInspector.structuralEvidence(parsed, now)
+        assertTrue(
+            "brand embedded in the registrable label must be reported: ${evidence.map { it.summary }}",
+            evidence.any { it.summary.contains("registrable") }
+        )
+    }
+
 }
