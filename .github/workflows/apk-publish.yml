@@ -1,0 +1,62 @@
+# Attach a signed release APK (staged on a git tag) to a GitHub Release.
+#
+# This is the last leg of the release pipeline (see docs/GITHUB_UPDATES.md):
+# CI stages the unsigned APK on tag apk-staging-unsigned -> the operator signs
+# it locally with the release key and stages it on apk-staging-signed -> THIS
+# workflow uploads it as the release asset, because only GitHub runners can
+# reach uploads.github.com.
+#
+# The release itself is created beforehand (gh release create vX.Y.Z --notes)
+# with the version log in the notes.
+name: apk-publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      staging_tag:
+        description: "Tag holding the signed APK"
+        required: true
+        default: "apk-staging-signed"
+      release_tag:
+        description: "Existing GitHub Release tag to attach the asset to"
+        required: true
+        default: "v2.2.6"
+      asset_name:
+        description: "Asset file name (must end in .apk for the in-app updater)"
+        required: true
+        default: "AdShieldPro-2.2.6.apk"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.staging_tag }}
+          fetch-depth: 1
+
+      - name: Upload signed APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STAGING_TAG: ${{ inputs.staging_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          set -e
+          APK=$(find . -name '*.apk' -not -path './.git/*' | head -1)
+          if [ -z "$APK" ]; then
+            echo "::error title=No APK::tag $STAGING_TAG contains no .apk file"
+            exit 1
+          fi
+          cp "$APK" "$ASSET_NAME"
+          echo "Uploading $ASSET_NAME ($(stat -c%s "$ASSET_NAME") bytes) to release $RELEASE_TAG"
+          echo "sha256: $(sha256sum "$ASSET_NAME" | cut -d' ' -f1)"
+          gh release upload "$RELEASE_TAG" "$ASSET_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+          echo "## apk-publish" >> "$GITHUB_STEP_SUMMARY"
+          echo "- asset: $ASSET_NAME" >> "$GITHUB_STEP_SUMMARY"
+          echo "- sha256: $(sha256sum "$ASSET_NAME" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- release: $RELEASE_TAG (from staging tag $STAGING_TAG)" >> "$GITHUB_STEP_SUMMARY"

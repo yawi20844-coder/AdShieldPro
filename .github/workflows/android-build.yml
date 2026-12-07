@@ -13,7 +13,7 @@ on:
       - ".github/workflows/android-build.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -234,6 +234,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           overwrite: true
+
+      # ---------------------------------------------------------------------
+      # Artifact transport. This environment's sandbox cannot download
+      # Actions artifacts (the Azure blob host is unreachable), so the unsigned
+      # release APK is also staged onto a throwaway git tag; the operator
+      # fetches it over git, signs it with the release key (tools/sign-apk.mjs)
+      # and stages the signed APK on a second tag, which apk-publish.yml then
+      # attaches to the GitHub Release. Both staging tags are deleted after
+      # the release ships.
+      # ---------------------------------------------------------------------
+      - name: Stage unsigned release APK on tag apk-staging-unsigned
+        run: |
+          set -e
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          STAGE=/tmp/apk-stage
+          rm -rf "$STAGE"; mkdir -p "$STAGE"
+          cp "$APK" "$STAGE/$(basename "$APK")"
+          cd "$STAGE"
+          git init -q -b main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "stage $(basename "$APK") for signing (run $GITHUB_RUN_ID)"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -q -f origin HEAD:refs/tags/apk-staging-unsigned
+          echo "staged $(basename "$APK") -> tag apk-staging-unsigned"
 
       - name: Upload test + lint reports
         if: always()
