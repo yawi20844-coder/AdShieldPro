@@ -78,6 +78,15 @@ class UpstreamDnsResolver @Inject constructor() {
     /** Seeded per process; java.util.Random is thread-safe and cheap enough for per-query use. */
     private val rng = java.util.Random()
 
+    /** Most recent cloaking observation, or null. Read by the intelligence layer; never blocks DNS. */
+    @Volatile
+    var lastCloakingObservation: com.adshield.pro.core.intel.CnameAnalyzer.ChainObservation? = null
+        private set
+
+    /** How many answers carried a CNAME that left the queried name's own site. */
+    private val cloakingObservations = java.util.concurrent.atomic.AtomicLong(0)
+    fun cloakingObservationCount(): Long = cloakingObservations.get()
+
     /** Counters exposed for diagnostics/UI. Not persisted here; the caller owns history. */
     private val rejectedAnswers = java.util.concurrent.atomic.AtomicLong(0)
     private val acceptedAnswers = java.util.concurrent.atomic.AtomicLong(0)
@@ -304,6 +313,34 @@ class UpstreamDnsResolver @Inject constructor() {
                 else -> AnswerValidation.ACCEPTED
             }
             validationDetail = outcome.protocolTag
+        }
+
+        // 3b. A DNS-only blocker cannot see HTTP hosts: the CNAME target in this answer is the only
+        //     place a first-party-cloaked tracker reveals itself. Record the chain when one exists so
+        //     the intelligence layer can analyse real traffic instead of synthetic observations.
+        //     Wrapped in runCatching and done last, so a parser edge case can never fail a resolve.
+        if (!usedProtocol.startsWith("SERVFAIL") && body.size >= 12) {
+            runCatching {
+                val extracted = com.adshield.pro.core.intel.CnameChainExtractor
+                    .extract(body, query.questionDomain)
+                if (extracted != null) {
+                    val analysis = com.adshield.pro.core.intel.CnameAnalyzer.analyze(
+                        com.adshield.pro.core.intel.CnameAnalyzer.ChainObservation(
+                            queriedHost = query.questionDomain,
+                            observedAtMs = System.currentTimeMillis(),
+                            chain = extracted.chain
+                        )
+                    )
+                    if (analysis != null && analysis.leavesSite) {
+                        cloakingObservations.incrementAndGet()
+                        lastCloakingObservation = com.adshield.pro.core.intel.CnameAnalyzer.ChainObservation(
+                            queriedHost = query.questionDomain,
+                            observedAtMs = System.currentTimeMillis(),
+                            chain = extracted.chain
+                        )
+                    }
+                }
+            }
         }
 
         // 4. Store in cache only the bytes we will actually serve. The verdict comes from

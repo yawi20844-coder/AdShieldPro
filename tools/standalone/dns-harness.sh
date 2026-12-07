@@ -32,7 +32,14 @@ rm -rf "$OUT"; mkdir -p "$OUT/classes"
   "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/IpPacketFraming.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/DnsPacketCodec.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/core/intel/CnameAnalyzer.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/core/intel/CnameChainExtractor.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/core/intel/DomainUtils.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/core/evidence/Evidence.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/core/util/CanonicalJson.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/core/util/ByteFormat.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/dns/DnsPacketWiringTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/dns/CnameChainExtractorTest.kt" \
   "$ROOT/tools/standalone/DnsTestRunner.kt"
 # The runner is reflection-based, so the Kotlin runtime is only needed at run time. Find it from
 # the compiler installation (kotlinc script -> ../lib) and also probe the common system location,

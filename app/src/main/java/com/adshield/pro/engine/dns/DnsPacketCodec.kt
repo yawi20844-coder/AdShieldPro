@@ -97,6 +97,22 @@ object DnsPacketCodec {
         val nextOffset: Int
     )
 
+    /** Public view of a decoded name, so other parsers (CNAME chains) need not duplicate this. */
+    data class ReadName(val name: String, val nextOffset: Int)
+
+    /**
+     * Decodes the (possibly compressed) name starting at [offset] and reports where the name ended
+     * in the ORIGINAL stream, so a caller can walk consecutive records.
+     *
+     * Shares the single hardened implementation: compression pointers, loops, control characters and
+     * the 253-character cap are all handled in one place. Returns null on anything malformed.
+     */
+    fun readNameAt(packet: ByteArray, offset: Int, msgStart: Int = 0): ReadName? {
+        if (offset < msgStart || offset >= packet.size) return null
+        val result = readDomainName(packet, msgStart, offset, packet.size) ?: return null
+        return ReadName(result.domain, result.nextOffset)
+    }
+
     private fun readDomainName(
         packet: ByteArray,
         msgStart: Int,

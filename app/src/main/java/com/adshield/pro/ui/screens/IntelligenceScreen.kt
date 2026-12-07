@@ -75,6 +75,10 @@ data class IntelligenceUiState(
     val acceptedAnswers: Long = 0,
     val validationActive: Boolean = true,
     val qnameCaseRandomisationActive: Boolean = true,
+    /** Answers seen this session whose CNAME left the queried name's own site. */
+    val cloakingObservations: Long = 0,
+    /** Most recent such chain, if any, as "alias -> alias". Null until one is seen. */
+    val lastCloakingChain: String? = null,
     val trustedNames: Int = 0,
     val revokedNames: Int = 0,
     val trustCandidates: Int = 0,
@@ -405,6 +409,34 @@ fun IntelligenceScreen(
                     Switch(
                         checked = state.qnameCaseRandomisationActive,
                         onCheckedChange = onToggleQnameCase
+                    )
+                }
+            }
+        }
+
+        // ---- CNAME cloaking --------------------------------------------------
+        item {
+            IntelligenceCard(
+                icon = Icons.Default.Shield,
+                tint = if (state.cloakingObservations > 0) WarningAmber else CyberCyan,
+                title = "CNAME cloaking watch",
+                subtitle = "A first-party-looking name that resolves to a tracker is invisible to a " +
+                    "hostname blocklist. Every answer's CNAME chain is inspected, so the vendor " +
+                    "shows up in the only place it appears."
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (state.cloakingObservations > 0)
+                            "${state.cloakingObservations} off-site alias chain(s) observed"
+                        else "No off-site alias chains observed yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (state.cloakingObservations > 0) WarningAmber else EmeraldGlow
+                    )
+                    Text(
+                        text = state.lastCloakingChain ?: "Nothing to report — this is not evidence of safety.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
