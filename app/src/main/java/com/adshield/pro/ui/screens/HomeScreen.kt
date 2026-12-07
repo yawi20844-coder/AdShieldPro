@@ -1000,6 +1000,7 @@ fun HomeScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1102,6 +1103,5 @@ fun RealTimeActivityBarChart(
                 )
             }
         }
-    }
     }
 }
