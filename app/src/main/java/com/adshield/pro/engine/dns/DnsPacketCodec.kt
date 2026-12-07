@@ -408,9 +408,8 @@ object DnsPacketCodec {
      * signature for callers that only want a number.
      */
     fun extractResponseTtlSeconds(dnsResponse: ByteArray): Int {
-        val rcode = if (dnsResponse.size >= 4) {
-            (((dnsResponse[2].toInt() and 0xFF) shl 8) or (dnsResponse[3].toInt() and 0xFF)) and 0x000F
-        } else 0
+        // Edns0.fullRcode returns -1 for a runt packet; a non-NOERROR default TTL is the safe side.
+        val rcode = Edns0.fullRcode(dnsResponse)
         return extractMinAnswerTtlSeconds(dnsResponse)
             ?: if (rcode == 0) 60 else 30
     }

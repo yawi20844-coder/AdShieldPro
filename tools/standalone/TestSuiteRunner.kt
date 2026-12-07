@@ -29,7 +29,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.SettingsMemoTest",
             "com.adshield.pro.core.AppBlockTallyTest",
             "com.adshield.pro.core.FilterRuleEngineTest",
-            "com.adshield.pro.core.CodeAuditorDowngradeRuleTest"
+            "com.adshield.pro.core.CodeAuditorDowngradeRuleTest",
+            "com.adshield.pro.core.ExtendedRcodeTest"
         )
     }
 

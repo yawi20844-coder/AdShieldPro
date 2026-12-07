@@ -29,10 +29,37 @@ object DnsCachePolicy {
 
     /** RCODEs that describe a transient or protocol failure, never a domain's real state. */
     private val NON_CACHEABLE_RCODES = setOf(
-        1, // FORMERR
-        2, // SERVFAIL
-        4, // NOTIMP
-        5, // REFUSED
+        1,  // FORMERR
+        2,  // SERVFAIL
+        4,  // NOTIMP
+        5,  // REFUSED
+        6,  // YXDOMAIN
+        7,  // YXRRSET
+        8,  // NXRRSET
+        9,  // NOTAUTH
+        10, // NOTZONE
+        16, // BADVERS / BADSIG (extended: header nibble 0, so it used to look like NOERROR)
+        17, // BADKEY
+        18, // BADTIME
+        19, // BADMODE
+        20, // BADNAME
+        21, // BADALG
+        22, // BADTRUNC
+        23, // BADCOOKIE
+    )
+
+    /**
+     * Only these RCODEs describe a domain's real, stable state and may be kept.
+     *
+     * This is an allowlist on purpose. The previous code was the other way round - a short list of
+     * known failures, with everything else cached as a negative answer - which meant any RCODE it
+     * had not anticipated was stored. That is how an extended-RCODE failure (BADVERS = 16) could be
+     * mistaken for a NOERROR answer and replayed from cache. An unrecognised RCODE is now treated
+     * as "I do not know what this means", which must never be pinned to a domain name.
+     */
+    private val CACHEABLE_RCODES = setOf(
+        0, // NOERROR  - a real answer
+        3, // NXDOMAIN - the name does not exist (faithfully negative)
     )
 
     data class Decision(
@@ -67,6 +94,10 @@ object DnsCachePolicy {
         }
         if (rcode in NON_CACHEABLE_RCODES) {
             return Decision(false, 0, "not cached: RCODE $rcode is a transient failure")
+        }
+        // Unknown RCODE, including every extended (12-bit) code: never cache what we cannot name.
+        if (rcode !in CACHEABLE_RCODES) {
+            return Decision(false, 0, "not cached: RCODE $rcode is not a cacheable answer state")
         }
 
         val negative = rcode != 0

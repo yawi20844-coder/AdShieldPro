@@ -404,7 +404,9 @@ class UpstreamDnsResolver @Inject constructor() {
         //    cached answer, full-answer-set TTL) are executed in tests rather than trusted here.
         val truncatedForTcpRetry = validation == AnswerValidation.ACCEPTED_TRUNCATED
         if (!usedProtocol.startsWith("SERVFAIL") && !truncatedForTcpRetry && body.size >= 12) {
-            val rcode = (((body[2].toInt() and 0xFF) shl 8) or (body[3].toInt() and 0xFF)) and 0x000F
+            // Full RCODE, not the header nibble: a BADVERS/BADCOOKIE rejection reads as 0 in the
+            // low nibble and would otherwise be cached and replayed as a successful answer.
+            val rcode = Edns0.fullRcode(body)
             val existingRemaining = synchronized(dnsCache) {
                 dnsCache.get(cacheKey)?.let { entry ->
                     val remainingMs = entry.expiresAtEpochMs - System.currentTimeMillis()
