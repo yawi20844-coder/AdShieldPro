@@ -69,11 +69,24 @@ object BinaryXmlParser {
         data class Failure(val reason: String) : ParseResult()
     }
 
+    /**
+     * Parses an AXML document, never throwing.
+     *
+     * This catch is a LAST RESORT, not the safety mechanism. Every read in this file is bounds-
+     * checked before it happens (see readUtf8String / readUtf16String), so no input should ever
+     * reach it. If one does, the message says so explicitly rather than presenting it as an
+     * ordinary malformed-document result: an unexpected exception here means a parser defect
+     * that must be fixed, not a hostile file to shrug at. Catching it keeps a corrupt APK from
+     * crashing the analysing app, but the wording must not let the defect hide.
+     */
     fun parse(bytes: ByteArray): ParseResult {
         return try {
             parseInternal(bytes)
         } catch (t: Throwable) {
-            ParseResult.Failure("Parser aborted on malformed input: ${t.javaClass.simpleName}")
+            ParseResult.Failure(
+                "Parser aborted on malformed input: ${t.javaClass.simpleName}. " +
+                    "This is a parser defect, not merely a bad file - report it."
+            )
         }
     }
 
