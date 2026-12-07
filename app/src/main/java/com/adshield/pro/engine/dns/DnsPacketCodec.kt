@@ -97,6 +97,22 @@ object DnsPacketCodec {
         val nextOffset: Int
     )
 
+    /** Public view of a decoded name, so other parsers (CNAME chains) need not duplicate this. */
+    data class ReadName(val name: String, val nextOffset: Int)
+
+    /**
+     * Decodes the (possibly compressed) name starting at [offset] and reports where the name ended
+     * in the ORIGINAL stream, so a caller can walk consecutive records.
+     *
+     * Shares the single hardened implementation: compression pointers, loops, control characters and
+     * the 253-character cap are all handled in one place. Returns null on anything malformed.
+     */
+    fun readNameAt(packet: ByteArray, offset: Int, msgStart: Int = 0): ReadName? {
+        if (offset < msgStart || offset >= packet.size) return null
+        val result = readDomainName(packet, msgStart, offset, packet.size) ?: return null
+        return ReadName(result.domain, result.nextOffset)
+    }
+
     private fun readDomainName(
         packet: ByteArray,
         msgStart: Int,
@@ -163,6 +179,64 @@ object DnsPacketCodec {
 
         if (nextPosAfterQuestion < 0) return null
         return DomainReadResult(sb.toString(), nextPosAfterQuestion)
+    }
+
+    /**
+     * Returns the raw QNAME bytes of a query's question section (the label sequence, including the
+     * terminating zero, WITHOUT the QTYPE/QCLASS that follow it).
+     *
+     * Used to undo the QNAME case randomisation before an upstream answer is forwarded to the
+     * client: the answer echoes the case we invented, and a client that compares question bytes
+     * exactly (rather than case-insensitively per RFC 4343) discards such an answer.
+     *
+     * Returns null when the name cannot be walked, so the caller forwards untouched rather than
+     * corrupting the packet.
+     */
+    fun questionNameBytes(rawQuery: ByteArray): ByteArray? {
+        if (rawQuery.size < 13) return null
+        var pos = 12
+        while (pos < rawQuery.size) {
+            val len = rawQuery[pos].toInt() and 0xFF
+            if (len == 0) return rawQuery.copyOfRange(12, pos + 1)
+            // A compression pointer is illegal in a query QNAME; refuse to guess.
+            if (len and 0xC0 != 0) return null
+            if (pos + 1 + len > rawQuery.size) return null
+            pos += 1 + len
+        }
+        return null
+    }
+
+    /**
+     * Puts the query's own QNAME bytes back into a response about to be handed to the client.
+     *
+     * Used on the cache-hit path: the stored answer was validated against a case-randomised query,
+     * so its question section carries a case the current client never sent. Returns [response]
+     * unchanged whenever the shapes do not match, because a wrong edit corrupts the packet and an
+     * unedited one is merely inelegant.
+     */
+    fun restoreQuestionCase(response: ByteArray, rawQuery: ByteArray): ByteArray {
+        if (response.size < 13) return response
+        val clientName = questionNameBytes(rawQuery) ?: return response
+        // Walk the response's own question name to find its extent, without trusting the query.
+        var pos = 12
+        while (pos < response.size) {
+            val len = response[pos].toInt() and 0xFF
+            if (len == 0) {
+                val end = pos + 1
+                val span = end - 12
+                if (span != clientName.size || end > response.size) return response
+                var differs = false
+                for (i in 0 until span) if (response[12 + i] != clientName[i]) { differs = true; break }
+                if (!differs) return response
+                val copy = response.copyOf()
+                System.arraycopy(clientName, 0, copy, 12, span)
+                return copy
+            }
+            if (len and 0xC0 != 0) return response
+            if (pos + 1 + len > response.size) return response
+            pos += 1 + len
+        }
+        return response
     }
 
     /**
@@ -259,27 +333,184 @@ object DnsPacketCodec {
     }
 
     /**
+     * Applies DNS-0x20 case randomisation to the QNAME in a query (RFC 7873 / "Use of Bit 0x20").
+     *
+     * The transaction ID is only 16 bits, so a blind off-path attacker guesses it correctly about
+     * once in 65,536 attempts. Randomising the case of each letter in the question name adds one
+     * bit per letter: the upstream must echo the exact bytes back, which a spoofer that does not
+     * see the query cannot know. The validator already compares the question name
+     * case-insensitively for correctness, so this function also returns the *case-sensitive*
+     * pattern that must be echoed, for a caller that wants the full check.
+     *
+     * Both UDP and TCP upstream paths use each other's bytes verbatim, so randomising once at the
+     * start of a resolve keeps request and response consistent.
+     *
+     * @param random returns true to uppercase a given letter position. Injected so tests are
+     *        deterministic; production passes a seeded Random.
+     * @return the mutated copy and the expected case pattern, or null if the query cannot be
+     *         walked (in which case the caller must send it unchanged rather than fail).
+     */
+    fun randomiseQnameCase(
+        rawQuery: ByteArray,
+        random: (position: Int) -> Boolean
+    ): QnameCaseResult? {
+        if (rawQuery.size < 13) return null
+        val qdCount = ((rawQuery[4].toInt() and 0xFF) shl 8) or (rawQuery[5].toInt() and 0xFF)
+        if (qdCount < 1) return null
+
+        val copy = rawQuery.copyOf()
+        val expected = StringBuilder(64)
+        var pos = 12
+        var letters = 0
+        while (pos < copy.size) {
+            val len = copy[pos].toInt() and 0xFF
+            if (len == 0) break
+            if (len and 0xC0 != 0) return null      // compression is illegal in a query QNAME
+            if (pos + 1 + len > copy.size) return null
+            for (i in 0 until len) {
+                val idx = pos + 1 + i
+                val ch = copy[idx].toInt().toChar()
+                if (ch in 'a'..'z' || ch in 'A'..'Z') {
+                    val upper = random(letters++)
+                    if (upper) copy[idx] = ch.uppercaseChar().code.toByte()
+                    expected.append(if (upper) ch.uppercaseChar() else ch.lowercaseChar())
+                } else {
+                    expected.append(ch)
+                }
+            }
+            expected.append('.')
+            pos += 1 + len
+        }
+        // A QNAME with no ASCII letters (e.g. all-numeric labels) is legal DNS. Randomisation adds
+        // no entropy there, but the echo pattern is still valid, so return it rather than bailing:
+        // refusing would silently drop the spoof check for those names.
+        return QnameCaseResult(randomisedQuery = copy, expectedCasePattern = expected.toString().trimEnd('.'))
+    }
+
+    /**
+     * True when the answer's QNAME echoes the case pattern we sent.
+     *
+     * A mismatch is not a parsing error - it means the answer did not come from a resolver that
+     * saw our bytes, which is exactly what 0x20 is designed to detect.
+     */
+    fun answerEchoesQnameCase(
+        rawResponse: ByteArray,
+        expectedCasePattern: String
+    ): Boolean {
+        if (rawResponse.size < 13) return false
+        val qRead = readDomainName(rawResponse, 0, 12, rawResponse.size) ?: return false
+        return qRead.domain.trimEnd('.') == expectedCasePattern.trimEnd('.')
+    }
+
+    data class QnameCaseResult(
+        val randomisedQuery: ByteArray,
+        val expectedCasePattern: String
+    )
+
+    // DNSSEC record types (RFC 4034 / 5155).
+    private const val TYPE_RRSIG = 46
+    private const val TYPE_DNSKEY = 48
+    private const val TYPE_NSEC = 47
+    private const val TYPE_NSEC3 = 50
+    private const val TYPE_DS = 43
+
+    /**
+     * True when the answer contains DNSSEC records (RRSIG/DNSKEY/NSEC/NSEC3/DS).
+     *
+     * This is **observation, not validation**. It proves the upstream sent signature data when we
+     * asked for it (DO bit), which lets the UI say something true: "this answer arrived with a
+     * signature" is not the same claim as "this answer's signature was verified". Local cryptographic
+     * validation would need a trust anchor, key rollover handling and a validator that walks from the
+     * root; none of that exists here, and pretending otherwise would be exactly the kind of
+     * fabricated assurance Parts 31/32/42 forbid.
+     */
+    fun answerCarriesDnssecRecords(response: ByteArray): Boolean {
+        if (response.size < 12) return false
+        val qdCount = u16At(response, 4)
+        val anCount = u16At(response, 6)
+        val nsCount = u16At(response, 8)
+        if (anCount == 0 && nsCount == 0) return false
+
+        var pos = 12
+        repeat(qdCount) {
+            val q = readNameAt(response, pos) ?: return false
+            pos = q.nextOffset + 4
+            if (pos > response.size) return false
+        }
+        repeat(anCount + nsCount) {
+            val owner = readNameAt(response, pos) ?: return false
+            var p = owner.nextOffset
+            if (p + 10 > response.size) return false
+            val type = u16At(response, p)
+            val rdLen = u16At(response, p + 8)
+            // The record must be COMPLETE before its type can be trusted: a packet whose RDLENGTH
+            // runs past the end is malformed, and reporting "signed" from a half-record would be
+            // exactly the kind of unfounded assurance this method exists to avoid.
+            p += 10 + rdLen
+            if (p > response.size) return false
+            if (type == TYPE_RRSIG || type == TYPE_DNSKEY || type == TYPE_NSEC ||
+                type == TYPE_NSEC3 || type == TYPE_DS
+            ) return true
+            pos = p
+        }
+        return false
+    }
+
+    private fun u16At(data: ByteArray, offset: Int): Int =
+        ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
+
+    /**
      * Extracts a conservative cache TTL (in seconds) from an upstream DNS response, clamped to [15, 1800].
+     *
+     * Prefer [extractMinAnswerTtlSeconds] when the RCODE is also needed; this wrapper keeps the old
+     * signature for callers that only want a number.
      */
     fun extractResponseTtlSeconds(dnsResponse: ByteArray): Int {
-        if (dnsResponse.size < 12) return 60
-        val flags = ((dnsResponse[2].toInt() and 0xFF) shl 8) or (dnsResponse[3].toInt() and 0xFF)
-        val rcode = flags and 0x000F
-        if (rcode != 0) return 30 // Short cache for NXDOMAIN
+        // Edns0.fullRcode returns -1 for a runt packet; a non-NOERROR default TTL is the safe side.
+        val rcode = Edns0.fullRcode(dnsResponse)
+        return extractMinAnswerTtlSeconds(dnsResponse)
+            ?: if (rcode == 0) 60 else 30
+    }
 
+    /**
+     * Smallest TTL across *all* answer records, or null when the answer set cannot be walked.
+     *
+     * A DNS answer set can mix lifetimes: a CNAME with TTL 30 pointing at an A with TTL 6000. Using
+     * the first record's TTL (the previous behaviour) served the short-lived alias for as long as
+     * the longest record lived - stale data for up to two hours. The whole set is expired together,
+     * so the minimum is the only safe lifetime.
+     */
+    fun extractMinAnswerTtlSeconds(dnsResponse: ByteArray): Int? {
+        if (dnsResponse.size < 12) return null
         val anCount = ((dnsResponse[6].toInt() and 0xFF) shl 8) or (dnsResponse[7].toInt() and 0xFF)
-        if (anCount <= 0) return 60
+        if (anCount <= 0) return null
+        val qdCount = ((dnsResponse[4].toInt() and 0xFF) shl 8) or (dnsResponse[5].toInt() and 0xFF)
 
-        // Skip question section to inspect first answer TTL if easily reachable
-        val qRead = readDomainName(dnsResponse, 0, 12, dnsResponse.size) ?: return 120
-        val firstAnswerOffset = qRead.nextOffset + 4
-        val nameRead = readDomainName(dnsResponse, 0, firstAnswerOffset, dnsResponse.size) ?: return 120
-        val ttlOffset = nameRead.nextOffset + 4 // skip TYPE(2) + CLASS(2)
-        if (ttlOffset + 4 <= dnsResponse.size) {
-            val ttl = ByteBuffer.wrap(dnsResponse, ttlOffset, 4).int
-            return ttl.coerceIn(15, 1800)
+        // Walk the question section first: anCount answers start after it.
+        var cursor = 12
+        repeat(qdCount) {
+            val q = readDomainName(dnsResponse, 0, cursor, dnsResponse.size) ?: return null
+            cursor = q.nextOffset + 4
+            if (cursor > dnsResponse.size) return null
         }
-        return 120
+
+        var minTtl: Long? = null
+        repeat(anCount) {
+            val name = readDomainName(dnsResponse, 0, cursor, dnsResponse.size) ?: return null
+            var pos = name.nextOffset
+            if (pos + 10 > dnsResponse.size) return null
+            val type = ((dnsResponse[pos].toInt() and 0xFF) shl 8) or (dnsResponse[pos + 1].toInt() and 0xFF)
+            val ttl = ByteBuffer.wrap(dnsResponse, pos + 4, 4).int.toLong() and 0xFFFFFFFFL
+            val rdLen = ((dnsResponse[pos + 8].toInt() and 0xFF) shl 8) or (dnsResponse[pos + 9].toInt() and 0xFF)
+            // OPT (41) is pseudo-record metadata, not data with a meaningful lifetime.
+            if (type != 41) {
+                minTtl = minTtl?.let { minOf(it, ttl) } ?: ttl
+            }
+            pos += 10 + rdLen
+            if (pos > dnsResponse.size) return null
+            cursor = pos
+        }
+        return minTtl?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt()
     }
 
     private fun writeDomainLabels(out: ByteArrayOutputStream, domain: String) {

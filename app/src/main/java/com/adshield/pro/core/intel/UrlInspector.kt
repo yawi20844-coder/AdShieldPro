@@ -141,6 +141,13 @@ object UrlInspector {
         "out", "link", "to", "r", "redir", "checkout_url", "success_url", "callback"
     )
 
+    /** Extensions commonly used as the visible decoy in a double-extension trap. */
+    val BENIGN_EXTENSIONS: Set<String> = setOf(
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv",
+        "jpg", "jpeg", "png", "gif", "bmp", "svg", "webp",
+        "html", "htm", "xml", "json", "zip", "rar", "7z", "mp3", "mp4"
+    )
+
     /** File extensions that should never be fetched from a DNS/URL reputation standpoint. */
     val EXECUTABLE_EXTENSIONS: Set<String> = setOf(
         "apk", "exe", "msi", "bat", "cmd", "scr", "pif", "vbs", "js", "jse", "wsf",
@@ -152,18 +159,21 @@ object UrlInspector {
      * combines them with domain/threat-intel evidence via [com.adshield.pro.core.evidence.EvidenceMath].
      */
     fun structuralEvidence(parsed: ParsedUrl, nowMs: Long): List<EvidenceRecord> {
-        // Script/data schemes must be flagged even when the rest of the value is not a
-        // navigable URL (the classic payloads "javascript:alert(1)" / "data:text/html,…"
-        // parse as malformed hosts and would otherwise hide behind the malformed short-circuit).
-        val rawLower = parsed.raw.lowercase()
-        if (rawLower.startsWith("javascript:") || rawLower.startsWith("data:") || rawLower.startsWith("vbscript:")) {
+        // A script/data scheme is not a malformed URL - it is a well-formed value that executes
+        // content instead of navigating. Reporting it as "malformed" (which the old early return
+        // did, because the pseudo-host never validates) both understated the hazard (0.2 neutral
+        // vs 0.6 supporting) and hid the one detail the user needs: that this is not a link at
+        // all. Checked before the malformed branch so the specific finding wins.
+        val rawScheme = parsed.raw.substringBefore(':', missingDelimiterValue = "").trim().lowercase()
+        if (rawScheme == "javascript" || rawScheme == "data" || rawScheme == "vbscript") {
             return listOf(
                 EvidenceRecord(
                     kind = EvidenceKind.OBSERVED,
                     source = EvidenceSource.URL_STRUCTURE_HEURISTIC,
                     summary = "Script/data scheme",
-                    detail = "URL uses a ${parsed.raw.substringBefore(':')} scheme that executes content rather than navigating. " +
-                        "Browsers must never be handed this as a link target.",
+                    detail = "The value uses the '$rawScheme:' scheme, which executes content in the " +
+                        "page's origin rather than navigating. It is not a web address and must not " +
+                        "be followed.",
                     polarity = EvidencePolarity.SUPPORTS,
                     weight = 0.6,
                     observedAtMs = nowMs,
@@ -171,7 +181,6 @@ object UrlInspector {
                 )
             )
         }
-
         if (parsed.malformed) {
             return listOf(
                 EvidenceRecord(
@@ -263,12 +272,18 @@ object UrlInspector {
             add("High-abuse top-level domain", "'.${tld}' is a free/cheap namespace frequently rotated by abuse operators.", 0.4)
         }
 
-        // Registrable name looks like a well-known brand + suffix noise.
+        // Registrable name looks like a well-known brand + suffix noise ("paypal-secure",
+        // "transferwise-login"). The brand must be a WHOLE separator-delimited token.
+        //
+        // The old clause also matched `regName.contains(brand)` whenever the name was at most
+        // brand.length + 8 characters, which flagged ordinary unrelated words: "groups.com" and
+        // "myups.com" were both reported as brand lookalikes because they contain "ups". A
+        // substring is not a token, and an accusation the user can disprove in one glance
+        // destroys trust in every other finding on the screen.
         val squatted = SENSITIVE_BRANDS.firstOrNull { brand ->
-            regName != brand && (
-                regName.startsWith("$brand-") || regName.endsWith("-$brand") ||
-                    regName.startsWith("${brand}.") || regName.contains(brand) && regName.length <= brand.length + 8
-                )
+            if (regName == brand) return@firstOrNull false
+            val tokens = regName.split('-', '_', '.')
+            tokens.size >= 2 && tokens.any { it == brand }
         }
         if (squatted != null && regName != squatted) {
             add(
@@ -290,15 +305,41 @@ object UrlInspector {
                     0.45
                 )
             }
-            if (EXECUTABLE_EXTENSIONS.any { e -> lastSegment.contains(".$e.") || lastSegment.contains(".$e-") }) {
-                add("Double extension trick", "Filename '$lastSegment' hides an executable extension behind a benign one.", 0.5)
+            // The classic trick is a BENIGN extension followed by an executable one:
+            // "invoice.pdf.exe" shows as a PDF in a file manager that only renders the first
+            // extension, while the OS runs the .exe. The old check looked for the executable
+            // FIRST (".exe." / ".exe-"), which is the harmless ordering "invoice.exe.pdf" - the
+            // one shape that cannot execute - and missed the one that does. Ordering matters.
+            val parts = lastSegment.split('.')
+            if (parts.size >= 3) {
+                val beforeLast = parts[parts.size - 2]
+                if (beforeLast in BENIGN_EXTENSIONS && ext in EXECUTABLE_EXTENSIONS) {
+                    add(
+                        "Double extension trick",
+                        "Filename '$lastSegment' hides the executable extension '.$ext' behind a " +
+                            "benign '.$beforeLast' extension.",
+                        0.5
+                    )
+                }
             }
         }
 
         // Redirect parameters pointing off-site.
+        //
+        // The containment test must run the RIGHT WAY ROUND: the redirect target is off-site when
+        // the current registrable domain is not the target's registrable domain. The old test asked
+        // whether the redirect VALUE contains the host, so
+        // "example.com/?url=https://evil.tk/steal" (value does not contain example.com) fired, but
+        // "evil.tk/?url=https://evil.tk/x&ref=example.com" was silent for the url parameter because
+        // the value happened to mention the host elsewhere. Comparing registrable domains also
+        // stops a same-site redirect ("example.com/a?next=https://app.example.com") being reported.
         val redirect = parsed.queryParams.firstOrNull { (k, v) ->
-            k.lowercase() in REDIRECT_PARAMS && v.contains("://") &&
-                !DomainUtils.normalize(v).contains(parsed.host)
+            if (k.lowercase() !in REDIRECT_PARAMS || !v.contains("://")) return@firstOrNull false
+            val targetHost = runCatching { parse(v).host }.getOrDefault("")
+            if (targetHost.isEmpty()) return@firstOrNull false
+            val targetReg = DomainUtils.registrableDomain(targetHost)
+            val hereReg = DomainUtils.registrableDomain(parsed.host)
+            targetReg.isNotEmpty() && targetReg != hereReg
         }
         if (redirect != null) {
             add(
@@ -322,6 +363,12 @@ object UrlInspector {
 
         if (!parsed.isHttps) {
             add("Plaintext HTTP", "The URL does not use HTTPS.", 0.25)
+        }
+
+        // Data / blob-ish schemes smuggled into a URL field.
+        val rawLower = parsed.raw.lowercase()
+        if (rawLower.startsWith("javascript:") || rawLower.startsWith("data:")) {
+            add("Script/data scheme", "URL uses a ${parsed.raw.substringBefore(':')} scheme that executes content rather than navigating.", 0.6)
         }
 
         return out

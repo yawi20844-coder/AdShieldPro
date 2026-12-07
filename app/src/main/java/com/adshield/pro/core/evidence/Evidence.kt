@@ -93,30 +93,85 @@ object EvidenceMath {
 
     const val MAX_COMBINED_CONFIDENCE = 0.99
 
-    fun supportMass(records: List<EvidenceRecord>): Double {
+    /**
+     * Half-life of evidence strength, per source family.
+     *
+     * Why this exists: a six-month-old curated-feed hit and one observed five minutes ago were
+     * previously weighted identically, which overstates confidence in stale intelligence. Decay is
+     * applied to the *strength* of a record, never to its existence — an old record still appears
+     * in the explanation, it just counts for less.
+     *
+     * Half-lives are documented priors, not measured parameters. Observation-style records decay
+     * fast (a DNS observation describes a moment); curated feeds decay slowly (a domain stays
+     * listed for a long time); structural facts (an algorithm is deprecated) do not decay at all.
+     */
+    fun halfLifeDays(source: EvidenceSource): Double = when (source) {
+        EvidenceSource.BUNDLED_CURATED_FEED,
+        EvidenceSource.SIGNED_THREAT_FEED -> 180.0
+        EvidenceSource.USER_MAINTAINED_LIST -> 365.0
+        EvidenceSource.DNS_OBSERVATION,
+        EvidenceSource.NETWORK_PROBE,
+        EvidenceSource.DEVICE_TELEMETRY -> 3.0
+        EvidenceSource.APK_STATIC_ANALYSIS -> 3650.0
+        EvidenceSource.APK_SIGNATURE_CHECK -> 3650.0
+        EvidenceSource.CRYPTO_AUDIT -> 3650.0
+        EvidenceSource.HOSTNAME_HEURISTIC,
+        EvidenceSource.URL_STRUCTURE_HEURISTIC,
+        EvidenceSource.CNAME_RELATIONSHIP,
+        EvidenceSource.AGENT_CROSS_CHECK,
+        EvidenceSource.HISTORICAL_PATTERN,
+        EvidenceSource.USER_REPORT -> 30.0
+    }
+
+    /** How far into the future an observation may be dated before it stops being trusted. */
+    const val MAX_FUTURE_SKEW_MS = 5L * 60_000L
+
+    /**
+     * Freshness multiplier in (0,1]: 1.0 at the moment of observation, 0.5 after one half-life.
+     *
+     * Future-dated observations are treated as maximally STALE, not maximally fresh. A wrong
+     * device clock - routine on Android after a battery pull or a failed NTP sync - timestamps
+     * new evidence in the future, and the old `coerceAtLeast(0L)` read that as age zero. Measured:
+     * evidence dated ten years ahead scored freshness 1.0 and full confidence, so a device with a
+     * forward clock would permanently exempt everything it observed from decay. An observation
+     * that claims to come from the future is not more credible than one from now; it is a
+     * timestamp we cannot interpret, so it must not earn trust.
+     *
+     * A small allowance covers ordinary clock jitter between the resolver and the analysis pass
+     * (the same tick can be observed by two components a few milliseconds apart).
+     */
+    fun freshness(record: EvidenceRecord, nowMs: Long): Double {
+        val rawAge = nowMs - record.observedAtMs
+        if (rawAge < -MAX_FUTURE_SKEW_MS) return 0.0
+        val ageMs = rawAge.coerceAtLeast(0L)
+        if (ageMs == 0L) return 1.0
+        val halfLifeMs = halfLifeDays(record.source) * 86_400_000.0
+        return Math.pow(0.5, ageMs / halfLifeMs)
+    }
+
+    fun supportMass(records: List<EvidenceRecord>, nowMs: Long = Long.MIN_VALUE): Double =
+        massOf(records, EvidencePolarity.SUPPORTS, nowMs)
+
+    fun contradictMass(records: List<EvidenceRecord>, nowMs: Long = Long.MIN_VALUE): Double =
+        massOf(records, EvidencePolarity.CONTRADICTS, nowMs)
+
+    private fun massOf(records: List<EvidenceRecord>, polarity: EvidencePolarity, nowMs: Long): Double {
         var remaining = 1.0
         for (r in records) {
-            if (r.polarity != EvidencePolarity.SUPPORTS) continue
-            val strength = (r.source.reliability * r.weight.coerceIn(0.0, 1.0)).coerceIn(0.0, 0.95)
+            if (r.polarity != polarity) continue
+            val base = (r.source.reliability * r.weight.coerceIn(0.0, 1.0))
+            // nowMs = Long.MIN_VALUE means "no clock supplied": keep the historical behaviour.
+            val decayed = if (nowMs == Long.MIN_VALUE) base else base * freshness(r, nowMs)
+            val strength = decayed.coerceIn(0.0, 0.95)
             remaining *= (1.0 - strength)
         }
         return 1.0 - remaining
     }
 
-    fun contradictMass(records: List<EvidenceRecord>): Double {
-        var remaining = 1.0
-        for (r in records) {
-            if (r.polarity != EvidencePolarity.CONTRADICTS) continue
-            val strength = (r.source.reliability * r.weight.coerceIn(0.0, 1.0)).coerceIn(0.0, 0.95)
-            remaining *= (1.0 - strength)
-        }
-        return 1.0 - remaining
-    }
-
-    fun combinedConfidence(records: List<EvidenceRecord>): Double {
+    fun combinedConfidence(records: List<EvidenceRecord>, nowMs: Long = Long.MIN_VALUE): Double {
         if (records.isEmpty()) return 0.0
-        val support = supportMass(records)
-        val contradiction = contradictMass(records)
+        val support = supportMass(records, nowMs)
+        val contradiction = contradictMass(records, nowMs)
         val adjusted = support * (1.0 - contradiction)
         return adjusted.coerceIn(0.0, MAX_COMBINED_CONFIDENCE)
     }
@@ -148,6 +203,13 @@ enum class ConfidenceBand(val label: String, val guidance: String) {
  * A finding is the atomic, user-facing output of any intelligence engine: what was
  * detected, how sure we are, why, and under which policy it may be acted upon.
  */
+enum class ClaimType(val label: String) {
+    /** Asserts something about one named subject. */
+    SPECIFIC("Subject-specific claim"),
+    /** Describes a category the subject belongs to; true of many unrelated subjects. */
+    CATEGORICAL("Categorical claim (never sufficient alone)")
+}
+
 data class Finding(
     val id: String,
     val engineId: String,
@@ -157,9 +219,17 @@ data class Finding(
     val evidence: List<EvidenceRecord>,
     val recommendedAction: RecommendedAction,
     val detectedAtMs: Long,
-    val limitations: String = ""
+    val limitations: String = "",
+    /**
+     * What the finding asserts. SPECIFIC is a judgement about a named subject.
+     * CATEGORICAL only describes a shape ("this is a dynamic-DNS name") which may be true of
+     * thousands of unrelated sites, so it must never authorize an action on its own.
+     */
+    val claimType: ClaimType = ClaimType.SPECIFIC,
+    /** Clock used for evidence decay. Defaults to detection time so historical findings are stable. */
+    val evaluatedAtMs: Long = detectedAtMs
 ) {
-    val confidence: Double get() = EvidenceMath.combinedConfidence(evidence)
+    val confidence: Double get() = EvidenceMath.combinedConfidence(evidence, evaluatedAtMs)
     val band: ConfidenceBand get() = EvidenceMath.band(confidence)
 
     val observedCount: Int get() = evidence.count { it.kind == EvidenceKind.OBSERVED }

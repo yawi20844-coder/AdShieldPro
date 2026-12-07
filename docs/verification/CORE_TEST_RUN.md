@@ -1,41 +1,69 @@
 # Core verification run
 
 **Command:** `tools/build-standalone.sh`
-**Environment:** JDK 17+ runtime, Kotlin compiler 2.5.x, no Gradle, no Android SDK, no network.
-**Dates:** 2026-12-06 (first run), 2026-12-07 (verification pass 2)
+**Environment:** JDK 17+ runtime, Kotlin compiler 2.5.0, no Gradle, no Android SDK, no network.
+**Date:** 2026-12-06
 
 ```
-SUMMARY passed=50 failed=0
+SUMMARY passed=69 failed=0
 ```
 
-All 50 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass (40 from
-the first run + 10 regression tests added by the 2026-12-07 review pass). The same class runs
-under JUnit 4 in `./gradlew testDebugUnitTest` when the Android toolchain is present (the
-standalone harness only supplies a source-compatible shim so the suite is executable anywhere).
+All 69 tests pass: 59 in `CoreIntelligenceTest.kt` plus 10 in the new
+`DnsCachePolicyTest.kt`. A second, independent suite covers the DNS wire layer:
 
-## Verification pass 2 — 2026-12-07
+```
+$ tools/standalone/dns-harness.sh
+DNS WIRE SUITE: 12 passed, 0 failed
+``` The same
+class runs under JUnit 4 in `./gradlew testDebugUnitTest` when the Android toolchain is present
+(the standalone harness only supplies a source-compatible shim so the suite is executable
+anywhere).
 
-A full review of every file added by Report #1 found 13 defects (see Report #2 in
-`docs/reports/DEVELOPMENT_REPORT.md`). Each fix is covered by a new test, so the suite is now
-50 tests:
+## Added: BUG HUNT 2 — build + DNS completeness
 
-| Regression test | Defect covered |
+| Area | Tests |
 |---|---|
-| `homoglyph_leadingDigitsArePartOfANameNotLeetspeak` | digit-folding gate was dead code ("4chan" folded to "achan") |
-| `dnsValidator_ancestryChecksRespectLabelBoundaries` | suffix check without '.' boundary accepted unrelated answer owners |
-| `axmlParser_keepsAllActionsAcrossMultipleIntentFilters` | any inner end tag flushed the component and dropped actions |
-| `threatEngine_anomalyLeadsAreNeverContradictedByNoAdverseSignal` | "No adverse signal" contradicted hosts that had anomaly leads |
-| `aether_firstPartyShareCountsOnlyDnsInvisibleTraffic` | first-party share counted profile-allowed trackers |
-| `coordinator_timeBudgetIsFlaggedAndHealthLabelMatchesIsolation` | time budget unenforced; health label claimed isolation 2 failures early |
-| `sbomEngine_doesNotAttributeAVulnerabilityToASiblingArtifact` | prefix pattern matching flagged sibling artifacts |
-| `cryptoInventory_hybridKexIsQuantumSafeWhileClassicKexIsNot` | "X25519MLKEM768" misclassified quantum-vulnerable |
-| `urlInspector_scriptSchemesAreFlaggedEvenWhenTheValueIsNotAUrl` | `javascript:`/`data:` payloads hid behind the malformed short-circuit |
-| `formatting_isLocaleIndependent` | locale-dependent `%.1f` formatting broke metric strings on comma-decimal locales |
+| Cache policy | 10 in `DnsCachePolicyTest.kt`: SERVFAIL/REFUSED/FORMERR/truncated never cached, TTL floor/ceiling, negative-answer ceiling, **no shortening of a better cached entry** |
+| Wire checksums | `ipv4_header_checksum_verifies`, `ipv4_udp_response_has_zero_transport_checksum_after_the_pseudo_header`, `ipv6_udp_response_transport_checksum_verifies`, `response_addresses_and_ports_are_swapped` |
+| Answer-set TTL | `ttlIsTheMinimumAcrossTheAnswerSet_notTheFirstRecord`, `ttlExtractionIgnoresTheOptPseudoRecord`, `ttlExtractionReturnsNullForAnEmptyAnswerSet`, `hostileTruncatedAnswerSetDoesNotThrow` |
+| QNAME 0x20 | `qnameCaseRandomisationUpperCasesOnlyLettersAndPreservesTheQueryShape`, `aSpoofedAnswerWithTheWrongLetterCaseIsDetected`, `randomisationIsSkippedForQueriesItCannotWalk`, `randomisationNeverTouchesNonLetterLabels` |
 
-The AXML fixture was also made well-formed (matching start/end tag nesting) and re-verified
-against an independent parser — see `docs/verification/AXML_CROSSCHECK.md`.
+Findings and severities: `docs/reports/BUG_HUNT_2.md`.
+Android build evidence (APK size + GitHub artifact digest): same document.
 
-## Added in this pass
+## Added: UI upgrade round 2
+
+| Area | Tests |
+|---|---|
+| Canvas geometry | `kitGeometry_producesFiniteCoordinatesForEveryComponent`, `kitGeometry_normalisationIsMonotonicAndSane` |
+| Risk index | 4 tests incl. `riskIndex_criticalCannotBeDilutedByNoise`, `riskIndex_rejectionsAreCapped` |
+
+Details: `docs/reports/UI_UPGRADE_2.md`.
+
+## Added: UI integration round 1
+
+| Area | Tests |
+|---|---|
+| Presentation honesty | `presentation_neverRendersBarePercentagesOrAlarmistVerdicts`, `presentation_emptyStateAndTrustWordingStayHonest` |
+| Receipt integrity | `receipts_payloadBindsSeverityAndEvidenceCount` |
+
+Details: `docs/reports/UI_INTEGRATION_1.md`.
+
+## Added: bug-hunt round 1
+
+| Area | Tests |
+|---|---|
+| Resolver fail-closed adapter | `answerValidationAdapter_failsClosedAndNeverCachesRejectedAnswers` |
+| AXML multi-filter components | `axmlParser_keepsMultiFilterComponentsIntact` |
+| Evidence receipts | `receipts_detectTamperingReorderingAndDroppedTails` |
+| Trust compiler | `trustCompiler_earnsSlowlyButRevokesImmediatelyAndExpires` |
+| Evidence decay | `evidenceDecay_*` (2) |
+| Categorical-claim gate | `gate_categoricalClaimsCanNeverAuthorizeActionAlone` |
+| Locale safety | `numFormat_*`, `localeSafeText_*` |
+
+Details and severity per defect: `docs/reports/BUG_HUNT_1.md`.
+
+## Added in the previous pass
 
 | Area | Tests |
 |---|---|

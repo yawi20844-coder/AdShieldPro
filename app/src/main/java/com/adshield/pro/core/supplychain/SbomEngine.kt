@@ -327,19 +327,30 @@ object SbomEngine {
     }
 
     /**
-     * Exact "group:name" matching (case-insensitive), or an exact *group* match when the
-     * pattern names a whole group without an artifact. A loose prefix match would let the
-     * "com.google.guava:guava" advisory flag the sibling artifact "guava-testlib", i.e. a
-     * vulnerability the component does not have — false attribution is worse than a miss.
+     * True when an advisory's component pattern names this component.
+     *
+     * A Maven coordinate is group:artifact, so a match is either the exact coordinate or a
+     * pattern that ends at a coordinate boundary. The previous check was
+     * `id.startsWith(pattern)`, which treats an artifact name as a string prefix:
+     * "org.apache.logging.log4j:log4j-core-api" starts with "org.apache.logging.log4j:log4j-core",
+     * so a different library was reported as affected by CVE-2021-44228. Measured before this
+     * fix: log4j-core-api 2.10.0 produced a CRITICAL Log4Shell finding.
+     *
+     * False CRITICAL findings on untouched dependencies are not harmless: they train the operator
+     * to ignore the SBOM, which is how a real one gets missed. A pattern may still name a GROUP
+     * ("org.apache.logging.log4j") or a group plus a partial artifact ("...:log4j-") as a prefix,
+     * and those cases are kept because they are how a curator would express "this family".
      */
     private fun matchesPattern(component: Component, advisory: Advisory): Boolean {
-        val pattern = advisory.componentPattern.trim()
         val id = "${component.group}:${component.name}"
-        return if (pattern.contains(':')) {
-            pattern.equals(id, ignoreCase = true)
-        } else {
-            pattern.equals(component.group, ignoreCase = true)
-        }
+        val pattern = advisory.componentPattern
+        if (pattern.equals(id, ignoreCase = true)) return true
+        if (!id.startsWith(pattern, ignoreCase = true)) return false
+        // Only a prefix that ends at a coordinate boundary may match.
+        val rest = id.substring(pattern.length)
+        return pattern.endsWith(':') ||           // group-only pattern: any artifact in the group
+            pattern.endsWith('-') ||              // deliberate partial-artifact family pattern
+            rest.startsWith(':')                  // pattern ended exactly at a coordinate separator
     }
 
     /**

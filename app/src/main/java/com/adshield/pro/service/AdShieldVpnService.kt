@@ -27,15 +27,17 @@ import com.adshield.pro.engine.dns.UpstreamDnsResolver
 import com.adshield.pro.engine.filter.FilterRuleEngine
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
+import com.adshield.pro.core.dns.TunnelLoopGuard
+import com.adshield.pro.core.dns.UidAttributionCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentHashMap
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
@@ -59,12 +61,22 @@ class AdShieldVpnService : VpnService() {
     @Inject lateinit var filterRuleEngine: FilterRuleEngine
     @Inject lateinit var upstreamDnsResolver: UpstreamDnsResolver
 
+    /** Bounds how many DNS lookups this service runs at once. See QueryDispatcher. */
+    private val queryDispatcher = com.adshield.pro.core.dns.QueryDispatcher()
+
+    /** Collapses identical concurrent lookups into one upstream query. See InFlightCoalescer. */
+    private val coalescer = com.adshield.pro.core.dns.InFlightCoalescer()
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var vpnInterface: ParcelFileDescriptor? = null
     private var tunnelJob: Job? = null
     private val tunWriteLock = Any()
     private data class AppAttribution(val packageName: String, val label: String)
-    private val appAttributionByUid = ConcurrentHashMap<Int, AppAttribution>()
+    /**
+     * Bounded LRU of uid -> app. Replaces an unbounded ConcurrentHashMap that also cached transient
+     * lookup failures forever. See UidAttributionCache for the reasoning.
+     */
+    private val appAttributionByUid = UidAttributionCache(maxEntries = 512)
 
     @Volatile
     private var isPaused: Boolean = false
@@ -124,7 +136,11 @@ class AdShieldVpnService : VpnService() {
     }
 
     private fun startVpnTunnel() {
+        // Cancel the old loop AND wait for it to release the descriptor before closing it.
+        // Closing the fd out from under a blocked read made every further read fail instantly;
+        // combined with the old `continue`, that was an unbounded busy loop.
         tunnelJob?.cancel()
+        tunnelJob = null
         closeTunInterface()
 
         repository.updateVpnStatus(VpnStatus.STARTING)
@@ -202,19 +218,35 @@ class AdShieldVpnService : VpnService() {
         val inputStream = FileInputStream(pfd.fileDescriptor)
         val outputStream = FileOutputStream(pfd.fileDescriptor)
         val packetBuffer = ByteArray(MAX_PACKET_SIZE)
+        var consecutiveErrors = 0
 
         try {
-            while (serviceScope.isActive && vpnInterface != null) {
+            while (serviceScope.isActive) {
+                // The loop is bound to THIS descriptor, not to the reassignable `vpnInterface`
+                // field. Testing the field let a cancelled loop keep running against a closed
+                // descriptor after a config reload installed a new one (100% CPU spin).
+                if (pfd.fd == -1) break
                 val length = try {
-                    inputStream.read(packetBuffer)
+                    val read = inputStream.read(packetBuffer)
+                    consecutiveErrors = 0
+                    read
                 } catch (_: InterruptedIOException) {
                     break
                 } catch (e: Exception) {
-                    if (!serviceScope.isActive) break
+                    consecutiveErrors++
+                    val action = TunnelLoopGuard.afterReadError(
+                        descriptorStillValid = pfd.fd != -1,
+                        consecutiveErrors = consecutiveErrors,
+                        serviceActive = serviceScope.isActive
+                    )
+                    if (action == TunnelLoopGuard.Action.BREAK) break
                     continue
                 }
 
-                if (length <= 0) continue
+                if (length <= 0) {
+                    if (TunnelLoopGuard.afterEmptyRead(serviceScope.isActive) == TunnelLoopGuard.Action.BREAK) break
+                    continue
+                }
 
                 val parsedPacket = IpPacketFraming.parseIpPacket(packetBuffer, length) ?: continue
 
@@ -247,7 +279,52 @@ class AdShieldVpnService : VpnService() {
     ) {
         val dnsQuery = DnsPacketCodec.parseQuery(udpPacket.payload) ?: return
         val app = resolveDnsOwner(IpPacketFraming.PROTOCOL_UDP, udpPacket)
-        val dnsResponseBytes = processDnsQuery(dnsQuery, app)
+
+        // Admission control. The packet loop launches one coroutine per packet, and a stalled
+        // upstream makes a phone emit MORE queries, not fewer. Without a ceiling every one of
+        // them blocked a thread for up to 2.5s and the whole app's DNS queue never drained.
+        // Answering SERVFAIL here is a correct answer the client retries; dropping the packet
+        // would leave it waiting out its own timeout.
+        val key = dnsQuery.cacheKey
+        val admission = queryDispatcher.admit(key, System.currentTimeMillis())
+        if (admission.admission == com.adshield.pro.core.dns.QueryDispatcher.Admission.REJECTED) {
+            val servFail = DnsPacketCodec.buildServFailResponse(dnsQuery)
+            writeToTunSafe(outputStream, IpPacketFraming.buildUdpResponsePacket(udpPacket, servFail))
+            return
+        }
+
+        // Coalescing. A JOIN_EXISTING answer means an identical lookup is already running under
+        // this key, so this caller waits for that answer instead of repeating the round trip.
+        // NOTE: the client's transaction id differs per query, so the shared bytes are re-stamped
+        // below before they leave - otherwise the second app would receive an answer with the
+        // first app's id and discard it.
+        val dnsResponseBytes: ByteArray = try {
+            when (val role = coalescer.begin(key)) {
+                is com.adshield.pro.core.dns.InFlightCoalescer.Role.Leader ->
+                    try {
+                        val answer = processDnsQuery(dnsQuery, app)
+                        coalescer.finish(key, answer)
+                        answer
+                    } catch (t: Throwable) {
+                        coalescer.finish(key, null)   // followers retry for themselves
+                        throw t
+                    }
+                is com.adshield.pro.core.dns.InFlightCoalescer.Role.Follower -> {
+                    val shared = withContext(Dispatchers.IO) {
+                        coalescer.await(key, com.adshield.pro.core.dns.InFlightCoalescer.DEFAULT_AWAIT_TIMEOUT_MS)
+                    }
+                    // A follower that timed out or saw a failed leader does the work itself:
+                    // waiting forever would be worse than a duplicate lookup.
+                    if (shared != null) {
+                        DnsPacketCodec.rewriteTransactionId(shared, dnsQuery.transactionId)
+                    } else {
+                        processDnsQuery(dnsQuery, app)
+                    }
+                }
+            }
+        } finally {
+            queryDispatcher.release(key)
+        }
         val responseIpPacket = IpPacketFraming.buildUdpResponsePacket(udpPacket, dnsResponseBytes)
         writeToTunSafe(outputStream, responseIpPacket)
     }
@@ -268,7 +345,7 @@ class AdShieldVpnService : VpnService() {
         if ((flags and IpPacketFraming.TCP_FLAG_SYN) != 0 && (flags and IpPacketFraming.TCP_FLAG_ACK) == 0) {
             val synAck = IpPacketFraming.buildTcpResponsePacket(
                 request = tcpPacket,
-                seqNum = 1000L,
+                seqNum = TCP_SERVER_ISN,
                 ackNum = (tcpPacket.sequenceNumber + 1L) and 0xFFFFFFFFL,
                 flags = IpPacketFraming.TCP_FLAG_SYN or IpPacketFraming.TCP_FLAG_ACK
             )
@@ -283,15 +360,49 @@ class AdShieldVpnService : VpnService() {
                 val dnsQuery = DnsPacketCodec.parseQuery(tcpPacket.payload, 2, dnsLen)
                 if (dnsQuery != null) {
                     val app = resolveDnsOwner(IpPacketFraming.PROTOCOL_TCP, tcpPacket)
-                    val dnsResp = processDnsQuery(dnsQuery, app)
+                    val key = dnsQuery.cacheKey
+                    val admission = queryDispatcher.admit(key, System.currentTimeMillis())
+                    val dnsResp = if (admission.admission == com.adshield.pro.core.dns.QueryDispatcher.Admission.REJECTED) {
+                        DnsPacketCodec.buildServFailResponse(dnsQuery)
+                    } else {
+                        try {
+                            when (coalescer.begin(key)) {
+                                is com.adshield.pro.core.dns.InFlightCoalescer.Role.Leader ->
+                                    try {
+                                        val answer = processDnsQuery(dnsQuery, app)
+                                        coalescer.finish(key, answer)
+                                        answer
+                                    } catch (t: Throwable) {
+                                        coalescer.finish(key, null)
+                                        throw t
+                                    }
+                                is com.adshield.pro.core.dns.InFlightCoalescer.Role.Follower -> {
+                                    val shared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        coalescer.await(key, com.adshield.pro.core.dns.InFlightCoalescer.DEFAULT_AWAIT_TIMEOUT_MS)
+                                    }
+                                    if (shared != null) {
+                                        DnsPacketCodec.rewriteTransactionId(shared, dnsQuery.transactionId)
+                                    } else {
+                                        processDnsQuery(dnsQuery, app)
+                                    }
+                                }
+                            }
+                        } finally {
+                            queryDispatcher.release(key)
+                        }
+                    }
                     val tcpDnsPayload = ByteArray(2 + dnsResp.size)
                     tcpDnsPayload[0] = ((dnsResp.size ushr 8) and 0xFF).toByte()
                     tcpDnsPayload[1] = (dnsResp.size and 0xFF).toByte()
                     System.arraycopy(dnsResp, 0, tcpDnsPayload, 2, dnsResp.size)
 
+                    // The SYN consumed exactly one sequence number, so the client's
+                    // RCV.NXT is ISN+1. Sending our data segment at the bare ISN put it
+                    // *before* that point: the client treats it as an old duplicate and
+                    // silently drops it, which is what made TCP fallback hang until timeout.
                     val respSegment = IpPacketFraming.buildTcpResponsePacket(
                         request = tcpPacket,
-                        seqNum = tcpPacket.acknowledgmentNumber,
+                        seqNum = (TCP_SERVER_ISN + 1L) and 0xFFFFFFFFL,
                         ackNum = (tcpPacket.sequenceNumber + tcpPacket.payload.size) and 0xFFFFFFFFL,
                         flags = IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK,
                         tcpPayload = tcpDnsPayload
@@ -304,7 +415,7 @@ class AdShieldVpnService : VpnService() {
         if ((flags and IpPacketFraming.TCP_FLAG_FIN) != 0) {
             val finAck = IpPacketFraming.buildTcpResponsePacket(
                 request = tcpPacket,
-                seqNum = tcpPacket.acknowledgmentNumber,
+                seqNum = (TCP_SERVER_ISN + 1L) and 0xFFFFFFFFL,
                 ackNum = (tcpPacket.sequenceNumber + tcpPacket.payload.size + 1L) and 0xFFFFFFFFL,
                 flags = IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK
             )
@@ -323,22 +434,34 @@ class AdShieldVpnService : VpnService() {
             InetSocketAddress(InetAddress.getByAddress(packet.destinationAddress), packet.destinationPort)
         )
         if (uid == Process.INVALID_UID) return null
-        appAttributionByUid[uid]?.let { return it }
+        val now = System.currentTimeMillis()
+        appAttributionByUid.get(uid, now)?.let { (pkg, label) -> return AppAttribution(pkg, label) }
+        // A previous lookup for this uid failed very recently: skip PackageManager for a moment so a
+        // DNS burst cannot hammer it, but do NOT treat the failure as this app's identity.
+        if (appAttributionByUid.isKnownUnresolved(uid, now)) return null
         val packageName = packageManager.getPackagesForUid(uid)
             ?.firstOrNull { it != this.packageName }
             ?: packageManager.getPackagesForUid(uid)?.firstOrNull()
-            ?: return null
-        val appInfo = packageManager.getApplicationInfo(packageName, 0)
-        val attribution = AppAttribution(packageName, packageManager.getApplicationLabel(appInfo).toString())
-        appAttributionByUid[uid] = attribution
-        attribution
+        if (packageName == null) {
+            appAttributionByUid.putUnresolved(uid, now)
+            return null
+        }
+        val appInfo = runCatching { packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+        if (appInfo == null) {
+            appAttributionByUid.putUnresolved(uid, now)
+            return null
+        }
+        val label = runCatching { packageManager.getApplicationLabel(appInfo).toString() }.getOrNull()
+            ?: packageName
+        appAttributionByUid.putResolved(uid, packageName, label, now)
+        AppAttribution(packageName, label)
     }.getOrNull()
 
     private suspend fun processDnsQuery(
         query: DnsPacketCodec.ParsedDnsQuery,
         app: AppAttribution?
     ): ByteArray {
-        val currentSettings = preferencesRepository.getSettingsSnapshot()
+        val currentSettings = preferencesRepository.getHotSettings()
 
         // If protection is temporarily paused by user, forward directly to encrypted upstream DNS
         if (isPaused) {
@@ -354,7 +477,8 @@ class AdShieldVpnService : VpnService() {
                 protocolUsed = upstream.protocolUsed,
                 fromCache = upstream.fromCache,
                 appPackageName = app?.packageName,
-                appName = app?.label
+                appName = app?.label,
+                detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             return upstream.responseBytes
         }
@@ -379,7 +503,8 @@ class AdShieldVpnService : VpnService() {
                 protocolUsed = if (mode.blockSinkholeZeroIp) "Sinkhole 0.0.0.0" else "Local NXDOMAIN",
                 fromCache = false,
                 appPackageName = app?.packageName,
-                appName = app?.label
+                appName = app?.label,
+                detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             maybeRefreshNotificationCounter()
             return blockedBytes
@@ -605,6 +730,15 @@ class AdShieldVpnService : VpnService() {
 
         private const val VPN_MTU = 1500
         private const val MAX_PACKET_SIZE = 32767
+
+        /**
+         * The sequence number our stateless TCP responder uses for SYN-ACK.
+         *
+         * Every DATA and FIN segment we send must be at ISN+1, because the SYN consumed one
+         * sequence number. A single constant here (rather than a literal in three places) is what
+         * keeps the handshake and the data segment from drifting apart again.
+         */
+        private const val TCP_SERVER_ISN = 1000L
 
         const val VIRTUAL_IPV4_CLIENT = "10.215.173.1"
         const val VIRTUAL_IPV4_DNS = "10.215.173.2"

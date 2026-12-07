@@ -26,6 +26,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 private val Context.adShieldDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "adshield_pro_preferences"
@@ -37,6 +41,10 @@ data class AppSettingsState(
     val darkThemeMode: DarkThemePreference = DarkThemePreference.DARK,
     val protectionMode: ProtectionMode = ProtectionMode.STANDARD,
     val resolverConfig: DnsResolverConfig = DnsResolverConfig(),
+    /** User switch for hostile upstream-answer rejection. Persisted; survives process death. */
+    val answerValidationEnabled: Boolean = true,
+    /** User switch for DNS-0x20 QNAME case randomisation. Persisted; survives process death. */
+    val qnameCaseRandomisationEnabled: Boolean = true,
     val detailedDnsLoggingEnabled: Boolean = true,
     val logRetentionDays: Int = 7,
     val autoUpdateFiltersEnabled: Boolean = true,
@@ -91,6 +99,8 @@ class UserPreferencesRepository @Inject constructor(
         val CUSTOM_IPV4_PRIMARY = stringPreferencesKey("custom_ipv4_primary")
         val CUSTOM_IPV4_SECONDARY = stringPreferencesKey("custom_ipv4_secondary")
         val ENABLE_IPV6 = booleanPreferencesKey("enable_ipv6")
+        val ANSWER_VALIDATION = booleanPreferencesKey("upstream_answer_validation")
+        val QNAME_0X20 = booleanPreferencesKey("qname_case_randomisation")
         val DETAILED_LOGGING = booleanPreferencesKey("detailed_dns_logging_enabled")
         val LOG_RETENTION_DAYS = intPreferencesKey("log_retention_days")
         val AUTO_UPDATE_FILTERS = booleanPreferencesKey("auto_update_filters")
@@ -166,6 +176,11 @@ class UserPreferencesRepository @Inject constructor(
                 customSecondaryIpv4 = prefs[Keys.CUSTOM_IPV4_SECONDARY] ?: "1.0.0.1",
                 enableIpv6 = prefs[Keys.ENABLE_IPV6] ?: true
             ),
+            // Hostile-answer validation and 0x20 QNAME randomisation are security switches the user
+            // can turn off. They MUST survive process death: a switch that silently flips back to ON
+            // after a restart tells the user something untrue about their own device.
+            answerValidationEnabled = prefs[Keys.ANSWER_VALIDATION] ?: true,
+            qnameCaseRandomisationEnabled = prefs[Keys.QNAME_0X20] ?: true,
             detailedDnsLoggingEnabled = prefs[Keys.DETAILED_LOGGING] ?: true,
             logRetentionDays = prefs[Keys.LOG_RETENTION_DAYS] ?: 7,
             autoUpdateFiltersEnabled = prefs[Keys.AUTO_UPDATE_FILTERS] ?: true,
@@ -193,7 +208,33 @@ class UserPreferencesRepository @Inject constructor(
         )
     }
 
+    /**
+     * Hot-path settings memo, shared by the VPN service.
+     *
+     * Reading settings costs a DataStore emit plus a decode of every preference; the DNS service
+     * needs the protection mode for every query. The memo is invalidated by [writeAndInvalidate],
+     * which every setter below funnels through.
+     */
+    val hotPathSettings = com.adshield.pro.core.dns.SettingsMemo<AppSettingsState>(ttlMs = 2_000L)
+
+    /** A settings snapshot suitable for the per-query path. */
+    suspend fun getHotSettings(): AppSettingsState =
+        hotPathSettings.getOrLoad(System.currentTimeMillis()) { getSettingsSnapshot() }
+
     suspend fun getSettingsSnapshot(): AppSettingsState = settingsFlow.first()
+
+    init {
+        // Automatic invalidation. Rather than hunting 26 DataStore write sites (and forgetting the
+        // 27th), the memo listens to the preference flow itself: every emit means the underlying
+        // values changed, so the cached snapshot can no longer be trusted.
+        //
+        // The subscription is deliberately process-lifetime and unbounded-free: DataStore emits on
+        // IO, and this collector does one assignment per change. It is cancelled with the process,
+        // which is exactly the lifetime the memo has.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            settingsFlow.collect { hotPathSettings.invalidate() }
+        }
+    }
 
     suspend fun setVpnShouldRemainActive(active: Boolean) {
         context.adShieldDataStore.edit { it[Keys.VPN_ACTIVE] = active }
@@ -221,6 +262,16 @@ class UserPreferencesRepository @Inject constructor(
             prefs[Keys.CUSTOM_IPV4_SECONDARY] = config.customSecondaryIpv4.trim()
             prefs[Keys.ENABLE_IPV6] = config.enableIpv6
         }
+    }
+
+    /** Persists the answer-validation switch so the UI never misreports it after a restart. */
+    suspend fun setAnswerValidationEnabled(enabled: Boolean) {
+        context.adShieldDataStore.edit { prefs -> prefs[Keys.ANSWER_VALIDATION] = enabled }
+    }
+
+    /** Persists the 0x20 QNAME randomisation switch. */
+    suspend fun setQnameCaseRandomisationEnabled(enabled: Boolean) {
+        context.adShieldDataStore.edit { prefs -> prefs[Keys.QNAME_0X20] = enabled }
     }
 
     suspend fun setDetailedDnsLogging(enabled: Boolean) {
@@ -257,6 +308,25 @@ class UserPreferencesRepository @Inject constructor(
             val current = prefs[Keys.BROWSER_EXCEPTIONS]?.toMutableSet() ?: mutableSetOf()
             if (allowlisted) current.add(normalized) else current.remove(normalized)
             prefs[Keys.BROWSER_EXCEPTIONS] = current
+        }
+    }
+
+    /**
+     * Replaces both exception sets atomically (one DataStore write).
+     *
+     * A restore must reproduce the file's state. Calling the per-item toggles could only ever ADD,
+     * so exceptions granted after the backup was taken survived the restore - the user was left
+     * with a state their file never described.
+     */
+    suspend fun replaceExceptionSets(browserSiteExceptions: Set<String>, excludedAppPackages: Set<String>) {
+        val normalizedSites = browserSiteExceptions
+            .map { it.trim().lowercase().removePrefix("www.") }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val normalizedPackages = excludedAppPackages.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        context.adShieldDataStore.edit { prefs ->
+            prefs[Keys.BROWSER_EXCEPTIONS] = normalizedSites
+            prefs[Keys.EXCLUDED_PACKAGES] = normalizedPackages
         }
     }
 

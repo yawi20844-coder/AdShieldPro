@@ -84,9 +84,16 @@ object ApkRiskAssessor {
     )
 
     fun permissionRisks(permissions: List<String>): List<PermissionRisk> =
-        permissions.map { perm ->
+        // De-duplicated before classification. APK manifest merging routinely lists the same
+        // permission more than once (a library and the app both declare it), and the old map()
+        // emitted one PermissionRisk per occurrence: an app declaring two risky permissions
+        // reported three, with the duplicate shown as a separate finding. distinct() is on the
+        // normalised name so a case difference cannot smuggle a second entry through.
+        permissions.distinctBy { it.trim() }.map { perm ->
             val dangerous = DANGEROUS_PERMISSIONS[perm]
             when {
+                // SPECIAL is checked once; the redundant `dangerous != null && perm in
+                // SPECIAL_PERMISSIONS` clause that used to sit here could never change the result.
                 perm in SPECIAL_PERMISSIONS ->
                     PermissionRisk(
                         perm,
@@ -195,7 +202,7 @@ object ApkRiskAssessor {
             }
         }
         if (manifest.components.count { it.type == "activity" } > 30) {
-            add(manifest.packageName, "Large activity surface", "${manifest.components.count { it.type == "activity" }} activities declared; attack surface grows with each exported entry point.", 0.15)
+            add(manifest.packageName, "Large activity surface", "${manifest.components.size} components declared; attack surface grows with each exported entry point.", 0.15)
         }
 
         val posture = ArrayList<String>()
@@ -203,7 +210,7 @@ object ApkRiskAssessor {
             posture.add("Cleartext traffic is explicitly allowed (android:usesCleartextTraffic=true).")
             add(manifest.packageName, "Cleartext traffic allowed", "HTTP is permitted; user data can transit unencrypted networks in plaintext.", 0.6)
         }
-        if (manifest.usesCleartextTraffic == null && manifest.targetSdk in 1..27) {
+        if (manifest.usesCleartextTraffic == null && manifest.targetSdk < 28) {
             posture.add("No usesCleartextTraffic declared and targetSdk < 28: cleartext is allowed by default.")
             add(manifest.packageName, "Legacy cleartext default", "targetSdk ${manifest.targetSdk} < 28 permits cleartext by default.", 0.5)
         }

@@ -258,8 +258,8 @@ class Incident(val id: String, val openedAtMs: Long) {
 
     /**
      * Prioritisation score (Part 29.4). Higher is more urgent. Deterministic and documented:
-     * severity dominates, confidence scales it, breadth (independent producers) adds at most 10%,
-     * and breadth is capped at three producers so one noisy component cannot manufacture urgency.
+     * severity dominates, confidence scales it, breadth (independent producers) adds at most 15%,
+     * and breadth is capped so one noisy component cannot manufacture urgency.
      */
     fun priority(): Double {
         val breadth = events.map { it.producer }.distinct().size.coerceAtMost(3)

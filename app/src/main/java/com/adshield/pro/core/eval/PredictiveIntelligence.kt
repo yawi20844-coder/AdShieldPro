@@ -1,5 +1,6 @@
 package com.adshield.pro.core.eval
 
+import com.adshield.pro.core.util.NumFormat.fixed
 import kotlin.math.exp
 import kotlin.math.ln
 
@@ -23,10 +24,6 @@ import kotlin.math.ln
  */
 object PredictiveIntelligence {
 
-    /** Locale-independent number formatting so reports are byte-stable on every device. */
-    private fun fmt(pattern: String, value: Double): String =
-        java.lang.String.format(java.util.Locale.US, pattern, value)
-
     /** Minimum observation days before any trend statement is made at all. */
     const val MIN_DAYS_FOR_TREND = 14
 
@@ -48,8 +45,8 @@ object PredictiveIntelligence {
         fun describe(): String = if (!available) {
             "Forecast unavailable: $reason"
         } else {
-            "Expected ${fmt("%.1f", expected)} events/day (interval ${fmt("%.0f", lowBound)}–" +
-                "${fmt("%.0f", highBound)}), direction $direction. " +
+            "Expected ${fixed(expected, 1)} events/day (interval ${fixed(lowBound, 0)}–" +
+                "${fixed(highBound, 0)}), direction $direction. " +
                 "Statistical trend, not a guarantee; interval widens with noise."
         }
     }
@@ -158,7 +155,7 @@ object PredictiveIntelligence {
         return Forecast(
             available = true,
             reason = if (direction == Direction.STABLE) {
-                "trend not distinguishable from noise (deviance ${fmt("%.2f", improvement)} ≤ $MIN_DEVIANCE_IMPROVEMENT)"
+                "trend not distinguishable from noise (deviance ${fixed(improvement, 2)} ≤ $MIN_DEVIANCE_IMPROVEMENT)"
             } else "",
             slopePerDay = b,
             expected = expected,

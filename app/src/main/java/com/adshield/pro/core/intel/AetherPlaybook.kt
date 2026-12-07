@@ -1,5 +1,7 @@
 package com.adshield.pro.core.intel
 
+import com.adshield.pro.core.util.NumFormat.fixed
+
 /**
  * AETHER — advertising and tracker intelligence.
  *
@@ -227,10 +229,7 @@ object AetherPlaybook {
     data class Measurement(
         val rawTotal: Int,
         val rawBlockable: Int,
-        /** Endpoints DNS cannot separate from content (first-party / measure-only). */
         val rawMeasureOnly: Int,
-        /** Blockable endpoints the current profile deliberately leaves allowed. */
-        val rawAllowedByProfile: Int,
         val siteDeduplicatedTotal: Int,
         val siteDeduplicatedBlocked: Int,
         val rawBlockRatio: Double,
@@ -240,13 +239,10 @@ object AetherPlaybook {
         val firstPartyShare: Double
     ) {
         fun summary(): String =
-            "Raw ${rawBlockable}/${rawTotal} (${pct(rawBlockRatio)}) blocked; " +
+            "Raw ${rawBlockable}/${rawTotal} (${fixed(rawBlockRatio * 100, 1)}%) blocked; " +
                 "site-deduplicated ${siteDeduplicatedBlocked}/${siteDeduplicatedTotal} " +
-                "(${pct(siteBlockRatio)}); first-party ad traffic DNS cannot see: " +
-                "${pct(firstPartyShare)}; blockable but allowed by this profile: $rawAllowedByProfile."
-
-        private fun pct(v: Double): String =
-            java.lang.String.format(java.util.Locale.US, "%.1f", v * 100) + "%"
+                "(${fixed(siteBlockRatio * 100, 1)}%); first-party ad traffic DNS cannot see: " +
+                "${fixed(firstPartyShare * 100, 1)}%."
     }
 
     fun measure(
@@ -259,14 +255,14 @@ object AetherPlaybook {
         val byVendor = HashMap<String, Int>()
         val byCategory = HashMap<String, Int>()
         var rawBlockable = 0
-        var rawFirstParty = 0
-        var rawAllowedByProfile = 0
+        var rawMeasureOnly = 0
 
         for (host in hosts) {
             val site = DomainUtils.registrableDomain(host)
             bySiteSeen.add(site)
             val rule = classify(host)
             if (rule == null) {
+                if (byVendor["Unclassified"] == null) byVendor["Unclassified"] = 0
                 byVendor["Unclassified"] = (byVendor["Unclassified"] ?: 0) + 1
                 continue
             }
@@ -278,27 +274,23 @@ object AetherPlaybook {
                     if (!allowedUnderProfile(rule, profile)) bySiteBlockedSeen.add(site)
                 }
                 EndpointClass.BREAKAGE_RISK -> {
-                    if (allowedUnderProfile(rule, profile)) rawAllowedByProfile++
+                    if (allowedUnderProfile(rule, profile)) rawMeasureOnly++
                     else {
                         rawBlockable++
                         bySiteBlockedSeen.add(site)
                     }
                 }
-                EndpointClass.MEASURE_ONLY_FIRST_PARTY -> rawFirstParty++
+                EndpointClass.MEASURE_ONLY_FIRST_PARTY -> rawMeasureOnly++
                 EndpointClass.UNKNOWN -> Unit
             }
         }
 
         val rawTotal = hosts.size
-        // "first-party share" counts ONLY endpoints DNS cannot separate from content.
-        // Blockable-but-allowed endpoints are visible to DNS; counting them here would
-        // overstate "traffic DNS cannot see". They are reported separately.
-        val firstParty = if (rawTotal > 0) rawFirstParty.toDouble() / rawTotal else 0.0
+        val firstParty = if (rawTotal > 0) rawMeasureOnly.toDouble() / rawTotal else 0.0
         return Measurement(
             rawTotal = rawTotal,
             rawBlockable = rawBlockable,
-            rawMeasureOnly = rawFirstParty,
-            rawAllowedByProfile = rawAllowedByProfile,
+            rawMeasureOnly = rawMeasureOnly,
             siteDeduplicatedTotal = bySiteSeen.size,
             siteDeduplicatedBlocked = bySiteBlockedSeen.size,
             rawBlockRatio = if (rawTotal > 0) rawBlockable.toDouble() / rawTotal else 0.0,
@@ -360,21 +352,71 @@ object AetherPlaybook {
     ): List<RuleConflict> {
         val conflicts = ArrayList<RuleConflict>()
         val allowIndex = HashMap<String, String>()
+        // An empty rule is not a rule. "" and "." both normalize to the empty string, so an empty
+        // entry on each side used to "conflict" with itself and the UI showed a conflict for a
+        // domain with no name. Skipped at the source rather than filtered later, so the nested
+        // comparisons below can never be handed an empty prefix (which would match everything).
         for ((source, domains) in allowlists) {
-            for (d in domains) allowIndex.putIfAbsent(DomainUtils.normalize(d), source)
+            for (d in domains) {
+                val norm = DomainUtils.normalize(d)
+                if (norm.isEmpty()) continue
+                allowIndex.putIfAbsent(norm, source)
+            }
         }
         for ((source, domains) in blocklists) {
             for (d in domains) {
                 val norm = DomainUtils.normalize(d)
-                val allowSource = allowIndex[norm] ?: continue
-                conflicts.add(
-                    RuleConflict(
-                        domain = norm,
-                        allowSource = allowSource,
-                        blockSource = source,
-                        resolution = "Allow rule from '$allowSource' wins by precedence; remove it to re-enable '$source' blocking."
+                if (norm.isEmpty()) continue
+                // A conflict is not only an IDENTICAL domain on both sides. The common and more
+                // dangerous shape is a broad block with a narrow allow underneath it:
+                // feed blocks "example.com", user allows "ads.example.com". The old code only
+                // compared exact strings, so that pair was reported as no conflict at all - the
+                // operator was told the two lists agree when they silently disagree. Reported
+                // here with direction, because "the allow is broader" and "the block is broader"
+                // mean very different things to the person resolving them.
+                val allowSource = allowIndex[norm]
+                if (allowSource != null) {
+                    conflicts.add(
+                        RuleConflict(
+                            domain = norm,
+                            allowSource = allowSource,
+                            blockSource = source,
+                            resolution = "Allow rule from '$allowSource' wins by precedence; remove it to re-enable '$source' blocking."
+                        )
                     )
-                )
+                    continue
+                }
+                val narrowerAllow = allowIndex.entries.firstOrNull { (allowed, _) ->
+                    allowed.endsWith(".$norm")
+                }
+                if (narrowerAllow != null) {
+                    conflicts.add(
+                        RuleConflict(
+                            domain = narrowerAllow.key,
+                            allowSource = narrowerAllow.value,
+                            blockSource = source,
+                            resolution = "'$source' blocks '$norm' but '${narrowerAllow.value}' allows " +
+                                "the narrower '${narrowerAllow.key}' inside it. The allow wins for that " +
+                                "subdomain and everything else under '$norm' stays blocked."
+                        )
+                    )
+                    continue
+                }
+                val broaderAllow = allowIndex.entries.firstOrNull { (allowed, _) ->
+                    norm.endsWith(".$allowed")
+                }
+                if (broaderAllow != null) {
+                    conflicts.add(
+                        RuleConflict(
+                            domain = norm,
+                            allowSource = broaderAllow.value,
+                            blockSource = source,
+                            resolution = "'${broaderAllow.value}' allows '${broaderAllow.key}' and everything " +
+                                "under it, so the '$source' block on '$norm' can never take effect. " +
+                                "Remove the allow or narrow it to specific subdomains."
+                        )
+                    )
+                }
             }
         }
         return conflicts.sortedBy { it.domain }

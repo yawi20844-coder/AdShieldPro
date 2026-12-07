@@ -31,16 +31,35 @@ object CanonicalJson {
 
     fun num(value: Int): String = value.toString()
 
-    fun num(value: Double): String =
-        if (value.isNaN() || value.isInfinite()) "null" else {
-            // Deterministic, locale-independent representation.
-            val rounded = kotlin.math.round(value * 10000.0) / 10000.0
-            if (rounded == kotlin.math.floor(rounded) && kotlin.math.abs(rounded) < 1e15) {
-                rounded.toLong().toString() + ".0"
-            } else {
-                rounded.toString()
-            }
-        }
+    /**
+     * Deterministic, locale-independent, VALID JSON number for a Double.
+     *
+     * Three defects were fixed here, all of which harmed signed payloads:
+     *
+     * 1. Rounding to 4 decimals turned a small non-zero value into a literal zero
+     *    (1e-9 -> "0.0"), so a receipt could attest to evidence weight 0 that was never 0.
+     * 2. The same rounding made distinct values collide (0.86752 and 0.867549 hashed and
+     *    signed identically), so a signed record could not distinguish two different
+     *    confidences - exactly the property a receipt exists to provide.
+     * 3. `toString()` on a large value emits exponent notation ("1.0E20"), which is not
+     *    legal JSON. A third party verifying an exported bundle with any conforming parser
+     *    would reject the document or read a different number than we signed.
+     *
+     * Doubles are now emitted at full precision, in plain decimal form, with no exponent and
+     * a guaranteed fractional part. NaN/Infinity stay as `null` because they are not numbers
+     * JSON can express, and silently substituting a finite value would be worse.
+     */
+    fun num(value: Double): String {
+        if (value.isNaN() || value.isInfinite()) return "null"
+        if (value == 0.0) return "0.0" // also normalises -0.0
+        // Shortest representation that round-trips to the same Double (JDK 19+ semantics,
+        // available here as Double.toString with exponent notation removed). This keeps a
+        // confidence readable ("0.8675") while remaining exact: parsing it back yields the
+        // identical bit pattern. BigDecimal's full expansion was accurate but produced 63
+        // characters for 0.8675, which is unusable in a report a human is meant to read.
+        val text = java.math.BigDecimal(value.toString()).toPlainString()
+        return if (text.contains('.')) text else "$text.0"
+    }
 
     fun bool(value: Boolean): String = if (value) "true" else "false"
 

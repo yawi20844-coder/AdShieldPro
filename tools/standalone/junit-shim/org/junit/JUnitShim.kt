@@ -77,6 +77,14 @@ object Assert {
     }
 
     @JvmStatic
+    fun assertEquals(expected: Float, actual: Float, delta: Float) =
+        assertEquals(null, expected.toDouble(), actual.toDouble(), delta.toDouble())
+
+    @JvmStatic
+    fun assertEquals(message: String?, expected: Float, actual: Float, delta: Float) =
+        assertEquals(message, expected.toDouble(), actual.toDouble(), delta.toDouble())
+
+    @JvmStatic
     fun assertEquals(expected: Double, actual: Double, delta: Double) = assertEquals(null, expected, actual, delta)
 
     @JvmStatic
@@ -87,6 +95,26 @@ object Assert {
     }
 
     @JvmStatic
+    fun assertArrayEquals(expected: ByteArray?, actual: ByteArray?) =
+        assertArrayEquals(null, expected, actual)
+
+    fun assertArrayEquals(message: String?, expected: ByteArray?, actual: ByteArray?) {
+        if (expected == null && actual == null) return
+        if (expected == null || actual == null) {
+            fail((message ?: "") + ": one array was null (expected ${expected?.size}, actual ${actual?.size})")
+        }
+        if (!expected!!.contentEquals(actual!!)) {
+            val common = minOf(expected.size, actual.size)
+            var first = -1
+            for (i in 0 until common) if (expected[i] != actual[i]) { first = i; break }
+            if (first < 0) first = common
+            fail(
+                (message ?: "") + ": arrays differ at index $first " +
+                    "(expected ${expected.size} bytes, actual ${actual.size} bytes)"
+            )
+        }
+    }
+
     fun fail(message: String) {
         throw AssertionError(message)
     }

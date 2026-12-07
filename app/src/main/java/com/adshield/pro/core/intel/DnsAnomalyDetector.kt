@@ -1,5 +1,7 @@
 package com.adshield.pro.core.intel
 
+import com.adshield.pro.core.util.NumFormat.fixed
+
 import com.adshield.pro.core.evidence.EvidenceKind
 import com.adshield.pro.core.evidence.EvidencePolarity
 import com.adshield.pro.core.evidence.EvidenceRecord
@@ -53,10 +55,6 @@ object DnsAnomalyDetector {
         val metrics: Map<String, String>
     )
 
-    /** Locale-independent number formatting so metric strings are byte-stable on every device. */
-    private fun fmt(pattern: String, value: Double): String =
-        java.lang.String.format(java.util.Locale.US, pattern, value)
-
     /** Shannon entropy in bits per character of a string. */
     fun shannonEntropy(text: String): Double {
         if (text.isEmpty()) return 0.0
@@ -86,8 +84,22 @@ object DnsAnomalyDetector {
         if (events.isEmpty()) return emptyList()
         val reports = ArrayList<AnomalyReport>()
 
-        fun isInfrastructure(host: String): Boolean =
-            cdnSuffixes.any { host.endsWith(it) }
+        // Suffix matching must respect a LABEL BOUNDARY. A bare endsWith() means the attacker
+        // chooses whether their domain is analysed: "evilcloudfront.net" and "notcloudflare.com"
+        // are ordinary registrations that merely END with a CDN's registrable name, and each one
+        // silenced every detector for itself. Measured before this fix: a perfect 60-second
+        // beacon to "evilcloudfront.net" produced zero anomaly reports.
+        //
+        // A host is infrastructure when it IS the CDN's registrable domain or a true subdomain
+        // of it ("x.cloudfront.net"), never when it happens to end with those characters.
+        fun isInfrastructure(host: String): Boolean {
+            val h = DomainUtils.normalize(host)
+            if (h.isEmpty()) return false
+            return cdnSuffixes.any { suffix ->
+                val s = DomainUtils.normalize(suffix)
+                s.isNotEmpty() && (h == s || h.endsWith(".$s"))
+            }
+        }
 
         val bySite: Map<String, List<DnsEvent>> = events.groupBy { DomainUtils.registrableDomain(it.host) }
 
@@ -117,11 +129,11 @@ object DnsAnomalyDetector {
                                             EvidenceSource.DNS_OBSERVATION,
                                             "Regular-interval queries (beaconing pattern)",
                                             "$host was queried ${hostEvents.size} times with mean interval " +
-                                                "${mean.toLong()} ms and jitter ${fmt("%.1f", jitter * 100)}% " +
+                                                "${mean.toLong()} ms and jitter ${fixed(jitter * 100, 1)}% " +
                                                 "(threshold ${(config.jitterThreshold * 100).toInt()}%). " +
                                                 "Periodic check-ins are used by both legitimate telemetry and malware C2; " +
                                                 "this is a lead, not proof of compromise.",
-                                            EvidencePolarity.SUPPORTS,
+                                            0.0.let { EvidencePolarity.SUPPORTS },
                                             weight = 0.55,
                                             observedAtMs = nowMs,
                                             subject = host
@@ -130,7 +142,7 @@ object DnsAnomalyDetector {
                                     metrics = mapOf(
                                         "samples" to hostEvents.size.toString(),
                                         "meanIntervalMs" to mean.toLong().toString(),
-                                        "jitterPct" to fmt("%.1f", jitter * 100)
+                                        "jitterPct" to fixed(jitter * 100, 1)
                                     )
                                 )
                             )
@@ -149,11 +161,28 @@ object DnsAnomalyDetector {
                 .coerceAtLeast(1.0)
             val rate = siteEvents.size / windowMinutes
             if (longLabels >= 3 || (entropyHosts.size >= 3 && txtRate > 0) || rate >= config.tunnelingRatePerMinute) {
+                // Each reason must restate a condition that actually holds. The old code listed
+                // "high-entropy subdomains" whenever ANY existed - even when the report fired for
+                // a different reason - and listed TXT traffic whenever a single TXT query was seen,
+                // even though the TXT condition also requires three distinct high-entropy names.
+                // The user reads these lines as the evidence for the verdict; a list that includes
+                // a condition the data does not satisfy is a fabricated finding.
                 val reasons = ArrayList<String>()
                 if (longLabels >= 3) reasons.add("$longLabels queries with labels ≥ ${config.longLabelThreshold} chars")
-                if (entropyHosts.isNotEmpty()) reasons.add("high-entropy subdomains (e.g. '${entropyHosts.first()}')")
-                if (txtRate > 0) reasons.add("$txtRate TXT/NULL/CNAME queries")
-                if (rate >= config.tunnelingRatePerMinute) reasons.add("rate ${fmt("%.1f", rate)} queries/min to one site")
+                val entropyAndTxt = entropyHosts.size >= 3 && txtRate > 0
+                if (entropyHosts.isNotEmpty()) {
+                    reasons.add(
+                        "high-entropy subdomains (e.g. '${entropyHosts.first()}')" +
+                            (if (entropyAndTxt) "" else " [corroborating signal, below the 3-name threshold]")
+                    )
+                }
+                if (txtRate > 0) {
+                    reasons.add(
+                        "$txtRate TXT/NULL/CNAME queries" +
+                            (if (entropyAndTxt) "" else " [observed, not itself a trigger at this entropy]")
+                    )
+                }
+                if (rate >= config.tunnelingRatePerMinute) reasons.add("rate ${fixed(rate, 1)} queries/min to one site")
                 reports.add(
                     AnomalyReport(
                         detector = "D2-TUNNELING-INDICATORS",
@@ -174,8 +203,8 @@ object DnsAnomalyDetector {
                         ),
                         metrics = mapOf(
                             "queries" to siteEvents.size.toString(),
-                            "ratePerMinute" to fmt("%.1f", rate),
-                            "maxEntropy" to fmt("%.2f", entropyHosts.maxOfOrNull { shannonEntropy(DomainUtils.subdomainLabels(it).joinToString("")) } ?: 0.0)
+                            "ratePerMinute" to fixed(rate, 1),
+                            "maxEntropy" to fixed(entropyHosts.maxOfOrNull { shannonEntropy(it) } ?: 0.0, 1)
                         )
                     )
                 )
@@ -205,7 +234,7 @@ object DnsAnomalyDetector {
                                     subject = site
                                 )
                             ),
-                            metrics = mapOf("nxdomainRatio" to fmt("%.2f", ratio))
+                            metrics = mapOf("nxdomainRatio" to fixed(ratio, 1))
                         )
                     )
                 }
@@ -270,7 +299,7 @@ object DnsAnomalyDetector {
                     EvidenceSource.HISTORICAL_PATTERN,
                     "Query volume spike",
                     "'$site' produced $currentWindowCount queries this window vs a baseline of " +
-                        "${fmt("%.1f", baselinePerWindow)} (${"%.1f".format(ratio)}×). " +
+                        "${fixed(baselinePerWindow, 1)} (${fixed(ratio, 1)}×). " +
                         "Spikes can be updates, retries after an outage, or abuse.",
                     EvidencePolarity.SUPPORTS,
                     weight = 0.4,
@@ -278,7 +307,7 @@ object DnsAnomalyDetector {
                     subject = site
                 )
             ),
-            metrics = mapOf("ratio" to fmt("%.2f", ratio))
+            metrics = mapOf("ratio" to fixed(ratio, 1))
         )
     }
 

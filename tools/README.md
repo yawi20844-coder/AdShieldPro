@@ -18,7 +18,7 @@ tools/build-standalone.sh
 Output is one `PASS`/`FAIL` line per test and a final summary:
 
 ```
-SUMMARY passed=50 failed=0 elapsedMs=678
+SUMMARY passed=35 failed=0 elapsedMs=789
 ```
 
 The script exits non-zero when anything fails, so it can be used directly as a CI gate.

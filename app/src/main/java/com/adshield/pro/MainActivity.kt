@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
@@ -52,6 +53,7 @@ import com.adshield.pro.domain.model.VpnStatus
 import com.adshield.pro.ui.screens.ActivityScreen
 import com.adshield.pro.ui.screens.AdBlockerHubScreen
 import com.adshield.pro.ui.screens.HomeScreen
+import com.adshield.pro.ui.screens.IntelligenceScreen
 import com.adshield.pro.ui.screens.OptimizerScreen
 import com.adshield.pro.ui.screens.SettingsScreen
 import com.adshield.pro.ui.theme.AdShieldProTheme
@@ -63,7 +65,14 @@ enum class MainNavDestination(val label: String, val icon: ImageVector) {
     AD_BLOCKER("Ad Blocker", Icons.Default.Shield),
     OPTIMIZER("Optimizer", Icons.Default.Bolt),
     STATISTICS("Statistics", Icons.Default.Analytics),
-    SETTINGS("Settings", Icons.Default.Settings)
+    SETTINGS("Settings", Icons.Default.Settings),
+
+    /**
+     * Intelligence is reachable from Home and declared here so the existing navigation state
+     * machine can hold it. It is NOT added to the bottom bar, which keeps the five-tab layout
+     * exactly as it was.
+     */
+    INTELLIGENCE("Intelligence", Icons.Default.Security)
 }
 
 @AndroidEntryPoint
@@ -93,6 +102,7 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
 
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val intelligenceState by viewModel.intelligenceState.collectAsStateWithLifecycle()
     val recentLogs by viewModel.recentLogs.collectAsStateWithLifecycle()
     val liveTopApps by viewModel.liveTopApps.collectAsStateWithLifecycle()
     val topBlockedDomains by viewModel.topBlockedDomains.collectAsStateWithLifecycle()
@@ -236,7 +246,11 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
         bottomBar = {
             if (!showAboutScreen) {
                 NavigationBar {
-                    MainNavDestination.entries.forEach { dest ->
+                    // Exactly the five original tabs. INTELLIGENCE is reachable from Home only,
+                    // so the navigation bar stays byte-for-byte the same shape as before.
+                    MainNavDestination.entries
+                        .filter { it != MainNavDestination.INTELLIGENCE }
+                        .forEach { dest ->
                         NavigationBarItem(
                             selected = currentTab == dest,
                             onClick = { currentTab = dest },
@@ -294,7 +308,8 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     onSelectProtectionMode = viewModel::setProtectionMode,
                     onTriggerFilterSync = viewModel::triggerManualFilterUpdate,
                     onRunOptimizeNow = viewModel::runOneTapSmartBoost,
-                    onOpenOptimizerTab = { currentTab = MainNavDestination.OPTIMIZER }
+                    onOpenOptimizerTab = { currentTab = MainNavDestination.OPTIMIZER },
+                    onOpenIntelligence = { currentTab = MainNavDestination.INTELLIGENCE }
                 )
 
                 MainNavDestination.AD_BLOCKER -> AdBlockerHubScreen(
@@ -391,6 +406,20 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     onChangeThemePreference = viewModel::setDarkThemePreference,
                     onExportBackupJson = viewModel::exportFullBackupJson,
                     onRestoreBackupJson = viewModel::restoreFullBackupJson
+                )
+
+                MainNavDestination.INTELLIGENCE -> IntelligenceScreen(
+                    state = intelligenceState,
+                    onToggleValidation = viewModel::setAnswerValidationEnabled,
+                    onToggleQnameCase = viewModel::setQnameCaseRandomisationEnabled,
+                    onRunAnalysis = viewModel::runIntelligenceAnalysis,
+                    onExportReceipts = {
+                        viewModel.exportEvidenceReceipts { json ->
+                            viewModel.showFeedback(
+                                "Receipts exported (${json.length} chars) - hash-chained and verifiable offline"
+                            )
+                        }
+                    }
                 )
             }
         }

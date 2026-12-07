@@ -36,6 +36,30 @@ data class DnsLogEntity(
     val protocolUsed: String
 )
 
+/**
+ * Per-app, per-day query tally.
+ *
+ * Previously these counters existed only in memory, so every service restart erased the answer to
+ * "which app is showing me ads". Persisting them turns that into a fact the user can check.
+ */
+@Entity(
+    tableName = "app_daily_stats",
+    primaryKeys = ["date_epoch_day", "package_name"],
+    indices = [Index(value = ["date_epoch_day"])]
+)
+data class AppDailyStatEntity(
+    @ColumnInfo(name = "date_epoch_day")
+    val dateEpochDay: Long,
+    @ColumnInfo(name = "package_name")
+    val packageName: String,
+    @ColumnInfo(name = "app_name")
+    val appName: String,
+    @ColumnInfo(name = "total_queries")
+    val totalQueries: Long,
+    @ColumnInfo(name = "blocked_queries")
+    val blockedQueries: Long
+)
+
 @Entity(
     tableName = "custom_rules",
     indices = [

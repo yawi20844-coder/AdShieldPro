@@ -4,7 +4,7 @@ Each proposal carries the 15 required fields. Ordered by value ÷ risk. Nothing 
 silent production changes; every item needs approval and its own gates.
 
 ---
-## EV-001 — Wire DNS response validation into the resolver
+## EV-001 — Wire DNS response validation into the resolver  **[IMPLEMENTED 2026-12-06]**
 1. **Problem:** upstream answers are only ID-checked (baseline B1/B2).
 2. **Evidence:** `core/dns/DnsResponseValidator.kt` + 5 tests; `docs/audit/DNS_PRESERVATION_PLAN.md`.
 3. **Explanation:** an on-path attacker with a matching ID can inject answers; question-echo and

@@ -3,6 +3,7 @@ package com.adshield.pro.data.repository
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import com.adshield.pro.data.local.db.AppDailyStatEntity
 import com.adshield.pro.data.local.db.AdShieldDao
 import com.adshield.pro.data.local.db.CustomRuleEntity
 import com.adshield.pro.data.local.db.DailyStatEntity
@@ -42,7 +43,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import com.adshield.pro.core.backup.RestorePlan
+import com.adshield.pro.core.backup.RestorePlanner
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -84,6 +94,27 @@ class AdShieldRepository @Inject constructor(
 
     private val _vpnRuntimeState = MutableStateFlow(VpnRuntimeState())
     val vpnRuntimeState: StateFlow<VpnRuntimeState> = _vpnRuntimeState.asStateFlow()
+
+    /**
+     * Today's per-app tallies, read from the database.
+     *
+     * The previous source was the in-memory `_liveTopApps` map, which starts empty on every service
+     * restart. This reads what was actually persisted, so the ranking is stable across restarts.
+     */
+    suspend fun getTodayAppTallies(): List<com.adshield.pro.core.stats.AppBlockTally.Tally> =
+        withContext(Dispatchers.IO) {
+            val epochDay = System.currentTimeMillis() / MILLIS_PER_DAY
+            com.adshield.pro.core.stats.AppBlockTally.rank(
+                dao.getAppStatsForDay(epochDay).map {
+                    com.adshield.pro.core.stats.AppBlockTally.Tally(
+                        packageName = it.packageName,
+                        appName = it.appName,
+                        totalQueries = it.totalQueries,
+                        blockedQueries = it.blockedQueries
+                    )
+                }
+            )
+        }
 
     private val _liveTopApps = MutableStateFlow<Map<String, AppDnsActivity>>(emptyMap())
     val liveTopAppsFlow: Flow<List<AppDnsActivity>> = _liveTopApps.map { apps ->
@@ -247,7 +278,9 @@ class AdShieldRepository @Inject constructor(
         protocolUsed: String,
         fromCache: Boolean,
         appPackageName: String? = null,
-        appName: String? = null
+        appName: String? = null,
+        /** Snapshot already in hand at the call site; null falls back to reading preferences. */
+        detailedLoggingEnabled: Boolean? = null
     ) {
         // Live per-app counters are intentionally memory-only; detailed DNS logging remains optional.
         val appKey = appPackageName?.takeIf { it.isNotBlank() } ?: "unattributed"
@@ -284,6 +317,40 @@ class AdShieldRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val epochDay = now / MILLIS_PER_DAY
 
+        // 0. Persist the per-app tally, so "which app shows me ads" survives a service restart.
+        //    Only for attributed traffic: counting the "unattributed" bucket as an app would put a
+        //    fake entry at the top of the list whenever attribution failed.
+        val attributedPackage = appPackageName?.takeIf { it.isNotBlank() }
+        if (attributedPackage != null) {
+            val epochDayForApp = now / MILLIS_PER_DAY
+            statsMutex.withLock {
+                val existing = dao.getAppStat(attributedPackage, epochDayForApp)
+                val merged = com.adshield.pro.core.stats.AppBlockTally.merge(
+                    existing = existing?.let {
+                        com.adshield.pro.core.stats.AppBlockTally.Tally(
+                            packageName = it.packageName,
+                            appName = it.appName,
+                            totalQueries = it.totalQueries,
+                            blockedQueries = it.blockedQueries
+                        )
+                    },
+                    packageName = attributedPackage,
+                    appName = appName,
+                    blocked = isBlocked
+                )
+                dao.upsertAppDailyStat(
+                    AppDailyStatEntity(
+                        dateEpochDay = epochDayForApp,
+                        packageName = merged.packageName,
+                        appName = merged.appName,
+                        totalQueries = merged.totalQueries,
+                        blockedQueries = merged.blockedQueries
+                    )
+                )
+            }
+        }
+
+
         // 2. Update persistent daily aggregate counter
         statsMutex.withLock {
             val existing = dao.getDailyStatForDay(epochDay)
@@ -306,9 +373,14 @@ class AdShieldRepository @Inject constructor(
             dao.upsertDailyStat(updated)
         }
 
-        // 3. Store detailed DNS log only if enabled by user privacy preferences
-        val currentSettings = prefs.getSettingsSnapshot()
-        if (currentSettings.detailedDnsLoggingEnabled) {
+        // 3. Store detailed DNS log only if enabled by user privacy preferences.
+        //    `latencyMs` was a parameter that was never written to the row, so the Activity screen's
+        //    "<n>ms" column rendered a default for every query. It is persisted now.
+        //    The snapshot is passed in by the caller (the resolver already had one) instead of being
+        //    re-read here: every extra getSettingsSnapshot() is a DataStore emit plus a full decode
+        //    of every preference, and this is the per-query hot path.
+        val loggingEnabled = detailedLoggingEnabled ?: prefs.getSettingsSnapshot().detailedDnsLoggingEnabled
+        if (loggingEnabled) {
             dao.insertDnsLog(
                 DnsLogEntity(
                     timestampEpochMs = now,
@@ -346,6 +418,9 @@ class AdShieldRepository @Inject constructor(
         val days = prefs.getSettingsSnapshot().logRetentionDays
         val cutoffMs = System.currentTimeMillis() - (days * MILLIS_PER_DAY)
         dao.pruneLogsOlderThan(cutoffMs)
+        // Per-app tallies follow the same retention window; keeping them forever would grow without
+        // bound and outlive the logs they explain.
+        dao.pruneAppStatsOlderThan(cutoffMs / MILLIS_PER_DAY)
     }
 
     // --- Protection Mode & Custom Rules Management (Zero VPN Restart Required) ---
@@ -733,18 +808,82 @@ class AdShieldRepository @Inject constructor(
         jsonSerializer.encodeToString(backup)
     }
 
-    suspend fun restoreConfigurationFromJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
+    /**
+     * Applies a configuration backup.
+     *
+     * Order matters and is the whole point: the file is fully validated into a RestorePlan FIRST,
+     * and nothing is deleted until the plan is known to be applicable. The previous version cleared
+     * the rule table before validating, so a backup whose rules were all rejected left the user
+     * with no rules at all.
+     *
+     * Returns the number of rules restored, and the plan's notes so the caller can tell the user
+     * exactly what was dropped instead of showing a bare success count.
+     */
+    suspend fun restoreConfigurationFromJson(rawJson: String): Result<RestoreOutcome> = withContext(Dispatchers.IO) {
         runCatching {
-            val backup = jsonSerializer.decodeFromString<FullConfigurationBackup>(rawJson)
-            prefs.setProtectionMode(backup.protectionMode)
-            filterEngine.updateProtectionMode(backup.protectionMode)
+            val root = runCatching { jsonSerializer.parseToJsonElement(rawJson).jsonObject }
+                .getOrElse { throw IllegalArgumentException("Not a valid backup file: ${it.message}") }
 
-            val validEntities = backup.customRules.mapNotNull { rule ->
+            val incomingRules: List<RestorePlan.RuleInput?> =
+                (root["customRules"] as? JsonArray)?.map { element ->
+                    val obj = element as? JsonObject ?: return@map null
+                    val raw = obj["rawPattern"]?.jsonPrimitive?.contentOrNull ?: return@map null
+                    if (raw.isBlank()) return@map null
+                    RestorePlan.RuleInput(
+                        rawPattern = raw,
+                        ruleType = obj["ruleType"]?.jsonPrimitive?.contentOrNull,
+                        matchType = obj["matchType"]?.jsonPrimitive?.contentOrNull,
+                        comment = obj["comment"]?.jsonPrimitive?.contentOrNull,
+                        isEnabled = obj["isEnabled"]?.jsonPrimitive?.booleanOrNull ?: true
+                    )
+                } ?: emptyList()
+
+            // Backup files store enum NAMES. An unknown name from a future version must not crash the
+            // restore or silently become a different rule type: map it to null and let the engine
+            // infer from the pattern, which is exactly what a hand-typed rule does.
+            fun parseRuleType(raw: String?): RuleType? =
+                raw?.let { name -> RuleType.entries.firstOrNull { it.name == name } }
+            fun parseMatchType(raw: String?): RuleMatchType? =
+                raw?.let { name -> RuleMatchType.entries.firstOrNull { it.name == name } }
+
+            fun readSet(key: String): Set<String> =
+                (root[key] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet() ?: emptySet()
+
+            val plan = RestorePlanner.plan(
+                incoming = RestorePlanner.Incoming(
+                    version = root["version"]?.jsonPrimitive?.intOrNull,
+                    rules = incomingRules,
+                    rulesArrayPresent = root.containsKey("customRules"),
+                    protectionMode = root["protectionMode"]?.jsonPrimitive?.contentOrNull,
+                    browserSiteExceptions = readSet("browserSiteExceptions"),
+                    excludedAppPackages = readSet("excludedAppPackages")
+                ),
+                validateRule = { rule ->
+                    filterEngine.validateAndParseRuleInput(
+                        rawInput = rule.rawPattern,
+                        explicitType = parseRuleType(rule.ruleType),
+                        explicitMatchType = parseMatchType(rule.matchType),
+                        comment = rule.comment ?: ""
+                    ).isSuccess
+                },
+                presentProtectionModes = ProtectionMode.entries.map { it.name }.toSet()
+            )
+
+            if (!plan.applicable) {
+                // Nothing has been touched at this point - by design.
+                throw IllegalArgumentException(plan.fatalReason ?: "Backup rejected")
+            }
+
+            val mode = ProtectionMode.valueOf(plan.protectionMode!!)
+            prefs.setProtectionMode(mode)
+            filterEngine.updateProtectionMode(mode)
+
+            val validEntities = plan.validRules.mapNotNull { rule ->
                 filterEngine.validateAndParseRuleInput(
                     rawInput = rule.rawPattern,
-                    explicitType = rule.ruleType,
-                    explicitMatchType = rule.matchType,
-                    comment = rule.comment
+                    explicitType = parseRuleType(rule.ruleType),
+                    explicitMatchType = parseMatchType(rule.matchType),
+                    comment = rule.comment ?: ""
                 ).getOrNull()?.copy(isEnabled = rule.isEnabled)?.toEntity()
             }
 
@@ -752,15 +891,19 @@ class AdShieldRepository @Inject constructor(
             dao.insertCustomRules(validEntities)
             syncCustomRulesToEngine()
 
-            for (site in backup.browserSiteExceptions) {
-                prefs.toggleBrowserSiteException(site, true)
-            }
-            for (pkg in backup.excludedAppPackages) {
-                prefs.toggleExcludedAppPackage(pkg, true)
-            }
-            validEntities.size
+            // Replace, not merge: the restored state must be the file's state.
+            prefs.replaceExceptionSets(plan.browserSiteExceptions, plan.excludedAppPackages)
+
+            RestoreOutcome(restoredRules = validEntities.size, notes = plan.notes, rejectedRules = plan.rejectedRules)
         }
     }
+
+    /** Result of a restore, including everything the user must be told. */
+    data class RestoreOutcome(
+        val restoredRules: Int,
+        val notes: List<String>,
+        val rejectedRules: List<String>
+    )
 
     // --- Installed Apps & Per-App VPN Exclusions ---
 

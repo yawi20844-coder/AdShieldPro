@@ -36,13 +36,11 @@ object Homoglyph {
         '‐' to "-", '‑' to "-", '–' to "-", '—' to "-", '·' to ".", '。' to ".",
         'ǀ' to "i", 'ꞵ' to "b", 'ᴋ' to "k",
         // Cyrillic letters with no canonical decomposition. NFKD expands 'й'/'ё' into a
-        // base letter plus a combining mark, but leaves letters such as 'и'/'л'/'д'
-        // untouched, so these must be folded explicitly before normalization or
-        // mixed-script names slip through. ('р'/'у' and their uppercase forms are already
-        // mapped in the first block above.)
-        'и' to "u", 'л' to "n", 'д' to "d", 'ф' to "f",
+        // base letter plus a combining mark, but it leaves 'р'/'у' untouched, so these must
+        // be folded explicitly before normalization or mixed-script names slip through.
+        'р' to "p", 'у' to "y", 'и' to "u", 'л' to "n", 'д' to "d", 'ф' to "f",
         'ч' to "ch", 'ш' to "w", 'щ' to "w", 'з' to "3", 'б' to "b", 'ж' to "x",
-        'Д' to "d", 'Ф' to "f", 'Л' to "n", 'З' to "3"
+        'Р' to "p", 'У' to "y", 'Д' to "d", 'Ф' to "f", 'Л' to "n", 'З' to "3"
     )
 
     /**
@@ -57,28 +55,55 @@ object Homoglyph {
 
     /**
      * The skeleton of a name after canonicalization and confusable folding, with
-     * digit-letter substitutions applied ONLY for digits that act as leetspeak inside a
-     * word: a digit is folded when it is not the first character and the token contains
-     * at least three letters. This keeps "g00gle" -> "google" while names that begin
-     * with a digit ("4chan", "1password") are never folded into "achan"/"lpassword".
+     * digit-letter substitutions applied ONLY when the token also contains letters
+     * (so "4chan" and "1password" are not folded into "achan"/"lpassword").
      */
     fun skeleton(name: String): String {
-        val lower = name.lowercase()
-        val letterCount = lower.count { it.isLetter() }
         // Pass 1: fold single-codepoint confusables first. Doing this before NFKD is what
         // makes multi-character names such as "pаypаl" -> "paypal" work; NFKD alone leaves
         // Cyrillic 'р'/'у' intact (they have no canonical decomposition).
+        //
+        // Digits are excluded here. CONFUSABLES also contains 0->o, 1->l, 3->e, 4->a, 5->s, 7->t,
+        // and folding those in this pass made the guarded digit pass below unreachable dead code:
+        // "4chan" became "achan" before the guard ever looked at it. Letter folds are
+        // unambiguous (a Cyrillic 'a' IS an 'a' skeleton); digit folds are ambiguous, because the
+        // digit may simply be the brand's real name.
         val prefolded = buildString(name.length) {
-            lower.forEachIndexed { index, ch ->
-                val mapped = CONFUSABLES[ch]
-                val isDigitConfusable = ch.isDigit()
-                val foldable = mapped != null &&
-                    (!isDigitConfusable || (index > 0 && letterCount >= 3))
-                append(if (foldable) mapped else ch.toString())
+            for (ch in name.lowercase()) {
+                val mapped = if (ch.isDigit()) null else CONFUSABLES[ch]
+                append(if (mapped != null) mapped else ch.toString())
             }
         }
         val canonical = java.text.Normalizer.normalize(prefolded, java.text.Normalizer.Form.NFKD)
-        return canonical.filter { it.code < 0x0300 }
+        val stripped = canonical.filter { it.code < 0x0300 }
+        val folded = stripped
+        // Digit-as-letter folding applies only to a token that BEGINS with a letter.
+        //
+        // That is the line between the two shapes this function has to tell apart:
+        //   "g00gle"   - interior digits standing in for letters (digits are homoglyphs)
+        //   "4chan", "1password", "1337hax0r" - a leading digit is part of the word itself
+        //     (leet-speak / "for"), so folding it renames the brand instead of unmasking a forgery.
+        // The old guard counted letters AFTER pass 1 had already substituted 0->o, 1->l, 3->e,
+        // 4->a, 5->s, 7->t, so the count described the substitutes, not the input: "4chan" reached
+        // it as "achan", passed the "mostly letters" test, and was reported as the skeleton of a
+        // name it does not resemble. The digit pass below was unreachable dead code for the same
+        // reason. Guarding on the first character fixes both, and needs no magic threshold.
+        val source = name.trimStart().lowercase()
+        val beginsWithLetter = source.isNotEmpty() && source[0].isLetter()
+        if (beginsWithLetter) {
+            return folded.map { ch ->
+                when (ch) {
+                    '0' -> 'o'
+                    '1' -> 'l'
+                    '3' -> 'e'
+                    '4' -> 'a'
+                    '5' -> 's'
+                    '7' -> 't'
+                    else -> ch
+                }
+            }.joinToString("")
+        }
+        return folded
     }
 
     /** True when the host contains characters outside basic ASCII letters/digits/dot/hyphen. */

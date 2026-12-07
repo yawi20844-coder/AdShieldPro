@@ -40,8 +40,76 @@ class UpstreamDnsResolver @Inject constructor() {
         val responseBytes: ByteArray,
         val protocolUsed: String,
         val fromCache: Boolean,
-        val latencyMs: Int
+        val latencyMs: Int,
+        /**
+         * Outcome of answer validation. [ANSWER_VALIDATION_UNAVAILABLE] is what every caller sees
+         * when validation is disabled, so a disabled feature is never reported as "validated".
+         */
+        val validation: AnswerValidation = AnswerValidation.ANSWER_VALIDATION_UNAVAILABLE,
+        val validationDetail: String = ""
     )
+
+    /**
+     * Upstream answer validation state. These are deliberately distinct: "we did not check" must
+     * never be presented as "we checked and it was fine".
+     */
+    enum class AnswerValidation(val label: String) {
+        ACCEPTED("Answer accepted after validation"),
+        ACCEPTED_TRUNCATED("Truncated answer accepted for TCP retry"),
+        REJECTED("Answer rejected - SERVFAIL returned"),
+        ANSWER_VALIDATION_UNAVAILABLE("Validation disabled or not applicable")
+    }
+
+    /**
+     * Whether hostile-answer validation is armed. Defaults to true: rejecting a forged answer is
+     * strictly safer than accepting it, and every rejection is still answered with SERVFAIL rather
+     * than a silent timeout.
+     */
+    @Volatile
+    var validateUpstreamAnswers: Boolean = true
+
+    /**
+     * Whether upstream queries get a case-randomised QNAME (RFC draft "0x20"). On by default:
+     * it is the only spoofing resistance that does not depend on encryption being intact.
+     */
+    @Volatile
+    var useQnameCaseRandomisation: Boolean = true
+
+    /** Seeded per process; java.util.Random is thread-safe and cheap enough for per-query use. */
+    private val rng = java.util.Random()
+
+    /**
+     * Whether queries advertise EDNS0 (a 1232-byte payload and the DNSSEC OK bit).
+     *
+     * On by default. A resolver that answers NOTIMP is detected and the query is retried plain, so
+     * enabling this can never make a domain un-resolvable - only faster and more informative.
+     */
+    @Volatile
+    var useEdns0: Boolean = true
+
+    /** True once an upstream has answered NOTIMP to an OPT-bearing query. Diagnostics only. */
+    @Volatile
+    var lastUpstreamRejectedEdns: Boolean = false
+        private set
+
+    /** Answers that actually carried DNSSEC records (observation, NOT validation). */
+    private val dnssecBearingAnswers = java.util.concurrent.atomic.AtomicLong(0)
+    fun dnssecBearingAnswerCount(): Long = dnssecBearingAnswers.get()
+
+    /** Most recent cloaking observation, or null. Read by the intelligence layer; never blocks DNS. */
+    @Volatile
+    var lastCloakingObservation: com.adshield.pro.core.intel.CnameAnalyzer.ChainObservation? = null
+        private set
+
+    /** How many answers carried a CNAME that left the queried name's own site. */
+    private val cloakingObservations = java.util.concurrent.atomic.AtomicLong(0)
+    fun cloakingObservationCount(): Long = cloakingObservations.get()
+
+    /** Counters exposed for diagnostics/UI. Not persisted here; the caller owns history. */
+    private val rejectedAnswers = java.util.concurrent.atomic.AtomicLong(0)
+    private val acceptedAnswers = java.util.concurrent.atomic.AtomicLong(0)
+    fun rejectedAnswerCount(): Long = rejectedAnswers.get()
+    fun acceptedAnswerCount(): Long = acceptedAnswers.get()
 
     private data class CachedDnsEntry(
         val wireResponse: ByteArray,
@@ -158,8 +226,14 @@ class UpstreamDnsResolver @Inject constructor() {
         if (cached != null) {
             if (cached.expiresAtEpochMs > now) {
                 val rewritten = DnsPacketCodec.rewriteTransactionId(cached.wireResponse, query.transactionId)
+                // The cached bytes carry whatever QNAME case was in play when they were stored -
+                // our own 0x20 randomisation, most likely. This client asked in its own case, so
+                // restore it here too; the fresh-answer path does the same. Without this, a cache
+                // HIT would return a question the client never asked while a cache MISS would not,
+                // which is the kind of difference that only shows up under load.
+                val restored = DnsPacketCodec.restoreQuestionCase(rewritten, query.rawPayload)
                 return@withContext UpstreamResult(
-                    responseBytes = rewritten,
+                    responseBytes = restored,
                     protocolUsed = "${cached.protocolOrigin} (Cached)",
                     fromCache = true,
                     latencyMs = 0
@@ -171,11 +245,31 @@ class UpstreamDnsResolver @Inject constructor() {
 
         val startMs = System.currentTimeMillis()
 
+        // 1b. Anti-spoofing: send a query whose QNAME case is randomised, and require the upstream
+        //     to echo it. Off-path spoofing must guess both the 16-bit transaction ID and the case
+        //     of every letter, which is far out of reach. Encrypted transports (DoH/DoT) get this
+        //     too: it is the only defence if a hostile network terminates TLS elsewhere.
+        //     If the query cannot be walked the original bytes are sent unchanged - refusing to
+        //     resolve would be a worse failure than losing the extra entropy.
+        val queryCase = if (useQnameCaseRandomisation) {
+            runCatching {
+                DnsPacketCodec.randomiseQnameCase(query.rawPayload) { rng.nextBoolean() }
+            }.getOrNull()
+        } else null
+        val plainWireQuery = queryCase?.randomisedQuery ?: query.rawPayload
+        // 1c. EDNS0: advertise a real payload size and ask for DNSSEC records. Without this an
+        //     upstream must assume the 512-byte floor, truncating legitimate large answers and
+        //     hiding every RRSIG from us. Falls back to the plain packet if it cannot be extended.
+        val wireQuery = if (useEdns0) {
+            Edns0.addOptToQuery(plainWireQuery) ?: plainWireQuery
+        } else plainWireQuery
+        var caseMismatch = false
+
         // 2. Use only the protocol selected by the user. Encrypted DNS must never silently
         // downgrade to plaintext UDP/TCP when its upstream is unavailable.
         val (responseBytes, protocolUsed) = when (config.protocol) {
             DnsProtocol.DOH -> {
-                val dohRes = runCatching { queryDoh(query.rawPayload, config.activeDohUrl) }.getOrNull()
+                val dohRes = runCatching { queryDoh(wireQuery, config.activeDohUrl) }.getOrNull()
                 if (dohRes != null) {
                     dohRes to "DoH (${config.preset.displayName})"
                 } else {
@@ -183,7 +277,7 @@ class UpstreamDnsResolver @Inject constructor() {
                 }
             }
             DnsProtocol.DOT -> {
-                val dotRes = runCatching { queryDot(query.rawPayload, config) }.getOrNull()
+                val dotRes = runCatching { queryDot(wireQuery, config) }.getOrNull()
                 if (dotRes != null) {
                     dotRes to "DoT (${config.activeDotHost})"
                 } else {
@@ -191,7 +285,7 @@ class UpstreamDnsResolver @Inject constructor() {
                 }
             }
             DnsProtocol.UDP_TCP -> {
-                val udpRes = runCatching { queryUdpOrTcp(query, config) }.getOrNull()
+                val udpRes = runCatching { queryUdpOrTcp(query, config, wireQuery) }.getOrNull()
                 if (udpRes != null) {
                     udpRes to "UDP/53 (${config.activePrimaryIpv4})"
                 } else {
@@ -200,29 +294,181 @@ class UpstreamDnsResolver @Inject constructor() {
             }
         }
 
+        // 2c. EDNS fallback, done as a SINGLE retry with the SAME protocol.
+        //     A resolver that does not implement EDNS answers NOTIMP (4). Retrying plain is correct;
+        //     switching protocol would be a silent downgrade, so the protocol is never changed here.
+        //     The retry is deliberately placed BEFORE validation so its bytes are validated exactly
+        //     like the first answer - the earlier version swapped bytes afterwards and would have
+        //     accepted an unvalidated response.
+        var effectiveResponse = responseBytes
+        var usedEdnsPlainRetry = false
+        if (useEdns0 && wireQuery !== plainWireQuery && !protocolUsed.startsWith("SERVFAIL")) {
+            val notImp = runCatching { Edns0.upstreamRejectedEdns(effectiveResponse) }.getOrDefault(false)
+            if (notImp) {
+                lastUpstreamRejectedEdns = true
+                // One helper, keyed on the configured protocol, so no branch here can pick a
+                // different transport: the retry is structurally incapable of downgrading.
+                val retry = runCatching { queryWithConfiguredProtocol(query, config, plainWireQuery) }.getOrNull()
+                if (retry != null) {
+                    effectiveResponse = retry
+                    usedEdnsPlainRetry = true
+                }
+            }
+        }
+
+        // Observation only: count answers that actually carry signatures. Done after any EDNS retry
+        // so the counted bytes are the ones that will be served.
+        if (!protocolUsed.startsWith("SERVFAIL")) {
+            runCatching {
+                if (DnsPacketCodec.answerCarriesDnssecRecords(effectiveResponse)) {
+                    dnssecBearingAnswers.incrementAndGet()
+                }
+            }
+        }
+
         val latency = (System.currentTimeMillis() - startMs).toInt().coerceAtLeast(1)
 
-        // 3. Store in cache if valid response (not SERVFAIL)
-        if (!protocolUsed.startsWith("SERVFAIL") && responseBytes.size >= 12) {
-            val ttlSeconds = DnsPacketCodec.extractResponseTtlSeconds(responseBytes)
-            synchronized(dnsCache) {
-                dnsCache.put(
-                    cacheKey,
-                    CachedDnsEntry(
-                        wireResponse = responseBytes,
-                        expiresAtEpochMs = System.currentTimeMillis() + (ttlSeconds * 1000L),
-                        protocolOrigin = config.protocol.name
+        // 3. Validate the upstream answer before it is trusted, cached or forwarded.
+        //    Encrypted transports authenticate the *channel*; they say nothing about whether the
+        //    answer inside is internally consistent or belongs to the question we asked. A
+        //    misbehaving resolver, a hostile network position that terminates TLS elsewhere, or
+        //    simple corruption all produce structurally invalid answers that must not be cached.
+        var body = effectiveResponse
+        var usedProtocol = if (usedEdnsPlainRetry) "$protocolUsed (plain retry, EDNS refused)" else protocolUsed
+        var validation = AnswerValidation.ANSWER_VALIDATION_UNAVAILABLE
+        var validationDetail = ""
+        val servFail = protocolUsed.startsWith("SERVFAIL")
+
+        // 2b. QNAME 0x20 echo check: an answer that does not echo the exact letter case we sent
+        //     was not produced from our packet. Replace it with SERVFAIL rather than trusting it.
+        if (!servFail && queryCase != null) {
+            caseMismatch = runCatching {
+                !DnsPacketCodec.answerEchoesQnameCase(body, queryCase.expectedCasePattern)
+            }.getOrDefault(false)
+        }
+        if (caseMismatch) {
+            rejectedAnswers.incrementAndGet()
+            return@withContext UpstreamResult(
+                responseBytes = DnsPacketCodec.buildServFailResponse(query),
+                protocolUsed = "SERVFAIL (QNAME case mismatch - possible spoof)",
+                fromCache = false,
+                latencyMs = latency,
+                validation = AnswerValidation.REJECTED,
+                validationDetail = "0x20 case mismatch"
+            )
+        }
+
+        if (!servFail && validateUpstreamAnswers) {
+            val outcome = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
+                answer = body,
+                expectedTxId = query.transactionId,
+                questionName = query.questionDomain.trimEnd('.').lowercase(java.util.Locale.ROOT),
+                questionType = query.qType,
+                servFailBytes = DnsPacketCodec.buildServFailResponse(query),
+                // The CLIENT's own QNAME bytes, not the 0x20-randomised copy we sent upstream.
+                // Forwarding the randomised echo gives the client a question it never asked,
+                // which strict stub resolvers reject outright.
+                clientQuestionNameBytes = DnsPacketCodec.questionNameBytes(query.rawPayload)
+            )
+            if (outcome.validated) acceptedAnswers.incrementAndGet() else rejectedAnswers.incrementAndGet()
+            body = outcome.forwardBytes
+            if (outcome.protocolTag.isNotEmpty()) usedProtocol = protocolUsed + outcome.protocolTag
+            validation = when {
+                !outcome.validated -> AnswerValidation.REJECTED
+                outcome.bypassCache -> AnswerValidation.ACCEPTED_TRUNCATED
+                else -> AnswerValidation.ACCEPTED
+            }
+            validationDetail = outcome.protocolTag
+        }
+
+        // 3b. A DNS-only blocker cannot see HTTP hosts: the CNAME target in this answer is the only
+        //     place a first-party-cloaked tracker reveals itself. Record the chain when one exists so
+        //     the intelligence layer can analyse real traffic instead of synthetic observations.
+        //     Wrapped in runCatching and done last, so a parser edge case can never fail a resolve.
+        if (!usedProtocol.startsWith("SERVFAIL") && body.size >= 12) {
+            runCatching {
+                val extracted = com.adshield.pro.engine.dns.CnameChainExtractor
+                    .extract(body, query.questionDomain)
+                if (extracted != null) {
+                    val analysis = com.adshield.pro.core.intel.CnameAnalyzer.analyze(
+                        com.adshield.pro.core.intel.CnameAnalyzer.ChainObservation(
+                            queriedHost = query.questionDomain,
+                            observedAtMs = System.currentTimeMillis(),
+                            chain = extracted.chain
+                        )
                     )
-                )
+                    if (analysis != null && analysis.leavesSite) {
+                        cloakingObservations.incrementAndGet()
+                        lastCloakingObservation = com.adshield.pro.core.intel.CnameAnalyzer.ChainObservation(
+                            queriedHost = query.questionDomain,
+                            observedAtMs = System.currentTimeMillis(),
+                            chain = extracted.chain
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Store in cache only the bytes we will actually serve. The verdict comes from
+        //    DnsCachePolicy so the rules (never cache SERVFAIL/truncated, never shorten a better
+        //    cached answer, full-answer-set TTL) are executed in tests rather than trusted here.
+        val truncatedForTcpRetry = validation == AnswerValidation.ACCEPTED_TRUNCATED
+        if (!usedProtocol.startsWith("SERVFAIL") && !truncatedForTcpRetry && body.size >= 12) {
+            // Full RCODE, not the header nibble: a BADVERS/BADCOOKIE rejection reads as 0 in the
+            // low nibble and would otherwise be cached and replayed as a successful answer.
+            val rcode = Edns0.fullRcode(body)
+            val existingRemaining = synchronized(dnsCache) {
+                dnsCache.get(cacheKey)?.let { entry ->
+                    val remainingMs = entry.expiresAtEpochMs - System.currentTimeMillis()
+                    if (remainingMs > 0) (remainingMs / 1000L).toInt() else null
+                }
+            }
+            val decision = com.adshield.pro.core.dns.DnsCachePolicy.decide(
+                responseSize = body.size,
+                rcode = rcode,
+                isTruncated = truncatedForTcpRetry,
+                minAnswerTtlSeconds = DnsPacketCodec.extractMinAnswerTtlSeconds(body),
+                existingRemainingTtlSeconds = existingRemaining
+            )
+            if (decision.cache) {
+                synchronized(dnsCache) {
+                    dnsCache.put(
+                        cacheKey,
+                        CachedDnsEntry(
+                            wireResponse = body,
+                            expiresAtEpochMs = System.currentTimeMillis() + (decision.ttlSeconds * 1000L),
+                            protocolOrigin = config.protocol.name
+                        )
+                    )
+                }
             }
         }
 
         UpstreamResult(
-            responseBytes = responseBytes,
-            protocolUsed = protocolUsed,
+            responseBytes = body,
+            protocolUsed = usedProtocol,
             fromCache = false,
-            latencyMs = latency
+            latencyMs = latency,
+            validation = validation,
+            validationDetail = validationDetail
         )
+    }
+
+    /**
+     * Sends [wireQuery] over exactly the transport the user selected.
+     *
+     * Every retry path must go through here. Keeping the transport choice in one place is what makes
+     * "encrypted DNS never silently downgrades to plaintext" a property of the structure rather than
+     * a promise in a comment: no caller can reach the UDP path while configured for DoH or DoT.
+     */
+    private fun queryWithConfiguredProtocol(
+        query: DnsPacketCodec.ParsedDnsQuery,
+        config: DnsResolverConfig,
+        wireQuery: ByteArray
+    ): ByteArray = when (config.protocol) {
+        DnsProtocol.DOH -> queryDoh(wireQuery, config.activeDohUrl)
+        DnsProtocol.DOT -> queryDot(wireQuery, config)
+        DnsProtocol.UDP_TCP -> queryUdpOrTcp(query, config, wireQuery)
     }
 
     /**
@@ -255,7 +501,7 @@ class UpstreamDnsResolver @Inject constructor() {
     fun queryDot(rawDnsQuery: ByteArray, config: DnsResolverConfig): ByteArray {
         val rawSocket = Socket()
         currentProtector?.invoke(rawSocket)
-        val targetIp = InetAddress.getByName(config.activePrimaryIpv4)
+        val targetIp = resolveLiteralOrThrow(config.activePrimaryIpv4)
         rawSocket.connect(InetSocketAddress(targetIp, config.preset.dotPort), 3500)
         rawSocket.soTimeout = 3500
 
@@ -263,10 +509,28 @@ class UpstreamDnsResolver @Inject constructor() {
         val dotHost = config.activeDotHost
         val sslSocket = sslFactory.createSocket(rawSocket, dotHost, config.preset.dotPort, true) as SSLSocket
         sslSocket.use { tls ->
+            // Verify the hostname DURING the handshake, not after it.
+            //
+            // Without endpointIdentificationAlgorithm the TLS handshake validates only the
+            // certificate CHAIN: any certificate from a trusted CA for *any* host completes the
+            // handshake, and the hostname is checked afterwards by hand. Two problems with that:
+            // the connection has already been established to a possibly wrong endpoint, and the
+            // manual check used HttpsURLConnection.getDefaultHostnameVerifier() - the deprecated
+            // permissive verifier, not the strict SAN/wildcard/IDN one the platform uses for
+            // HTTPS. Setting "HTTPS" here makes the platform enforce RFC 2818 / RFC 6125 rules
+            // itself and abort the handshake on a mismatch, so an attacker cannot even complete
+            // TLS with a valid certificate issued for a different name.
+            val params = tls.sslParameters
+            params.endpointIdentificationAlgorithm = "HTTPS"
+            tls.sslParameters = params
             tls.startHandshake()
+            // Belt and braces: the handshake now fails on mismatch on every modern JDK/Conscrypt,
+            // but an implementation that ignored the parameter must not silently pass.
             val session = tls.session
-            val verified = HttpsURLConnection.getDefaultHostnameVerifier().verify(dotHost, session)
-            if (!verified) {
+            if (session.peerCertificates.isEmpty()) {
+                throw SecurityException("DoT TLS session to $dotHost presented no peer certificate")
+            }
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(dotHost, session)) {
                 throw SecurityException("DoT TLS certificate hostname verification failed for $dotHost")
             }
 
@@ -294,18 +558,19 @@ class UpstreamDnsResolver @Inject constructor() {
      */
     fun queryUdpOrTcp(
         query: DnsPacketCodec.ParsedDnsQuery,
-        config: DnsResolverConfig
+        config: DnsResolverConfig,
+        wireQuery: ByteArray = query.rawPayload
     ): ByteArray {
         val servers = listOf(config.activePrimaryIpv4, config.activeSecondaryIpv4).filter { it.isNotBlank() }
         var lastError: Throwable? = null
 
         for (serverIp in servers) {
             try {
-                val udpResponse = querySingleUdpServer(query.rawPayload, serverIp)
+                val udpResponse = querySingleUdpServer(wireQuery, serverIp)
                 // Check TC (Truncation) bit (0x0200 in flags)
                 val flags = ((udpResponse[2].toInt() and 0xFF) shl 8) or (udpResponse[3].toInt() and 0xFF)
                 if ((flags and 0x0200) != 0) {
-                    return querySingleTcpServer(query.rawPayload, serverIp)
+                    return querySingleTcpServer(wireQuery, serverIp)
                 }
                 return udpResponse
             } catch (t: Throwable) {
@@ -319,15 +584,25 @@ class UpstreamDnsResolver @Inject constructor() {
         DatagramSocket().use { socket ->
             currentDatagramProtector?.invoke(socket)
             socket.soTimeout = 2500
-            val address = InetAddress.getByName(serverIp)
+            val address = resolveLiteralOrThrow(serverIp)
             val requestPacket = DatagramPacket(rawDnsQuery, rawDnsQuery.size, address, 53)
             socket.send(requestPacket)
 
-            val receiveBuf = ByteArray(4096)
+            // 64 KiB, not 4096: an IoT-friendly TXT answer (SPF/DKIM, ~4.2 KB) is larger than 4096
+            // and was silently TRUNCATED here. The datagram arrived complete and the tail was cut
+            // off by our own buffer, so no TC bit was raised and the TCP retry never happened. The
+            // client received a syntactically broken packet and the domain simply failed to resolve
+            // - intermittently, only for large records, which is the worst kind of bug to diagnose.
+            val receiveBuf = ByteArray(DATAGRAM_BUFFER_BYTES)
             val responsePacket = DatagramPacket(receiveBuf, receiveBuf.size)
             socket.receive(responsePacket)
             if (responsePacket.length < 12) {
                 throw IllegalStateException("Short UDP DNS response (${responsePacket.length} bytes)")
+            }
+            if (responsePacket.length >= receiveBuf.size) {
+                // The datagram exactly filled the buffer, so we cannot know whether it was cut.
+                // Retry over TCP rather than return bytes we are not sure are complete.
+                throw IllegalStateException("UDP DNS response may be truncated at ${receiveBuf.size} bytes; retrying over TCP")
             }
             return receiveBuf.copyOfRange(0, responsePacket.length)
         }
@@ -336,7 +611,7 @@ class UpstreamDnsResolver @Inject constructor() {
     fun querySingleTcpServer(rawDnsQuery: ByteArray, serverIp: String): ByteArray {
         Socket().use { socket ->
             currentProtector?.invoke(socket)
-            socket.connect(InetSocketAddress(InetAddress.getByName(serverIp), 53), 3000)
+            socket.connect(InetSocketAddress(resolveLiteralOrThrow(serverIp), 53), 3000)
             socket.soTimeout = 3000
             val out = DataOutputStream(socket.getOutputStream())
             val input = DataInputStream(socket.getInputStream())
@@ -351,7 +626,35 @@ class UpstreamDnsResolver @Inject constructor() {
         }
     }
 
+    /**
+     * Resolves an upstream IP WITHOUT performing a DNS lookup.
+     *
+     * `InetAddress.getByName("1.1.1.1")` is free, but when a user types a hostname into the custom
+     * provider field it silently performs a lookup - and with the VPN up, that lookup is routed into
+     * our own tunnel, which is waiting on this very call (deadlock until the socket timeout).
+     * Converting literals ourselves keeps the hot path lookup-free; hostnames are rejected with an
+     * explicit error instead of a hang.
+     */
+    private fun resolveLiteralOrThrow(hostOrIp: String): InetAddress {
+        val literal = hostOrIp.trim()
+        if (literal.isEmpty()) throw IllegalArgumentException("Empty upstream address")
+        return if (isIpLiteral(literal)) InetAddress.getByName(literal)
+        else throw IllegalArgumentException("Upstream address must be an IP literal, got '$literal'")
+    }
+
+    private fun isIpLiteral(value: String): Boolean {
+        if (value.contains(':')) return true            // IPv6 literal
+        val parts = value.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            part.isNotEmpty() && part.length <= 3 && part.all { it in '0'..'9' } &&
+                part.toIntOrNull()?.let { it in 0..255 } == true
+        }
+    }
+
     companion object {
         private val DNS_MESSAGE_MEDIA_TYPE = "application/dns-message".toMediaType()
+        /** Maximum size of a UDP datagram payload, so no legitimate answer can be cut by us. */
+        private const val DATAGRAM_BUFFER_BYTES = 65535
     }
 }

@@ -33,6 +33,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.adshield.pro.ui.components.ConicHalo
+import com.adshield.pro.ui.theme.PurpleAccent
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dns
@@ -126,7 +129,9 @@ fun HomeScreen(
     onSelectProtectionMode: (ProtectionMode) -> Unit,
     onTriggerFilterSync: () -> Unit,
     onRunOptimizeNow: () -> Unit,
-    onOpenOptimizerTab: () -> Unit
+    onOpenOptimizerTab: () -> Unit,
+    /** Additive: opens the intelligence surface. Null keeps the existing Home layout pristine. */
+    onOpenIntelligence: (() -> Unit)? = null
 ) {
     val isConnected = vpnState.status == VpnStatus.CONNECTED
     val isPaused = vpnState.status == VpnStatus.PAUSED
@@ -376,6 +381,16 @@ fun HomeScreen(
                             }
                         }
                     }
+                    // Ambient halo behind the shield: same palette, purely additive, and it only
+                    // animates while protection is connected (no idle frames).
+                    ConicHalo(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(184.dp)
+                            .scale(ringScale),
+                        active = isConnected,
+                        strokeWidth = 1.5.dp
+                    )
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.size(128.dp).scale(shieldScale)
@@ -690,6 +705,49 @@ fun HomeScreen(
                                 Text("Open Full Phone Optimizer Suite")
                             }
                         }
+                    }
+                }
+            }
+        }
+        // OMNISHIELD X intelligence entry point. The Home screen root is a scrolling Column (not a
+        // LazyColumn), so this is emitted directly rather than wrapped in item {}.
+        if (onOpenIntelligence != null) {
+            run {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenIntelligence() },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = PurpleAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Security Intelligence",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Evidence-based analysis, hostile answer rejection and verifiable records",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

@@ -69,11 +69,24 @@ object BinaryXmlParser {
         data class Failure(val reason: String) : ParseResult()
     }
 
+    /**
+     * Parses an AXML document, never throwing.
+     *
+     * This catch is a LAST RESORT, not the safety mechanism. Every read in this file is bounds-
+     * checked before it happens (see readUtf8String / readUtf16String), so no input should ever
+     * reach it. If one does, the message says so explicitly rather than presenting it as an
+     * ordinary malformed-document result: an unexpected exception here means a parser defect
+     * that must be fixed, not a hostile file to shrug at. Catching it keeps a corrupt APK from
+     * crashing the analysing app, but the wording must not let the defect hide.
+     */
     fun parse(bytes: ByteArray): ParseResult {
         return try {
             parseInternal(bytes)
         } catch (t: Throwable) {
-            ParseResult.Failure("Parser aborted on malformed input: ${t.javaClass.simpleName}")
+            ParseResult.Failure(
+                "Parser aborted on malformed input: ${t.javaClass.simpleName}. " +
+                    "This is a parser defect, not merely a bad file - report it."
+            )
         }
     }
 
@@ -112,25 +125,7 @@ object BinaryXmlParser {
         var currentExported: Boolean? = null
         var currentPermission: String? = null
         var currentActions = ArrayList<String>()
-        var currentHasFilter = false
         var inIntentFilter = false
-
-        fun flushComponent() {
-            val type = currentComponentType ?: return
-            components.add(
-                ComponentInfo(
-                    type = type,
-                    name = currentComponentName,
-                    exported = currentExported,
-                    hasIntentFilter = currentHasFilter || currentActions.isNotEmpty(),
-                    intentActions = currentActions.toList(),
-                    permission = currentPermission
-                )
-            )
-            currentComponentType = null
-            currentHasFilter = false
-            inIntentFilter = false
-        }
 
         var offset = 8
         var guard = 0
@@ -176,16 +171,26 @@ object BinaryXmlParser {
                                 appClass = node.attrString("name") ?: appClass
                             }
                             "activity", "activity-alias", "service", "receiver", "provider" -> {
-                                flushComponent()
+                                if (currentComponentType != null) {
+                                    components.add(
+                                        ComponentInfo(
+                                            type = currentComponentType!!,
+                                            name = currentComponentName,
+                                            exported = currentExported,
+                                            hasIntentFilter = currentActions.isNotEmpty(),
+                                            intentActions = currentActions.toList(),
+                                            permission = currentPermission
+                                        )
+                                    )
+                                }
                                 currentComponentType = node.tag
                                 currentComponentName = node.attrString("name") ?: ""
                                 currentExported = node.attrBool("exported")
                                 currentPermission = node.attrString("permission")
                                 currentActions = ArrayList()
-                                currentHasFilter = false
                                 inIntentFilter = false
                             }
-                            "intent-filter" -> { inIntentFilter = true; currentHasFilter = true }
+                            "intent-filter" -> inIntentFilter = true
                             "action" -> if (inIntentFilter) {
                                 node.attrString("name")?.let { currentActions.add(it) }
                             }
@@ -193,27 +198,31 @@ object BinaryXmlParser {
                     }
                 }
                 RES_XML_END_ELEMENT_TYPE -> {
-                    // End-element chunks carry the element name at node+20 (16-byte node
-                    // header + 4-byte namespace). Only the matching tag may close parser
-                    // state: closing any inner tag (</action>, </meta-data>, ...) must not
-                    // flush the component or end the intent-filter, or components with
-                    // several actions / filters lose data.
-                    val endName = if (offset + 24 <= bytes.size) {
-                        strings.getOrNull(u32(bytes, offset + 20))
-                    } else null
-                    when (endName) {
-                        "intent-filter" -> inIntentFilter = false
-                        "activity", "activity-alias", "service", "receiver", "provider" ->
-                            if (endName == currentComponentType) flushComponent()
-                        else -> Unit
+                    // Only close the component when the element being closed *is* that component.
+                    // Closing on any end-tag truncated components that contain several children
+                    // (two intent-filters, meta-data blocks) and mis-attributed later actions.
+                    val endedTag = endElementName(bytes, offset, headerSize, strings)
+                    if (currentComponentType != null && (endedTag == null || endedTag == currentComponentType)) {
+                        components.add(
+                            ComponentInfo(
+                                type = currentComponentType ?: "",
+                                name = currentComponentName,
+                                exported = currentExported,
+                                hasIntentFilter = currentActions.isNotEmpty(),
+                                intentActions = currentActions.toList(),
+                                permission = currentPermission
+                            )
+                        )
+                        currentComponentType = null
+                        inIntentFilter = false
+                        currentActions = ArrayList()
+                    } else if (endedTag == null || endedTag == "intent-filter") {
+                        inIntentFilter = false
                     }
                 }
             }
             offset += chunkSize
         }
-
-        // A truncated document may end before the component's END_ELEMENT; keep the finding.
-        flushComponent()
 
         if (packageName.isEmpty()) {
             return ParseResult.Failure("Manifest tag or package attribute missing; document may be corrupt")
@@ -237,6 +246,17 @@ object BinaryXmlParser {
             ),
             warnings
         )
+    }
+
+    /**
+     * Reads the tag name from an END_ELEMENT chunk (ResXMLTree_endElementExt: ns, name at +20).
+     * Returns null when the pool cannot resolve it, so callers can fall back conservatively.
+     */
+    private fun endElementName(bytes: ByteArray, offset: Int, headerSize: Int, strings: List<String>): String? {
+        val ext = offset + headerSize
+        if (ext + 8 > bytes.size) return null
+        val nameIdx = u32(bytes, ext + 4)
+        return strings.getOrNull(nameIdx)
     }
 
     private data class XmlNode(
@@ -378,35 +398,54 @@ object BinaryXmlParser {
         return result
     }
 
+    /**
+     * Reads a UTF-8-prefixed string, returning "" for any malformed or out-of-range input.
+     *
+     * EVERY read is bounds-checked before it happens. The previous version read `buf[pos]`
+     * first and only validated `pos + len` afterwards, so an attacker-supplied string-pool
+     * offset pointing at the last byte (with a long-form 0x80 length prefix, which requires a
+     * second byte) caused an ArrayIndexOutOfBoundsException. That was masked by the blanket
+     * catch in parse(), so the caller saw "parser aborted" instead of a warning - and a
+     * blanket catch is not a memory-safety strategy. Bounds checks make the failure
+     * impossible rather than invisible.
+     */
     private fun readUtf8String(buf: ByteArray, start: Int): String {
+        if (start < 0 || start >= buf.size) return ""
         var pos = start
         var len = buf[pos].toInt() and 0xFF
         pos++
         if (len and 0x80 != 0) {
+            if (pos >= buf.size) return ""
             len = ((len and 0x7F) shl 8) or (buf[pos].toInt() and 0xFF)
             pos++
         }
-        if (len < 0 || pos + len > buf.size) return ""
+        if (len < 0 || pos >= buf.size || pos + len > buf.size) return ""
         val byteLen = buf[pos].toInt() and 0xFF
         pos++
         var actualLen = byteLen
         if (byteLen and 0x80 != 0) {
+            if (pos >= buf.size) return ""
             actualLen = ((byteLen and 0x7F) shl 8) or (buf[pos].toInt() and 0xFF)
             pos++
         }
-        if (actualLen < 0 || pos + actualLen > buf.size) return ""
+        // Reject a length that cannot possibly fit before constructing the string.
+        if (actualLen < 0 || pos + actualLen > buf.size || pos + actualLen < pos) return ""
         return String(buf, pos, actualLen, Charsets.UTF_8)
     }
 
+    /** Reads a UTF-16LE-prefixed string, bounds-checked before every read. */
     private fun readUtf16String(buf: ByteArray, start: Int): String {
+        if (start < 0 || start + 2 > buf.size) return ""
         var pos = start
         var len = u16(buf, pos)
         pos += 2
         if (len and 0x8000 != 0) {
+            if (pos + 2 > buf.size) return ""
             len = ((len and 0x7FFF) shl 16) or u16(buf, pos)
             pos += 2
         }
-        if (len < 0 || pos + len * 2 > buf.size) return ""
+        // len * 2 can overflow for a hostile 31-bit length; compare in Long.
+        if (len < 0 || pos.toLong() + len.toLong() * 2L > buf.size.toLong()) return ""
         return String(buf, pos, len * 2, Charsets.UTF_16LE)
     }
 
