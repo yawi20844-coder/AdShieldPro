@@ -2,8 +2,8 @@
 
 ## v2.3.2 merge candidate
 
-Branch: `arena/a5dc1c8b-adshieldpro`  
-Verified commit: `7323f4c488ba6ead86cbabdcd0f37a0a9a099529`  
+Branch: `arena/a5dc1c8b-adshieldpro`
+Verified commit: `7323f4c488ba6ead86cbabdcd0f37a0a9a099529`
 Version: `2.3.2` / `20302`
 
 | Gate | Result | Evidence |
@@ -22,7 +22,7 @@ production artifact. Device smoke testing and production signing remain release 
 
 ## Earlier pre-merge baseline
 
-Branch: `arena/a5dc1c8b-adshieldpro`  
+Branch: `arena/a5dc1c8b-adshieldpro`
 Verified commit: `0f293a9169b3aa6e5a072e3bf89d7420236099b8`
 
 ## Release-blocking fixes completed
