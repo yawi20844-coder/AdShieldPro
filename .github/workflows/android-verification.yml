@@ -70,6 +70,13 @@ jobs:
         run: |
           set +e
           set -o pipefail
+          keytool -genkeypair -noprompt -keystore /tmp/adshield-ci.jks \
+            -storepass android -keypass android -alias android \
+            -dname "CN=AdShield CI,O=AdShield,C=PH" -validity 2 -keyalg RSA -keysize 2048
+          export ADSHIELD_KEYSTORE_PATH=/tmp/adshield-ci.jks
+          export ADSHIELD_KEYSTORE_PASSWORD=android
+          export ADSHIELD_KEY_ALIAS=android
+          export ADSHIELD_KEY_PASSWORD=android
           ./gradlew --no-daemon --stacktrace \
             :app:testDebugUnitTest \
             :app:lintRelease \
