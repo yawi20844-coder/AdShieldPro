@@ -428,4 +428,8 @@ class UserPreferencesRepository @Inject constructor(
             prefs[Keys.BATTERY_MODE] = mode.name
         }
     }
+
+    private companion object {
+        const val MAX_CUSTOM_COSMETIC_SELECTORS = 500
+    }
 }

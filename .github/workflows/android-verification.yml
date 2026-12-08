@@ -87,10 +87,15 @@ jobs:
             python3 - <<'PY'
           from pathlib import Path
           text = Path("/tmp/gradle-verification.log").read_text(errors="replace")
+          compiler_errors = [line for line in text.splitlines() if line.startswith("e: ")]
           marker = text.find("* What went wrong:")
           start = max(0, marker - 8000) if marker >= 0 else max(0, len(text) - 12000)
           end = marker + 12000 if marker >= 0 else len(text)
-          detail = text[start:end]
+          detail = "\n".join(compiler_errors[-100:])
+          if marker >= 0:
+              detail += "\n\n" + text[start:end]
+          elif not detail:
+              detail = text[-12000:]
           detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Gradle verification failed::{detail}")
           PY
