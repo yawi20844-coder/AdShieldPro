@@ -1,0 +1,186 @@
+name: production-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag matching app versionName (for example v2.2.5)"
+        required: true
+        type: string
+      notes:
+        description: "Release notes"
+        required: true
+        type: string
+      publish:
+        description: "Publish immediately after verification (otherwise create a draft)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
+jobs:
+  signed-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_NOTES: ${{ inputs.notes }}
+      PUBLISH_RELEASE: ${{ inputs.publish }}
+      ADSHIELD_KEYSTORE_BASE64: ${{ secrets.ADSHIELD_KEYSTORE_BASE64 }}
+      ADSHIELD_KEYSTORE_PASSWORD: ${{ secrets.ADSHIELD_KEYSTORE_PASSWORD }}
+      ADSHIELD_KEY_ALIAS: ${{ secrets.ADSHIELD_KEY_ALIAS }}
+      ADSHIELD_KEY_PASSWORD: ${{ secrets.ADSHIELD_KEY_PASSWORD }}
+      ADSHIELD_RELEASE_CERT_SHA256: ${{ secrets.ADSHIELD_RELEASE_CERT_SHA256 }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Validate release tag
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Release tag must use semantic version form vMAJOR.MINOR.PATCH"; exit 1;
+          }
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          text = Path("app/build.gradle.kts").read_text()
+          match = re.search(r'versionName\s*=\s*"([^"]+)"', text)
+          if not match:
+              raise SystemExit("Could not read versionName from app/build.gradle.kts")
+          expected = "v" + match.group(1)
+          actual = os.environ["RELEASE_TAG"]
+          if actual != expected:
+              raise SystemExit(f"Release tag {actual} does not match app versionName {expected}")
+          print(f"Release tag matches app versionName: {actual}")
+          PY
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Kotlin compiler
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/kotlin.zip \
+            https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q /tmp/kotlin.zip -d /opt
+          echo "/opt/kotlinc/bin" >> "$GITHUB_PATH"
+
+      - name: Run standalone core gate
+        run: |
+          set -euo pipefail
+          tools/build-standalone.sh | tee /tmp/release-core-suite.log
+
+      - name: Locate preinstalled Android SDK
+        run: |
+          set -euo pipefail
+          SDK=""
+          for candidate in "$ANDROID_HOME" "$ANDROID_SDK_ROOT" /usr/local/lib/android/sdk /opt/android-sdk; do
+            if [ -n "$candidate" ] && [ -d "$candidate" ]; then SDK="$candidate"; break; fi
+          done
+          if [ -z "$SDK" ]; then echo "No preinstalled Android SDK found"; exit 1; fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+      - name: Install Android 36 build tools
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -1)"
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "platform-tools" || \
+              echo "SDK package installation reported a failure; Gradle will resolve missing packages."
+          fi
+
+      - name: Decode production keystore
+        run: |
+          set -euo pipefail
+          : "${ADSHIELD_KEYSTORE_BASE64:?Missing ADSHIELD_KEYSTORE_BASE64 secret}"
+          : "${ADSHIELD_KEYSTORE_PASSWORD:?Missing ADSHIELD_KEYSTORE_PASSWORD secret}"
+          : "${ADSHIELD_KEY_ALIAS:?Missing ADSHIELD_KEY_ALIAS secret}"
+          : "${ADSHIELD_KEY_PASSWORD:?Missing ADSHIELD_KEY_PASSWORD secret}"
+          : "${ADSHIELD_RELEASE_CERT_SHA256:?Missing ADSHIELD_RELEASE_CERT_SHA256 secret}"
+          KEYSTORE="$RUNNER_TEMP/adshield-release.jks"
+          printf '%s' "$ADSHIELD_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          echo "ADSHIELD_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "Production keystore decoded for this job only."
+
+      - name: Run Android gates and build signed release artifacts
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace \
+            -PgithubUpdateRepository="${{ github.repository }}" \
+            :app:testDebugUnitTest \
+            :app:lintRelease \
+            :app:assembleRelease \
+            :app:bundleRelease
+
+      - name: Verify release signatures
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+          jarsigner -verify -certs app/build/outputs/bundle/release/app-release.aab
+          ACTUAL_CERT="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk \
+            | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2; exit}')"
+          EXPECTED_CERT="$(printf '%s' "$ADSHIELD_RELEASE_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          if [ "${ACTUAL_CERT,,}" != "$EXPECTED_CERT" ]; then
+            echo "Release certificate mismatch"; exit 1
+          fi
+          echo "Release certificate matches the configured production digest."
+
+      - name: Stage checksummed release artifacts
+        run: |
+          set -euo pipefail
+          test -f app/build/outputs/apk/release/app-release.apk
+          test -f app/build/outputs/bundle/release/app-release.aab
+          mkdir -p release-artifacts
+          cp app/build/outputs/apk/release/app-release.apk "release-artifacts/AdShield-Pro-${RELEASE_TAG}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/AdShield-Pro-${RELEASE_TAG}.aab"
+          (
+            cd release-artifacts
+            sha256sum "AdShield-Pro-${RELEASE_TAG}.apk" "AdShield-Pro-${RELEASE_TAG}.aab" > SHA256SUMS
+            cat SHA256SUMS
+          )
+
+      - name: Upload signed release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-release-${{ inputs.tag }}
+          retention-days: 30
+          if-no-files-found: error
+          path: release-artifacts/*
+
+      - name: Create or publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; refusing to overwrite it."; exit 1
+          fi
+          gh release create "$RELEASE_TAG" \
+            release-artifacts/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "AdShield Pro ${RELEASE_TAG}" \
+            --notes "$RELEASE_NOTES" \
+            --draft
+          if [ "$PUBLISH_RELEASE" = "true" ]; then
+            gh release edit "$RELEASE_TAG" --repo "${{ github.repository }}" --draft=false
+          else
+            echo "Draft release created. Review the signed artifacts before publishing."
+          fi

@@ -66,9 +66,10 @@ resource shrinking, and packaging, but it is **not** an operator-signed producti
 
 The project is **not yet release-ready** until all of the following are completed:
 
-1. Device/emulator VPN regression run: establishment, revoke, pause/resume, reload, DoH/DoT/UDP,
-   TCP DNS, browser filtering, updater, and package visibility.
-2. Production artifact signed with the operator's release keystore and verified with `apksigner`.
+1. Device/emulator VPN regression run using `docs/verification/DEVICE_SMOKE_TEST.md`: establishment,
+   revoke, pause/resume, reload, DoH/DoT/UDP, TCP DNS, browser filtering, updater, and package visibility.
+2. Production artifact signed with the operator's release keystore through the manual
+   `production-release` workflow and verified against the configured certificate digest.
 3. Play Console policy/data-safety confirmation and release-track rollout.
 4. Final performance measurements on stated hardware.
 
