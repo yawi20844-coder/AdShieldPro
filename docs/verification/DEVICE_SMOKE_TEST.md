@@ -1,4 +1,4 @@
-# Device smoke test — AdShield Pro v2.2.5
+# Device smoke test — AdShield Pro v2.3.2
 
 Run this checklist against the debug APK from a successful `android-verification` workflow before
 creating a production-signed release. Record device model, Android version, build fingerprint,

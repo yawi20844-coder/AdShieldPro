@@ -1,6 +1,28 @@
 # Hardening verification review — 2026-12-08
 
-Branch: `arena/a5dc1c8b-adshieldpro`
+## v2.3.2 merge candidate
+
+Branch: `arena/a5dc1c8b-adshieldpro`  
+Verified commit: `7323f4c488ba6ead86cbabdcd0f37a0a9a099529`  
+Version: `2.3.2` / `20302`
+
+| Gate | Result | Evidence |
+|---|---|---|
+| Standalone JVM suite | **409 passed, 0 failed** | `CORE_TEST_RUN.md`; [core CI 48116928580](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48116928580) |
+| DNS wire suite | **34 passed, 0 failed** | `android-build` run 48116928533, DNS wire-format step |
+| Android unit tests | **PASS** | [run 48116928687](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48116928687), `:app:testDebugUnitTest` |
+| Android release lint | **PASS** | Same run, `:app:lintRelease` |
+| Debug APK | **PASS** | Same run, `:app:assembleDebug` |
+| Release APK with R8/resource shrinking | **PASS** | Same run, `:app:assembleRelease` |
+| Room migration against SQLite | **PASS** | [android-build run 48116928533](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48116928533) |
+
+The Android verification build used a temporary CI-only keystore. It proves compilation,
+unit tests, lint, R8, resource shrinking, and packaging, but it is **not** an operator-signed
+production artifact. Device smoke testing and production signing remain release gates.
+
+## Earlier pre-merge baseline
+
+Branch: `arena/a5dc1c8b-adshieldpro`  
 Verified commit: `0f293a9169b3aa6e5a072e3bf89d7420236099b8`
 
 ## Release-blocking fixes completed
