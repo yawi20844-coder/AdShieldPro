@@ -133,7 +133,9 @@ jobs:
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-          jarsigner -verify -certs app/build/outputs/bundle/release/app-release.aab
+          AAB_VERIFY="$(jarsigner -verify -strict -certs app/build/outputs/bundle/release/app-release.aab)"
+          printf '%s\n' "$AAB_VERIFY"
+          grep -q "jar verified" <<< "$AAB_VERIFY"
           ACTUAL_CERT="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk \
             | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2; exit}')"
           EXPECTED_CERT="$(printf '%s' "$ADSHIELD_RELEASE_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')"
