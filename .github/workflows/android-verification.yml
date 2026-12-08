@@ -60,7 +60,8 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -1)"
           if [ -n "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "platform-tools"
+            "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "platform-tools" || \
+              echo "SDK package installation reported a failure; Gradle will resolve any missing packages."
           fi
 
       - name: Cache Gradle dependencies
@@ -85,8 +86,9 @@ jobs:
           if [ "$STATUS" -ne 0 ]; then
             python3 - <<'PY'
           from pathlib import Path
-          lines = Path("/tmp/gradle-verification.log").read_text(errors="replace").splitlines()
-          detail = "\n".join(lines[-160:])
+          text = Path("/tmp/gradle-verification.log").read_text(errors="replace")
+          marker = text.find("* What went wrong:")
+          detail = text[marker:marker + 12000] if marker >= 0 else text[-12000:]
           detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Gradle verification failed::{detail}")
           PY
