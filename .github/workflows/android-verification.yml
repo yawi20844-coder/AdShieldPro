@@ -64,15 +64,6 @@ jobs:
               echo "SDK package installation reported a failure; Gradle will resolve any missing packages."
           fi
 
-      - name: Cache Gradle dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: gradle-
-
       - name: Run unit tests, lint, and debug/release builds
         run: |
           set +e
