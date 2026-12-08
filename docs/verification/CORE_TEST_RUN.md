@@ -1,16 +1,16 @@
 # Core verification run
 
 **Date:** 2026-12-08
-**Commit:** `b9c406615c7255ed5ab67bcff331f14c65219b1b`
+**Commit:** `0f293a9169b3aa6e5a072e3bf89d7420236099b8`
 **Command:** `tools/build-standalone.sh`
 **Environment:** JDK 17 runtime, Kotlin compiler 2.0.21, no Gradle, no Android SDK, no network.
 
 ```text
-SUMMARY passed=74 failed=0 elapsedMs=1181
+SUMMARY passed=77 failed=0 elapsedMs=1183
 ```
 
 The same commit passed the `core-verification` GitHub Actions workflow as run
-[48100577427](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48100577427).
+[48106330160](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48106330160).
 
 ## Suites included
 
@@ -23,14 +23,16 @@ The same commit passed the `core-verification` GitHub Actions workflow as run
 | Playback Guard safety profile | `VideoPlaybackGuardTest` |
 | Custom allow/block precedence and bounded wildcard matching | `FilterRuleEnginePrecedenceTest` |
 | Restore/import validation, identity checks, duplicate IDs, atomic limit failure | `ConfigurationImportValidatorTest` |
+| Portable resolver/site/package validation and collection limits before mutation | `ConfigurationSettingsValidatorTest` |
 
 ## What this proves
 
 - The platform-free production sources compile with the project-matching Kotlin version.
-- All 74 labelled, adversarial, and boundary regression tests pass.
+- All 77 labelled, adversarial, and boundary regression tests pass.
 - Configuration restore revalidates raw rule patterns before any Room/DataStore mutation.
 - Text imports ignore comments/malformed lines and fail as one batch before partial insertion when
-  the 10,000-rule limit would be exceeded.
+  the 10,000-rule limit would be exceeded. Portable resolver, browser-exception, and app-package
+  settings are also validated before any Room mutation.
 
 ## What this does not prove
 

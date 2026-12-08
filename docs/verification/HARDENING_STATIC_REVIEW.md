@@ -1,7 +1,7 @@
 # Hardening verification review — 2026-12-08
 
 Branch: `arena/a5dc1c8b-adshieldpro`
-Verified commit: `b9c406615c7255ed5ab67bcff331f14c65219b1b`
+Verified commit: `0f293a9169b3aa6e5a072e3bf89d7420236099b8`
 
 ## Release-blocking fixes completed
 
@@ -20,9 +20,10 @@ Verified commit: `b9c406615c7255ed5ab67bcff331f14c65219b1b`
   rapid Stop → Start cannot clear the replacement tunnel's persisted active flag.
 - Serialized every custom-rule mutation through the same mutex and changed enable/disable to a
   targeted Room update so stale UI objects cannot overwrite unrelated rule fields.
-- Added a pure configuration import/restore validator. Restore revalidates raw patterns, IDs,
-  timestamps, duplicate persistent IDs, and rule limits before mutation. Text imports fail as one
-  batch before partial insertion at the rule limit.
+- Added pure configuration import/restore validators. Restore revalidates raw patterns, IDs,
+  timestamps, duplicate persistent IDs, rule limits, resolver settings, browser exceptions, and
+  excluded packages before mutation. Text imports fail as one batch before partial insertion at
+  the rule limit.
 - Hardened browser same-site checks and cosmetic selector/injection behavior, including live
   setting updates and safe disabling.
 - Required corroboration before curated HIGH/CRITICAL findings can auto-block; added age-gated
@@ -38,9 +39,9 @@ Verified commit: `b9c406615c7255ed5ab67bcff331f14c65219b1b`
 
 | Gate | Result | Evidence |
 |---|---|---|
-| Standalone JVM suite | **74 passed, 0 failed** | `.cache/standalone-all.log`; `CORE_TEST_RUN.md` |
-| Core CI | **PASS** | [run 48100577427](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48100577427) |
-| Android unit tests | **PASS** | [run 48100577465](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48100577465), `:app:testDebugUnitTest` |
+| Standalone JVM suite | **77 passed, 0 failed** | `.cache/standalone-all.log`; `CORE_TEST_RUN.md` |
+| Core CI | **PASS** | [run 48106330160](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48106330160) |
+| Android unit tests | **PASS** | [run 48104668914](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48104668914), `:app:testDebugUnitTest` |
 | Android release lint | **PASS** | Same run, `:app:lintRelease` |
 | Debug APK | **PASS** | Same run, `:app:assembleDebug` |
 | Release APK with R8/resource shrinking | **PASS** | Same run, `:app:assembleRelease` |
