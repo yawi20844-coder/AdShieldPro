@@ -37,6 +37,7 @@ echo "[3/4] Compiling pure-JVM DNS/update verification suites + runner"
   "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ResolverConfigValidator.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/data/repository/BundledFilterCatalog.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/data/repository/ConfigurationImportValidator.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/data/local/preferences/ConfigurationSettingsValidator.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/filter/FilterRuleEngine.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/DnsPacketCodec.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/IpPacketFraming.kt" \
@@ -50,6 +51,7 @@ echo "[3/4] Compiling pure-JVM DNS/update verification suites + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/VideoPlaybackGuardTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/FilterRuleEnginePrecedenceTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/data/repository/ConfigurationImportValidatorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/data/local/preferences/ConfigurationSettingsValidatorTest.kt" \
   "$ROOT/tools/standalone/TestSuiteRunner.kt"
 
 echo "[4/4] Running verification suites"

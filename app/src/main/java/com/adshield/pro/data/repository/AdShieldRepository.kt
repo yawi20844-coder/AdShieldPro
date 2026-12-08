@@ -9,6 +9,7 @@ import com.adshield.pro.data.local.db.DailyStatEntity
 import com.adshield.pro.data.local.db.DnsLogEntity
 import com.adshield.pro.data.local.db.FilterSourceEntity
 import com.adshield.pro.data.local.preferences.AppSettingsState
+import com.adshield.pro.data.local.preferences.ConfigurationSettingsValidator
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.domain.model.AppExclusionInfo
 import com.adshield.pro.domain.model.AppDnsActivity
@@ -181,8 +182,11 @@ class AdShieldRepository @Inject constructor(
                 sources = migrated + missingBuiltIns
             }
 
-            val customRules = dao.getAllCustomRulesNow().map { it.toDomain() }
-            filterEngine.updateCustomRules(customRules)
+            val customRules = customRuleMutex.withLock {
+                dao.getAllCustomRulesNow().map { it.toDomain() }.also {
+                    filterEngine.updateCustomRules(it)
+                }
+            }
 
             rebuildActiveFilterListsLocked(sources)
             refreshRuntimeRuleCount()
@@ -458,7 +462,7 @@ class AdShieldRepository @Inject constructor(
     }
 
     suspend fun exportRulesAsText(): String = withContext(Dispatchers.IO) {
-        val rules = dao.getAllCustomRulesNow()
+        val rules = customRuleMutex.withLock { dao.getAllCustomRulesNow() }
         buildString {
             appendLine("# AdShield Pro v2.0 Custom Rules Export")
             appendLine("# Exported at: ${Date()}")
@@ -790,7 +794,9 @@ class AdShieldRepository @Inject constructor(
 
     suspend fun createConfigurationBackupJson(): String = withContext(Dispatchers.IO) {
         val settings = prefs.getSettingsSnapshot()
-        val rules = dao.getAllCustomRulesNow().map { it.toDomain() }
+        val rules = customRuleMutex.withLock {
+            dao.getAllCustomRulesNow().map { it.toDomain() }
+        }
         val backup = FullConfigurationBackup(
             version = CURRENT_BACKUP_VERSION,
             protectionMode = settings.protectionMode,
@@ -818,6 +824,14 @@ class AdShieldRepository @Inject constructor(
                         "Configuration backup contains invalid resolver settings"
                     }
                 }
+                // Validate every portable setting before replacing Room rows. DataStore and
+                // Room cannot share a transaction, so malformed input must never reach the
+                // database mutation/rollback path.
+                ConfigurationSettingsValidator.validate(
+                    resolverConfig = backup.resolverConfig,
+                    browserSiteExceptions = backup.browserSiteExceptions,
+                    excludedAppPackages = backup.excludedAppPackages
+                ).getOrThrow()
 
                 val validRules = ConfigurationImportValidator.validateRestoredRules(
                     rules = backup.customRules,

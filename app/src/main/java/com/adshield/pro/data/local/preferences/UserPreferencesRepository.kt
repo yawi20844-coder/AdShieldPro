@@ -11,7 +11,6 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.adshield.pro.core.intel.DomainUtils
 import com.adshield.pro.domain.model.BatteryMode
 import com.adshield.pro.domain.model.CleanHistoryRecord
 import com.adshield.pro.domain.model.DnsProtocol
@@ -257,25 +256,17 @@ class UserPreferencesRepository @Inject constructor(
         browserSiteExceptions: Set<String>,
         excludedAppPackages: Set<String>
     ) {
-        require(resolverConfig == null || ResolverConfigValidator.isValid(resolverConfig)) {
-            "Invalid DNS resolver configuration"
-        }
-        require(browserSiteExceptions.size <= MAX_BROWSER_EXCEPTIONS) {
-            "Too many browser site exceptions"
-        }
-        require(excludedAppPackages.size <= MAX_EXCLUDED_PACKAGES) {
-            "Too many excluded applications"
-        }
-        val normalizedSites = browserSiteExceptions.mapNotNull { normalizeBrowserException(it) }.toSet()
-        val normalizedPackages = excludedAppPackages.mapNotNull { normalizePackageName(it) }.toSet()
-        require(normalizedSites.size == browserSiteExceptions.size) { "Invalid browser site exception" }
-        require(normalizedPackages.size == excludedAppPackages.size) { "Invalid excluded application package" }
+        val portable = ConfigurationSettingsValidator.validate(
+            resolverConfig = resolverConfig,
+            browserSiteExceptions = browserSiteExceptions,
+            excludedAppPackages = excludedAppPackages
+        ).getOrThrow()
 
         editSettings { prefs ->
             prefs[Keys.PROTECTION_MODE] = protectionMode.name
             if (resolverConfig != null) writeResolverConfig(prefs, resolverConfig)
-            prefs[Keys.BROWSER_EXCEPTIONS] = normalizedSites
-            prefs[Keys.EXCLUDED_PACKAGES] = normalizedPackages
+            prefs[Keys.BROWSER_EXCEPTIONS] = portable.browserSiteExceptions
+            prefs[Keys.EXCLUDED_PACKAGES] = portable.excludedAppPackages
         }
     }
 
@@ -299,11 +290,11 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun toggleExcludedAppPackage(packageName: String, excluded: Boolean) {
-        val normalized = normalizePackageName(packageName) ?: return
+        val normalized = ConfigurationSettingsValidator.normalizePackageName(packageName) ?: return
         editSettings { prefs ->
             val current = prefs[Keys.EXCLUDED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
             if (excluded) {
-                if (current.size < MAX_EXCLUDED_PACKAGES) current.add(normalized)
+                if (current.size < ConfigurationSettingsValidator.MAX_EXCLUDED_PACKAGES) current.add(normalized)
             } else {
                 current.remove(normalized)
             }
@@ -312,11 +303,11 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun toggleBrowserSiteException(host: String, allowlisted: Boolean) {
-        val normalized = normalizeBrowserException(host) ?: return
+        val normalized = ConfigurationSettingsValidator.normalizeBrowserException(host) ?: return
         editSettings { prefs ->
             val current = prefs[Keys.BROWSER_EXCEPTIONS]?.toMutableSet() ?: mutableSetOf()
             if (allowlisted) {
-                if (current.size < MAX_BROWSER_EXCEPTIONS) current.add(normalized)
+                if (current.size < ConfigurationSettingsValidator.MAX_BROWSER_EXCEPTIONS) current.add(normalized)
             } else {
                 current.remove(normalized)
             }
@@ -436,30 +427,5 @@ class UserPreferencesRepository @Inject constructor(
         editSettings { prefs ->
             prefs[Keys.BATTERY_MODE] = mode.name
         }
-    }
-
-    private fun normalizePackageName(raw: String): String? {
-        val packageName = raw.trim()
-        return packageName.takeIf {
-            it.length in 1..255 && ANDROID_PACKAGE_REGEX.matches(it)
-        }
-    }
-
-    private fun normalizeBrowserException(raw: String): String? {
-        var normalized = raw.trim().lowercase().trimEnd('.')
-        if (normalized.startsWith("www.")) normalized = normalized.removePrefix("www.")
-        if (normalized.isEmpty() || normalized.length > 253) return null
-        return normalized.takeIf {
-            DomainUtils.isValidHostname(it) ||
-                (!it.contains('.') && SINGLE_LABEL_HOST_REGEX.matches(it))
-        }
-    }
-
-    private companion object {
-        const val MAX_EXCLUDED_PACKAGES = 2_000
-        const val MAX_BROWSER_EXCEPTIONS = 2_000
-        const val MAX_CUSTOM_COSMETIC_SELECTORS = 500
-        val ANDROID_PACKAGE_REGEX = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*")
-        val SINGLE_LABEL_HOST_REGEX = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
     }
 }
