@@ -74,11 +74,26 @@ jobs:
 
       - name: Run unit tests, lint, and debug/release builds
         run: |
+          set +e
+          set -o pipefail
           ./gradlew --no-daemon --stacktrace \
             :app:testDebugUnitTest \
             :app:lintRelease \
             :app:assembleDebug \
-            :app:assembleRelease
+            :app:assembleRelease 2>&1 | tee /tmp/gradle-verification.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            grep -E "^e: |error:|FAILURE:|What went wrong:|Execution failed for task|Could not (resolve|find|download)" \
+              /tmp/gradle-verification.log | head -20 | while IFS= read -r line; do
+                echo "::error title=Gradle verification failed::$line"
+              done
+            if ! grep -qE "^e: |error:|FAILURE:|What went wrong:|Execution failed for task|Could not (resolve|find|download)" /tmp/gradle-verification.log; then
+              tail -20 /tmp/gradle-verification.log | while IFS= read -r line; do
+                echo "::error title=Gradle verification failed::$line"
+              done
+            fi
+          fi
+          exit "$STATUS"
 
       - name: Upload verification reports and packages
         if: always()
@@ -92,3 +107,4 @@ jobs:
             app/build/outputs/**
             /tmp/adshield_pro_build/app/reports/**
             /tmp/adshield_pro_build/app/outputs/**
+            /tmp/gradle-verification.log
