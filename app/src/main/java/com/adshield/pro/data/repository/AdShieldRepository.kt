@@ -412,36 +412,44 @@ class AdShieldRepository @Inject constructor(
             isEnabled = rule.isEnabled,
             createdAtEpochMs = rule.createdAtEpochMs
         )
-        dao.updateCustomRule(updated.toEntity())
-        syncCustomRulesToEngine()
+        customRuleMutex.withLock {
+            dao.updateCustomRule(updated.toEntity())
+            syncCustomRulesToEngine()
+        }
         Result.success(Unit)
     }
 
     suspend fun toggleCustomRuleEnabled(rule: CustomRule, enabled: Boolean) = withContext(Dispatchers.IO) {
-        dao.updateCustomRule(rule.copy(isEnabled = enabled).toEntity())
-        syncCustomRulesToEngine()
+        customRuleMutex.withLock {
+            dao.setCustomRuleEnabled(rule.id, enabled)
+            syncCustomRulesToEngine()
+        }
     }
 
     suspend fun deleteCustomRule(ruleId: Long) = withContext(Dispatchers.IO) {
-        dao.deleteCustomRuleById(ruleId)
-        syncCustomRulesToEngine()
+        customRuleMutex.withLock {
+            dao.deleteCustomRuleById(ruleId)
+            syncCustomRulesToEngine()
+        }
     }
 
     suspend fun removeDuplicateCustomRules(): Int = withContext(Dispatchers.IO) {
-        val all = dao.getAllCustomRulesNow()
-        val seen = HashSet<String>()
-        var removedCount = 0
-        for (rule in all) {
-            val key = "${rule.normalizedPattern}:${rule.ruleType}:${rule.matchType}"
-            if (!seen.add(key)) {
-                dao.deleteCustomRuleById(rule.id)
-                removedCount++
+        customRuleMutex.withLock {
+            val all = dao.getAllCustomRulesNow()
+            val seen = HashSet<String>()
+            var removedCount = 0
+            for (rule in all) {
+                val key = "${rule.normalizedPattern}:${rule.ruleType}:${rule.matchType}"
+                if (!seen.add(key)) {
+                    dao.deleteCustomRuleById(rule.id)
+                    removedCount++
+                }
             }
+            if (removedCount > 0) {
+                syncCustomRulesToEngine()
+            }
+            removedCount
         }
-        if (removedCount > 0) {
-            syncCustomRulesToEngine()
-        }
-        removedCount
     }
 
     suspend fun analyzeCustomRuleConflicts(): List<RuleConflictReport> = withContext(Dispatchers.IO) {
@@ -467,31 +475,18 @@ class AdShieldRepository @Inject constructor(
 
     suspend fun importRulesFromText(content: String): Result<Int> = withContext(Dispatchers.IO) {
         customRuleMutex.withLock {
-            if (content.length > MAX_IMPORT_CHARS) {
-                return@withLock Result.failure(IllegalArgumentException("Rule import is too large (maximum $MAX_IMPORT_CHARS characters)."))
-            }
-            var imported = 0
-            val toInsert = ArrayList<CustomRuleEntity>()
             val existingCount = dao.getAllCustomRulesNow().size
-            content.lineSequence().forEach { line ->
-                val trimmed = line.trim()
-                if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) return@forEach
-                val parsed = filterEngine.validateAndParseRuleInput(trimmed).getOrNull()
-                if (parsed != null) {
-                    if (existingCount + toInsert.size >= MAX_CUSTOM_RULES) {
-                        return@withLock Result.failure(
-                            IllegalArgumentException("Custom rule limit reached ($MAX_CUSTOM_RULES). No rules were imported.")
-                        )
-                    }
-                    toInsert.add(parsed.toEntity())
-                    imported++
-                }
-            }
-            if (toInsert.isNotEmpty()) {
-                dao.insertCustomRules(toInsert)
+            val parsedRules = ConfigurationImportValidator.parseTextImport(
+                content = content,
+                existingRuleCount = existingCount,
+                filterEngine = filterEngine
+            ).getOrElse { return@withLock Result.failure(it) }
+
+            if (parsedRules.isNotEmpty()) {
+                dao.insertCustomRules(parsedRules.map { it.toEntity() })
                 syncCustomRulesToEngine()
             }
-            Result.success(imported)
+            Result.success(parsedRules.size)
         }
     }
 
@@ -810,13 +805,12 @@ class AdShieldRepository @Inject constructor(
     suspend fun restoreConfigurationFromJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
         customRuleMutex.withLock {
             runCatching {
-                require(rawJson.length <= MAX_BACKUP_JSON_CHARS) { "Configuration backup is too large" }
+                require(rawJson.length <= ConfigurationImportValidator.MAX_BACKUP_JSON_CHARS) {
+                    "Configuration backup is too large"
+                }
                 val backup = jsonSerializer.decodeFromString<FullConfigurationBackup>(rawJson)
                 require(backup.version in 1..CURRENT_BACKUP_VERSION) {
                     "Unsupported configuration backup version: ${backup.version}"
-                }
-                require(backup.customRules.size <= MAX_CUSTOM_RULES) {
-                    "Configuration backup contains too many custom rules"
                 }
                 if (backup.version >= 3) {
                     requireNotNull(backup.resolverConfig) { "Configuration backup is missing resolver settings" }
@@ -825,24 +819,11 @@ class AdShieldRepository @Inject constructor(
                     }
                 }
 
-                val validEntities = backup.customRules.map { rule ->
-                    require(rule.id >= 0L) { "Configuration backup contains an invalid custom-rule ID" }
-                    require(rule.createdAtEpochMs >= 0L) { "Configuration backup contains an invalid rule timestamp" }
-                    filterEngine.validateAndParseRuleInput(
-                        rawInput = rule.rawPattern,
-                        explicitType = rule.ruleType,
-                        explicitMatchType = rule.matchType,
-                        comment = rule.comment
-                    ).getOrThrow().copy(
-                        id = rule.id,
-                        createdAtEpochMs = rule.createdAtEpochMs,
-                        isEnabled = rule.isEnabled
-                    ).toEntity()
-                }
-                val positiveIds = validEntities.mapNotNull { it.id.takeIf { id -> id > 0L } }
-                require(positiveIds.size == positiveIds.toSet().size) {
-                    "Configuration backup contains duplicate custom-rule IDs"
-                }
+                val validRules = ConfigurationImportValidator.validateRestoredRules(
+                    rules = backup.customRules,
+                    filterEngine = filterEngine
+                ).getOrThrow()
+                val validEntities = validRules.map { it.toEntity() }
 
                 val previousRules = dao.getAllCustomRulesNow()
                 val previousSettings = prefs.getSettingsSnapshot()
@@ -1119,9 +1100,7 @@ class AdShieldRepository @Inject constructor(
     companion object {
         const val MILLIS_PER_DAY = 86_400_000L
         const val CURRENT_BACKUP_VERSION = 3
-        private const val MAX_BACKUP_JSON_CHARS = 8_000_000
-        private const val MAX_IMPORT_CHARS = 8_000_000
-        private const val MAX_CUSTOM_RULES = 10_000
+        private const val MAX_CUSTOM_RULES = ConfigurationImportValidator.MAX_CUSTOM_RULES
 
         val FIRST_PARTY_MULTIPLEXED_AD_PACKAGES = setOf(
             "com.google.android.youtube",

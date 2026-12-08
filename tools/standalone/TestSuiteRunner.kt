@@ -26,7 +26,8 @@ fun main(args: Array<String>) {
             "com.adshield.pro.AiReelsFilterProfileTest",
             "com.adshield.pro.SocialVideoFilterProfileTest",
             "com.adshield.pro.VideoPlaybackGuardTest",
-            "com.adshield.pro.FilterRuleEnginePrecedenceTest"
+            "com.adshield.pro.FilterRuleEnginePrecedenceTest",
+            "com.adshield.pro.data.repository.ConfigurationImportValidatorTest"
         )
     }
 

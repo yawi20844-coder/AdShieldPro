@@ -74,8 +74,10 @@ class AdShieldVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var vpnInterface: ParcelFileDescriptor? = null
+    @Volatile
     private var tunnelJob: Job? = null
     private val tunnelGeneration = AtomicLong(0L)
+    private val tunnelStateLock = Any()
     private val vpnStateMutex = Mutex()
     private val tunWriteLock = Any()
     private data class AppAttribution(val packageName: String, val label: String)
@@ -129,6 +131,7 @@ class AdShieldVpnService : VpnService() {
 
     @Volatile
     private var isPaused: Boolean = false
+    private var shouldRunVpn: Boolean = false
 
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -146,40 +149,59 @@ class AdShieldVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_VPN -> {
-                stopVpnTunnel()
+                val stoppedGeneration = stopVpnTunnel()
                 serviceScope.launch {
                     vpnStateMutex.withLock {
-                        preferencesRepository.setVpnShouldRemainActive(false)
+                        val shouldClear = synchronized(tunnelStateLock) {
+                            tunnelGeneration.get() == stoppedGeneration
+                        }
+                        if (shouldClear) preferencesRepository.setVpnShouldRemainActive(false)
                     }
-                    stopSelf()
+                    // A rapid Stop -> Start sequence must not let the delayed preference
+                    // write tear down the replacement tunnel.
+                    synchronized(tunnelStateLock) {
+                        if (tunnelGeneration.get() == stoppedGeneration) stopSelf()
+                    }
                 }
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_VPN -> {
-                isPaused = true
-                repository.updateVpnStatus(VpnStatus.PAUSED)
+                synchronized(tunnelStateLock) {
+                    isPaused = true
+                    if (vpnInterface != null && tunnelJob?.isActive == true) {
+                        repository.updateVpnStatus(VpnStatus.PAUSED)
+                    }
+                }
                 updateForegroundNotification()
                 return START_STICKY
             }
             ACTION_RESUME_VPN -> {
-                isPaused = false
-                if (vpnInterface != null && tunnelJob?.isActive == true) {
-                    repository.updateVpnStatus(VpnStatus.CONNECTED)
-                    updateForegroundNotification()
-                } else {
-                    startVpnTunnel()
+                val shouldStart = synchronized(tunnelStateLock) {
+                    isPaused = false
+                    shouldRunVpn = true
+                    if (vpnInterface != null && tunnelJob?.isActive == true) {
+                        repository.updateVpnStatus(
+                            VpnStatus.CONNECTED,
+                            networkLabel = detectCurrentNetworkLabel()
+                        )
+                        false
+                    } else {
+                        true
+                    }
                 }
+                if (shouldStart) startVpnTunnel()
+                updateForegroundNotification()
                 return START_STICKY
             }
             ACTION_RELOAD_TUNNEL_CONFIG -> {
-                // Used only when per-app VPN exclusions or IPv6 interface routing changes
-                if (vpnInterface != null) {
-                    startVpnTunnel()
-                }
+                // Reload even while STARTING so a settings change cannot leave a newly
+                // established tunnel using the previous snapshot. Ignore stale reloads after Stop.
+                val shouldReload = synchronized(tunnelStateLock) { shouldRunVpn }
+                if (shouldReload) startVpnTunnel()
                 return START_STICKY
             }
             else -> {
-                isPaused = false
+                synchronized(tunnelStateLock) { isPaused = false }
                 startForegroundWithNotification()
                 startVpnTunnel()
                 return START_STICKY
@@ -188,13 +210,20 @@ class AdShieldVpnService : VpnService() {
     }
 
     private fun startVpnTunnel() {
-        val generation = tunnelGeneration.incrementAndGet()
-        tunnelJob?.cancel()
-        closeTunInterface()
+        val generation: Long
+        val previousInterface: ParcelFileDescriptor?
+        synchronized(tunnelStateLock) {
+            generation = tunnelGeneration.incrementAndGet()
+            shouldRunVpn = true
+            tunnelJob?.cancel()
+            tunnelJob = null
+            previousInterface = vpnInterface
+            vpnInterface = null
+            repository.updateVpnStatus(VpnStatus.STARTING)
+        }
+        runCatching { previousInterface?.close() }
 
-        repository.updateVpnStatus(VpnStatus.STARTING)
-
-        tunnelJob = serviceScope.launch {
+        val newJob = serviceScope.launch {
             try {
                 val settings = preferencesRepository.getSettingsSnapshot()
                 if (generation != tunnelGeneration.get()) return@launch
@@ -241,12 +270,16 @@ class AdShieldVpnService : VpnService() {
                     return@launch
                 }
                 if (establishedPfd == null) {
-                    if (generation != tunnelGeneration.get()) return@launch
-                    repository.updateVpnStatus(
-                        status = VpnStatus.ERROR,
-                        error = "VPN permission not granted or another Always-On VPN is blocking tunnel creation."
-                    )
-                    stopSelf()
+                    synchronized(tunnelStateLock) {
+                        if (generation == tunnelGeneration.get()) {
+                            shouldRunVpn = false
+                            repository.updateVpnStatus(
+                                status = VpnStatus.ERROR,
+                                error = "VPN permission not granted or another Always-On VPN is blocking tunnel creation."
+                            )
+                            stopSelf()
+                        }
+                    }
                     return@launch
                 }
 
@@ -257,41 +290,55 @@ class AdShieldVpnService : VpnService() {
                     }
                     preferencesRepository.setVpnShouldRemainActive(true)
                 }
-                if (generation != tunnelGeneration.get()) {
+                val published = synchronized(tunnelStateLock) {
+                    if (generation != tunnelGeneration.get()) {
+                        false
+                    } else {
+                        vpnInterface = establishedPfd
+                        repository.updateVpnStatus(
+                            status = if (isPaused) VpnStatus.PAUSED else VpnStatus.CONNECTED,
+                            networkLabel = detectCurrentNetworkLabel()
+                        )
+                        true
+                    }
+                }
+                if (!published) {
                     runCatching { establishedPfd.close() }
                     return@launch
                 }
-
-                vpnInterface = establishedPfd
-                repository.updateVpnStatus(
-                    status = VpnStatus.CONNECTED,
-                    networkLabel = detectCurrentNetworkLabel()
-                )
                 updateForegroundNotification()
 
                 runPacketLoop(establishedPfd, generation)
-                if (generation == tunnelGeneration.get() &&
-                    vpnInterface === establishedPfd && currentCoroutineContext().isActive
-                ) {
-                    closeTunInterface()
-                    repository.updateVpnStatus(
-                        status = VpnStatus.ERROR,
-                        error = "VPN tunnel stopped unexpectedly."
-                    )
-                    stopSelf()
+                synchronized(tunnelStateLock) {
+                    if (generation == tunnelGeneration.get()) {
+                        shouldRunVpn = false
+                        if (vpnInterface === establishedPfd) vpnInterface = null
+                        repository.updateVpnStatus(
+                            status = VpnStatus.ERROR,
+                            error = "VPN tunnel stopped unexpectedly."
+                        )
+                        stopSelf()
+                    }
                 }
             } catch (e: CancellationException) {
                 // A reload/stop cancels the previous generation. It must not overwrite the
                 // replacement tunnel's status or stop the service from its stale catch block.
                 throw e
             } catch (t: Throwable) {
-                if (generation != tunnelGeneration.get()) return@launch
-                repository.updateVpnStatus(
-                    status = VpnStatus.ERROR,
-                    error = "VPN Engine Error: ${t.message ?: t.javaClass.simpleName}"
-                )
-                stopSelf()
+                synchronized(tunnelStateLock) {
+                    if (generation == tunnelGeneration.get()) {
+                        shouldRunVpn = false
+                        repository.updateVpnStatus(
+                            status = VpnStatus.ERROR,
+                            error = "VPN Engine Error: ${t.message ?: t.javaClass.simpleName}"
+                        )
+                        stopSelf()
+                    }
+                }
             }
+        }
+        synchronized(tunnelStateLock) {
+            if (generation == tunnelGeneration.get()) tunnelJob = newJob else newJob.cancel()
         }
     }
 
@@ -684,24 +731,15 @@ class AdShieldVpnService : VpnService() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 runCatching { setUnderlyingNetworks(arrayOf(network)) }
-                val label = detectCurrentNetworkLabel()
-                if (vpnInterface != null && !isPaused) {
-                    repository.updateVpnStatus(VpnStatus.CONNECTED, networkLabel = label)
-                }
+                updateConnectedStatusIfActive()
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                val label = detectCurrentNetworkLabel()
-                if (vpnInterface != null && !isPaused) {
-                    repository.updateVpnStatus(VpnStatus.CONNECTED, networkLabel = label)
-                }
+                updateConnectedStatusIfActive()
             }
 
             override fun onLost(network: Network) {
-                val label = detectCurrentNetworkLabel()
-                if (vpnInterface != null && !isPaused) {
-                    repository.updateVpnStatus(VpnStatus.CONNECTED, networkLabel = label)
-                }
+                updateConnectedStatusIfActive()
             }
         }
 
@@ -712,6 +750,17 @@ class AdShieldVpnService : VpnService() {
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .build()
             cm.registerNetworkCallback(req, callback)
+        }
+    }
+
+    private fun updateConnectedStatusIfActive() {
+        synchronized(tunnelStateLock) {
+            if (vpnInterface != null && tunnelJob?.isActive == true && !isPaused) {
+                repository.updateVpnStatus(
+                    VpnStatus.CONNECTED,
+                    networkLabel = detectCurrentNetworkLabel()
+                )
+            }
         }
     }
 
@@ -827,27 +876,37 @@ class AdShieldVpnService : VpnService() {
 
     override fun onRevoke() {
         // Triggered when the user or another VPN application revokes our VPN permission
-        stopVpnTunnel(reason = "VPN permission was revoked or superseded by another VPN app.")
+        val stoppedGeneration = stopVpnTunnel(
+            reason = "VPN permission was revoked or superseded by another VPN app."
+        )
         serviceScope.launch {
             vpnStateMutex.withLock {
-                preferencesRepository.setVpnShouldRemainActive(false)
+                val shouldClear = synchronized(tunnelStateLock) {
+                    tunnelGeneration.get() == stoppedGeneration
+                }
+                if (shouldClear) preferencesRepository.setVpnShouldRemainActive(false)
             }
-            stopSelf()
+            synchronized(tunnelStateLock) {
+                if (tunnelGeneration.get() == stoppedGeneration) stopSelf()
+            }
         }
         super.onRevoke()
     }
 
-    private fun stopVpnTunnel(reason: String? = null) {
-        tunnelGeneration.incrementAndGet()
-        tunnelJob?.cancel()
-        tunnelJob = null
-        closeTunInterface()
-        repository.updateVpnStatus(VpnStatus.DISCONNECTED, error = reason)
-    }
-
-    private fun closeTunInterface() {
-        runCatching { vpnInterface?.close() }
-        vpnInterface = null
+    private fun stopVpnTunnel(reason: String? = null): Long {
+        val stoppedGeneration: Long
+        val oldInterface: ParcelFileDescriptor?
+        synchronized(tunnelStateLock) {
+            stoppedGeneration = tunnelGeneration.incrementAndGet()
+            shouldRunVpn = false
+            tunnelJob?.cancel()
+            tunnelJob = null
+            oldInterface = vpnInterface
+            vpnInterface = null
+            repository.updateVpnStatus(VpnStatus.DISCONNECTED, error = reason)
+        }
+        runCatching { oldInterface?.close() }
+        return stoppedGeneration
     }
 
     override fun onDestroy() {

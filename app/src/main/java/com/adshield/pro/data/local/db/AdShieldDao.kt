@@ -96,6 +96,9 @@ interface AdShieldDao {
     @Update
     suspend fun updateCustomRule(rule: CustomRuleEntity)
 
+    @Query("UPDATE custom_rules SET is_enabled = :enabled WHERE id = :ruleId")
+    suspend fun setCustomRuleEnabled(ruleId: Long, enabled: Boolean)
+
     @Query("DELETE FROM custom_rules WHERE id = :ruleId")
     suspend fun deleteCustomRuleById(ruleId: Long)
 
