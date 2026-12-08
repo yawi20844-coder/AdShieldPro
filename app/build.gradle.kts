@@ -9,7 +9,7 @@ plugins {
 
 val githubUpdateRepository = providers.gradleProperty("githubUpdateRepository")
     .orElse(providers.environmentVariable("GITHUB_UPDATE_REPOSITORY"))
-    .orElse("hillman3948-cyber/AdShieldPro")
+    .orElse("yawi20844-coder/AdShieldPro")
     .get()
 val escapedGithubUpdateRepository = githubUpdateRepository.replace("\\", "\\\\").replace("\"", "\\\"")
 val releaseKeystorePath = providers.gradleProperty("adshieldKeystorePath")
@@ -56,8 +56,8 @@ android {
         applicationId = "com.adshield.pro"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20205
-        versionName = "2.2.5"
+        versionCode = 20302
+        versionName = "2.3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -94,7 +94,11 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             val releaseSign = signingConfigs.getByName("releaseConfig")
-            signingConfig = releaseSign
+            // With no keystore configured AGP labels the output app-release-unsigned.apk;
+            // the release workflow then signs it locally with the operator's key.
+            if (releaseSign.storeFile != null) {
+                signingConfig = releaseSign
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -130,13 +134,27 @@ android {
 tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     doFirst {
         val releaseSign = android.signingConfigs.getByName("releaseConfig")
-        require(
-            releaseSign.storeFile?.isFile == true &&
-                !releaseSign.storePassword.isNullOrBlank() &&
-                !releaseSign.keyAlias.isNullOrBlank() &&
-                !releaseSign.keyPassword.isNullOrBlank()
-        ) {
-            "Release signing is not configured. Set ADSHIELD_KEYSTORE_PATH, ADSHIELD_KEYSTORE_PASSWORD, ADSHIELD_KEY_ALIAS, and ADSHIELD_KEY_PASSWORD."
+        val fullyConfigured = releaseSign.storeFile?.isFile == true &&
+            !releaseSign.storePassword.isNullOrBlank() &&
+            !releaseSign.keyAlias.isNullOrBlank() &&
+            !releaseSign.keyPassword.isNullOrBlank()
+        val nothingConfigured = releaseSign.storeFile == null &&
+            releaseSign.storePassword.isNullOrBlank() &&
+            releaseSign.keyAlias.isNullOrBlank() &&
+            releaseSign.keyPassword.isNullOrBlank()
+        // A PARTIAL configuration is always an error: silently producing an unsigned APK
+        // when the operator meant to sign it would ship a build whose signature cannot
+        // update the previous release.
+        require(fullyConfigured || nothingConfigured) {
+            "Release signing is only partially configured. Set all of ADSHIELD_KEYSTORE_PATH, " +
+                "ADSHIELD_KEYSTORE_PASSWORD, ADSHIELD_KEY_ALIAS, and ADSHIELD_KEY_PASSWORD, or none of them."
+        }
+        if (!fullyConfigured) {
+            logger.lifecycle(
+                "WARNING: no signing material present - producing an UNSIGNED release APK " +
+                    "(app-release-unsigned.apk). It must be signed before publishing; see " +
+                    "docs/BUILD_AND_SIGNING_GUIDE.md."
+            )
         }
     }
 }
@@ -183,6 +201,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.okhttp)
+    // Embedded Chromium network stack for DNS-over-HTTP/3 (adds roughly 6 MB per ABI).
+    implementation(libs.cronet.embedded)
     implementation(libs.androidx.webkit)
 
     testImplementation(libs.junit)

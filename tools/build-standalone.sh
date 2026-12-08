@@ -21,30 +21,72 @@ OUT="${OUT:-/tmp/omnishield-standalone}"
 rm -rf "$OUT"
 mkdir -p "$OUT/classes"
 
-echo "[1/4] Compiling JUnit and serialization shims"
-"$KOTLINC" -nowarn -d "$OUT/classes" \
-  "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt" \
-  "$ROOT/tools/standalone/serialization-stub/kotlinx/serialization/Serializable.kt" \
-  "$ROOT/tools/standalone/inject-stub/javax/inject/Inject.kt"
+echo "[1/4] Compiling JUnit shim"
+"$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt" \
+  "$ROOT/tools/standalone/inject-shim/javax/inject/InjectShim.kt" \
+  "$ROOT/tools/standalone/serialization-shim/kotlinx/serialization/SerializationShim.kt"
 
 echo "[2/4] Compiling intelligence core"
-"$KOTLINC" -nowarn -cp "$OUT/classes" -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core"
-
-echo "[3/4] Compiling pure-JVM DNS/update verification suites + runner"
-"$KOTLINC" -nowarn -cp "$OUT/classes" -d "$OUT/classes" \
-  "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ProtectionModels.kt" \
+# kotlinx-coroutines ships inside the Kotlin compiler distribution. SettingsMemo is a suspend-using
+# cache on the DNS hot path, so the suite needs it to compile and run.
+KOTLIN_LIB="$(dirname "$(command -v "$KOTLINC")")/../lib"
+COROUTINES="$KOTLIN_LIB/kotlinx-coroutines-core-jvm.jar"
+CP_EXTRA=""
+if [ -f "$COROUTINES" ]; then CP_EXTRA="$COROUTINES"; else echo "WARNING: coroutines jar not found; SettingsMemo tests will not compile" >&2; fi
+"$KOTLINC" -nowarn -classpath "$OUT/classes${CP_EXTRA:+:$CP_EXTRA}" -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/filter/FilterRuleEngine.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/domain/model/RuleAndVpnModels.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ProtectionModels.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ResolverConfigValidator.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/data/repository/BundledFilterCatalog.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/data/repository/ConfigurationImportValidator.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/data/local/preferences/ConfigurationSettingsValidator.kt" \
-  "$ROOT/app/src/main/java/com/adshield/pro/engine/filter/FilterRuleEngine.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/DnsPacketCodec.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/Edns0.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/IpPacketFraming.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/TcpDnsConnectionState.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/TcpDnsFlowTracker.kt" \
-  "$ROOT/app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt"
+
+echo "[3/4] Compiling verification suite + runner"
+"$KOTLINC" -nowarn -Xfriend-paths="$OUT/classes" -cp "$OUT/classes:$CP_EXTRA" -d "$OUT/classes" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DnsCachePolicyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/QnameCaseRestorationTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/QueryDispatcherTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/InFlightCoalescerTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CodeAuditorDowngradeRuleTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/TunnelLoopGuardTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/UidAttributionCacheTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/RestorePlannerTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/SettingsMemoTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/AppBlockTallyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/FilterRuleEngineTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ExtendedRcodeTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DomainUtilsTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/HomoglyphTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/TyposquatEngineTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/UrlInspectorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DnsAnomalyDetectorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ThreatEngineActionTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CnameAnalyzerTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/AetherPlaybookTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DeterministicActionGateTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CanonicalJsonNumberTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/EvidenceFreshnessTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/SbomEngineTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CryptoInventoryTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ApkRiskAssessorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/BinaryXmlParserTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DetectionMetricsTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/AdaptiveRuleEngineTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ListDeltaTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/AppPrivacySummaryTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/UpdateDriftDetectorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/BypassVisibilityTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ThreatPackTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ShareGateTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/RulesCiReplayTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/engine/dns/DnsProtocolHardeningTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/AiReelsFilterProfileTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/SocialVideoFilterProfileTest.kt" \
@@ -54,9 +96,15 @@ echo "[3/4] Compiling pure-JVM DNS/update verification suites + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/data/local/preferences/ConfigurationSettingsValidatorTest.kt" \
   "$ROOT/tools/standalone/TestSuiteRunner.kt"
 
-echo "[4/4] Running verification suites"
+echo "[4/4] Running verification suite"
 # The Kotlin runtime ships with the compiler distribution; add it so the suite runs on a
 # bare JRE (no Gradle-provided stdlib).
 STDLIB="$(dirname "$(command -v "$KOTLINC")")/../lib/kotlin-stdlib.jar"
-if [ -f "$STDLIB" ]; then CP="$OUT/classes:$STDLIB"; else CP="$OUT/classes"; fi
-"$JAVA" -cp "$CP" com.adshield.pro.core.TestSuiteRunnerKt "$@"
+if [ -f "$STDLIB" ]; then CP="$OUT/classes:$STDLIB${CP_EXTRA:+:$CP_EXTRA}"; else CP="$OUT/classes"; fi
+# Pinned locale + timezone: the suite asserts that human-readable numbers are
+# locale-independent (Turkish locale maps "i" to a dotless "ı" and would break naive
+# lowercase(), and a comma-decimal locale would break number formatting). Pinning them here
+# makes that guarantee testable by exporting I18N_STRICT=1 INTEGRITY_STRICT=1.
+export LC_ALL=C.UTF-8 LANG=C.UTF-8 TZ=UTC
+"$JAVA" -DI18N_STRICT="${I18N_STRICT:-0}" -DINTEGRITY_STRICT="${INTEGRITY_STRICT:-0}" \
+  -cp "$CP" com.adshield.pro.core.TestSuiteRunnerKt "$@"

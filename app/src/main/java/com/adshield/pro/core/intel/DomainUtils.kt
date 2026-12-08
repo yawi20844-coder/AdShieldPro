@@ -43,8 +43,35 @@ object DomainUtils {
         }
     }
 
-    fun isIpLiteral(text: String): Boolean =
-        isIpv4Literal(text) || text.contains(':') && text.any { it.isLetterOrDigit() }
+    fun isIpLiteral(text: String): Boolean {
+        if (isIpv4Literal(text)) return true
+        if (!text.contains(':')) return false
+        val addr = text.substringBefore('%')
+        if (addr.isEmpty() || addr.count { it == ':' } < 2) return false
+        return addr.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+    }
+
+    /** DNS owner names may contain service-label underscores; public hostnames may not. */
+    fun isValidDnsName(host: String): Boolean {
+        if (host.isEmpty() || host.length > 253) return false
+        val labels = host.split('.')
+        if (labels.size < 2) return false
+        return labels.all { label ->
+            if (label.isEmpty() || label.length > 63) return@all false
+            val body = if (label.startsWith('_')) label.substring(1) else label
+            body.isNotEmpty() && body.first().isAsciiLetterOrDigit() &&
+                body.last().isAsciiLetterOrDigit() &&
+                body.all { it.isAsciiLetterOrDigit() || it == '-' || it == '_' }
+        }
+    }
+
+    /** True when [host] is itself a public suffix and has no registrable name. */
+    fun isPublicSuffixOnly(host: String): Boolean {
+        val h = normalize(host)
+        if (h.isEmpty()) return false
+        val suffix = publicSuffix(h)
+        return suffix.isNotEmpty() && h == suffix
+    }
 
     /** Returns the registrable domain ("site") using the bundled full Public Suffix List. */
     fun registrableDomain(host: String): String = PublicSuffixList.registrableDomain(host)

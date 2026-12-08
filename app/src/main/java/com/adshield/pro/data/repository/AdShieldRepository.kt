@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import com.adshield.pro.data.local.db.AdShieldDao
+import com.adshield.pro.data.local.db.AppDailyStatEntity
 import com.adshield.pro.data.local.db.CustomRuleEntity
 import com.adshield.pro.data.local.db.DailyStatEntity
 import com.adshield.pro.data.local.db.DnsLogEntity
@@ -95,7 +96,30 @@ class AdShieldRepository @Inject constructor(
     private val _vpnRuntimeState = MutableStateFlow(VpnRuntimeState())
     val vpnRuntimeState: StateFlow<VpnRuntimeState> = _vpnRuntimeState.asStateFlow()
 
+    /** Today's per-app tallies, persisted so the ranking survives service restarts. */
+    suspend fun getTodayAppTallies(): List<com.adshield.pro.core.stats.AppBlockTally.Tally> =
+        withContext(Dispatchers.IO) {
+            val epochDay = System.currentTimeMillis() / MILLIS_PER_DAY
+            com.adshield.pro.core.stats.AppBlockTally.rank(
+                dao.getAppStatsForDay(epochDay).map {
+                    com.adshield.pro.core.stats.AppBlockTally.Tally(
+                        packageName = it.packageName,
+                        appName = it.appName,
+                        totalQueries = it.totalQueries,
+                        blockedQueries = it.blockedQueries
+                    )
+                }
+            )
+        }
+
     private val _liveTopApps = MutableStateFlow<Map<String, AppDnsActivity>>(emptyMap())
+
+    /** Bounded memory-only (app x domain) rows for the per-app privacy summary. */
+    private val perAppDomainLock = Any()
+    private val perAppDomainRows = ArrayDeque<com.adshield.pro.core.stats.AppTrafficRecord>()
+
+    val perAppDomainSnapshot: List<com.adshield.pro.core.stats.AppTrafficRecord>
+        get() = synchronized(perAppDomainLock) { perAppDomainRows.toList() }
     val liveTopAppsFlow: Flow<List<AppDnsActivity>> = _liveTopApps.map { apps ->
         apps.values.sortedWith(compareByDescending<AppDnsActivity> { it.totalQueries }.thenByDescending { it.blockedQueries })
     }
@@ -268,7 +292,8 @@ class AdShieldRepository @Inject constructor(
         protocolUsed: String,
         fromCache: Boolean,
         appPackageName: String? = null,
-        appName: String? = null
+        appName: String? = null,
+        detailedLoggingEnabled: Boolean? = null
     ) {
         // Live per-app counters are intentionally memory-only; detailed DNS logging remains optional.
         val appKey = appPackageName?.takeIf { it.isNotBlank() } ?: "unattributed"
@@ -280,6 +305,20 @@ class AdShieldRepository @Inject constructor(
                 totalQueries = (previous?.totalQueries ?: 0L) + 1L,
                 blockedQueries = (previous?.blockedQueries ?: 0L) + if (isBlocked) 1L else 0L
             ))
+        }
+
+        // Bounded per-app/domain privacy window; memory-only by design.
+        synchronized(perAppDomainLock) {
+            perAppDomainRows.addLast(
+                com.adshield.pro.core.stats.AppTrafficRecord(
+                    uid = appKey.hashCode(),
+                    appName = appName?.takeIf { it.isNotBlank() } ?: "Unattributed",
+                    host = domain,
+                    blocked = isBlocked,
+                    atMs = System.currentTimeMillis()
+                )
+            )
+            while (perAppDomainRows.size > 4000) perAppDomainRows.removeFirst()
         }
 
         // 1. Update live session state
@@ -305,6 +344,36 @@ class AdShieldRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val epochDay = now / MILLIS_PER_DAY
 
+        // Persist per-app tallies only for attributed traffic.
+        val attributedPackage = appPackageName?.takeIf { it.isNotBlank() }
+        if (attributedPackage != null) {
+            statsMutex.withLock {
+                val existing = dao.getAppStat(attributedPackage, epochDay)
+                val merged = com.adshield.pro.core.stats.AppBlockTally.merge(
+                    existing = existing?.let {
+                        com.adshield.pro.core.stats.AppBlockTally.Tally(
+                            packageName = it.packageName,
+                            appName = it.appName,
+                            totalQueries = it.totalQueries,
+                            blockedQueries = it.blockedQueries
+                        )
+                    },
+                    packageName = attributedPackage,
+                    appName = appName,
+                    blocked = isBlocked
+                )
+                dao.upsertAppDailyStat(
+                    AppDailyStatEntity(
+                        dateEpochDay = epochDay,
+                        packageName = merged.packageName,
+                        appName = merged.appName,
+                        totalQueries = merged.totalQueries,
+                        blockedQueries = merged.blockedQueries
+                    )
+                )
+            }
+        }
+
         // 2. Update persistent daily aggregate counter
         statsMutex.withLock {
             val existing = dao.getDailyStatForDay(epochDay)
@@ -327,9 +396,9 @@ class AdShieldRepository @Inject constructor(
             dao.upsertDailyStat(updated)
         }
 
-        // 3. Store detailed DNS log only if enabled by user privacy preferences
-        val currentSettings = prefs.getSettingsSnapshot()
-        if (currentSettings.detailedDnsLoggingEnabled) {
+        // 3. Store detailed DNS log only if enabled; reuse the caller's hot-path snapshot.
+        val loggingEnabled = detailedLoggingEnabled ?: prefs.getSettingsSnapshot().detailedDnsLoggingEnabled
+        if (loggingEnabled) {
             dao.insertDnsLog(
                 DnsLogEntity(
                     timestampEpochMs = now,
@@ -367,6 +436,7 @@ class AdShieldRepository @Inject constructor(
         val days = prefs.getSettingsSnapshot().logRetentionDays
         val cutoffMs = System.currentTimeMillis() - (days * MILLIS_PER_DAY)
         dao.pruneLogsOlderThan(cutoffMs)
+        dao.pruneAppStatsOlderThan(cutoffMs / MILLIS_PER_DAY)
     }
 
     // --- Protection Mode & Custom Rules Management (Zero VPN Restart Required) ---
@@ -686,7 +756,7 @@ class AdShieldRepository @Inject constructor(
                     val fallbackNote = if (cacheFile.exists()) {
                         "Cached rules active (Update failed: $errMsg)"
                     } else {
-                        "No cached rules active (Update failed: $errMsg)"
+                        "Bundled fallback active ($errMsg)"
                     }
                     dao.upsertFilterSource(
                         source.copy(
@@ -808,7 +878,7 @@ class AdShieldRepository @Inject constructor(
         jsonSerializer.encodeToString(backup)
     }
 
-    suspend fun restoreConfigurationFromJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun restoreConfigurationFromJson(rawJson: String): Result<RestoreOutcome> = withContext(Dispatchers.IO) {
         customRuleMutex.withLock {
             runCatching {
                 require(rawJson.length <= ConfigurationImportValidator.MAX_BACKUP_JSON_CHARS) {
@@ -842,7 +912,7 @@ class AdShieldRepository @Inject constructor(
                 val previousRules = dao.getAllCustomRulesNow()
                 val previousSettings = prefs.getSettingsSnapshot()
                 try {
-                    dao.replaceCustomRules(validEntities)
+                    dao.replaceAllCustomRules(validEntities)
                     syncCustomRulesToEngine()
                     filterEngine.updateProtectionMode(backup.protectionMode)
                     prefs.restoreConfigurationSettings(
@@ -855,16 +925,26 @@ class AdShieldRepository @Inject constructor(
                     // DataStore and Room cannot share one transaction. Roll the database/engine
                     // back if preference validation or persistence fails after the rule swap.
                     runCatching {
-                        dao.replaceCustomRules(previousRules)
+                        dao.replaceAllCustomRules(previousRules)
                         syncCustomRulesToEngine()
                         filterEngine.updateProtectionMode(previousSettings.protectionMode)
                     }
                     throw e
                 }
-                validEntities.size
+                RestoreOutcome(
+                    restoredRules = validEntities.size,
+                    notes = listOf("Restored configuration backup version ${backup.version}."),
+                    rejectedRules = emptyList()
+                )
             }
         }
     }
+
+    data class RestoreOutcome(
+        val restoredRules: Int,
+        val notes: List<String>,
+        val rejectedRules: List<String>
+    )
 
     // --- Installed Apps & Per-App VPN Exclusions ---
 

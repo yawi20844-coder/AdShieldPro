@@ -34,7 +34,7 @@ executable evidence for the intelligence core; Gradle tasks provide the Android 
 | 13 | Autonomous security monitor | `core/agents` + WorkManager integration |
 | 14 | NEXUS knowledge graph | `core/intel/CnameAnalyzer.kt` relationships, `docs/INTELLIGENCE_ARCHITECTURE.md` |
 | 15 | Zero-trust X and app integrity | `core/crypto/CryptoInventory.kt`, AUDITOR agent |
-| 16 | Digital forensics | `core/evidence/Evidence.kt`, FORENSIC agent |
+| 16 | Digital forensics | `core/evidence/Evidence.kt`, `core/evidence/EvidenceReceipts.kt` (hash-chained), FORENSIC agent |
 | 17 | Formal verification | `docs/verification/FORMAL_VERIFICATION.md` |
 | 18 | Runtime self-protection | `core/crypto` + AUDITOR agent |
 | 19 | Cryptographic agility | `core/crypto/CryptoInventory.kt` |
@@ -49,7 +49,7 @@ executable evidence for the intelligence core; Gradle tasks provide the Android 
 | 28 | Infinity evolution engine | `docs/evolution/EVOLUTION_BACKLOG.md` |
 | 29 | Security orchestration and events | `core/events/SecurityEventBus.kt`, `core/agents/AgentRuntime.kt` |
 | 30 | Interface and visualization | §30 below |
-| 31 | Measurable intelligence and performance | `core/eval/DetectionMetrics.kt` |
+| 31 | Measurable intelligence and performance | `core/eval/DetectionMetrics.kt`, `core/trust/TrustCompiler.kt` |
 | 32 | Android platform limitations | `docs/audit/FEASIBILITY.md` |
 | 33 | Development execution protocol | `docs/audit/BASELINE.md` |
 | 34 | Feature acceptance gates | `docs/audit/ACCEPTANCE_GATES.md` |

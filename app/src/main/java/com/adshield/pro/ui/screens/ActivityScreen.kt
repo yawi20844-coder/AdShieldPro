@@ -62,6 +62,13 @@ import com.adshield.pro.domain.model.RuleMatchType
 import com.adshield.pro.domain.model.RuleType
 import com.adshield.pro.domain.model.SourceEffectiveness
 import com.adshield.pro.domain.model.TimeBucketStat
+import com.adshield.pro.ui.components.V5SectionHeader
+import com.adshield.pro.ui.components.BarMeter
+import com.adshield.pro.ui.components.MetricReadout
+import com.adshield.pro.ui.components.RiskGauge
+import com.adshield.pro.ui.components.ScanLinePanel
+import com.adshield.pro.ui.components.Sparkline
+import com.adshield.pro.ui.theme.EmeraldGlow
 import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldPrimary
@@ -142,6 +149,54 @@ fun ActivityScreen(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Clear", maxLines = 1)
+                }
+            }
+        }
+
+        // Futuristic metrics strip: gauge + sparkline + readouts. Purely additive — all values
+        // come from the same counters the screen already receives, nothing is estimated.
+        item {
+            ScanLinePanel(modifier = Modifier.fillMaxWidth(), active = false, tint = CyberCyan) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+                        RiskGauge(
+                            value = if (allTimeTotal > 0) (allTimeBlocked.toFloat() / allTimeTotal) else 0f,
+                            modifier = Modifier.fillMaxSize(),
+                            label = "BLOCKED",
+                            tint = CyberCyan
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            MetricReadout(value = "$allTimeTotal", label = "QUERIES", tint = EmeraldGlow)
+                            MetricReadout(value = "$allTimeBlocked", label = "BLOCKED", tint = AlertRed)
+                            MetricReadout(value = "$allTimeAllowed", label = "ALLOWED", tint = EmeraldPrimary)
+                        }
+                        BarMeter(
+                            fraction = if (allTimeTotal > 0) (allTimeBlocked.toFloat() / allTimeTotal) else 0f,
+                            tint = CyberCyan,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (chartBuckets.isNotEmpty()) {
+                            Sparkline(
+                                points = chartBuckets.map { it.blockedQueries.toFloat() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(34.dp),
+                                tint = CyberCyan
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -450,7 +505,7 @@ fun ActivityScreen(
         } else {
             items(filteredLogs, key = { it.id }) { record ->
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().animateItem(),
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
@@ -516,10 +571,10 @@ private fun LiveTopAppsCard(apps: List<AppDnsActivity>) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column {
-                Text("Live top apps", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("DNS requests seen in this app session", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            V5SectionHeader(
+                title = "Live top apps",
+                subtitle = "DNS requests seen in this app session"
+            )
             if (apps.isEmpty()) {
                 Text(
                     "Apps appear here as they make DNS requests through AdShield. Some encrypted-DNS traffic and Android shared-UID traffic may not be attributable to one app.",

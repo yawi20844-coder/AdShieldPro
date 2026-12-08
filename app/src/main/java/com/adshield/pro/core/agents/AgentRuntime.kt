@@ -55,7 +55,12 @@ data class AgentSpec(
     val id: AgentId,
     val description: String,
     val capabilities: AgentCapabilities,
-    /** Wall-clock budget for a single run. Exceeding it aborts only that agent's task. */
+    /**
+     * Wall-clock budget for a single run. The core is synchronous and thread-free, so a
+     * running analyzer cannot be preempted; instead every run is *measured against* this
+     * budget and over-budget runs are flagged in the result notes and audit trail, and the
+     * Android dispatcher enforces hard cancellation where threads exist.
+     */
     val timeBudgetMs: Long = 5_000,
     /** Max findings an agent may emit in one run; protects UI and notification spam. */
     val maxFindingsPerRun: Int = 50,
@@ -184,7 +189,12 @@ class AgentCoordinator(
             get() = when {
                 runs == 0 -> "Not yet run"
                 consecutiveFailures == 0 -> "Healthy"
-                consecutiveFailures < 3 -> "Degraded (${consecutiveFailures} failure(s))"
+                // The label must track the real isolation threshold: claiming "isolated" at
+                // 3 failures while [AgentCoordinator.run] only isolates at
+                // MAX_CONSECUTIVE_FAILURES told the operator an agent was fenced off when it
+                // was still running and could still fail open.
+                consecutiveFailures < AgentCoordinator.MAX_CONSECUTIVE_FAILURES ->
+                    "Degraded ($consecutiveFailures consecutive failure(s))"
                 else -> "Failing — isolated"
             }
     }
@@ -257,25 +267,34 @@ class AgentCoordinator(
             }
 
             val runStart = System.nanoTime()
-            val result = try {
-                val produced = executor(context).take(spec.maxFindingsPerRun)
-                AgentTaskResult(
-                    taskId = task.id,
-                    agentId = task.agentId,
-                    startedAtMs = started,
-                    durationMs = ((System.nanoTime() - runStart) / 1_000_000).coerceAtLeast(0),
-                    findings = produced
-                )
+            // The core is synchronous and thread-free, so a running analyzer cannot be
+            // preempted; instead every run is *measured against* its wall-clock budget and
+            // over-budget runs are flagged in the result notes and audit trail (the Android
+            // dispatcher enforces hard cancellation where threads exist).
+            val outcome: Pair<List<Finding>, String?> = try {
+                executor(context).take(spec.maxFindingsPerRun) to null
             } catch (t: Throwable) {
-                AgentTaskResult(
-                    taskId = task.id,
-                    agentId = task.agentId,
-                    startedAtMs = started,
-                    durationMs = ((System.nanoTime() - runStart) / 1_000_000),
-                    findings = emptyList(),
-                    error = "${t.javaClass.simpleName}: ${t.message ?: "no message"}"
+                emptyList<Finding>() to "${t.javaClass.simpleName}: ${t.message ?: "no message"}"
+            }
+            val produced = outcome.first
+            val error = outcome.second
+            val elapsedNanos = System.nanoTime() - runStart
+            val notes = ArrayList<String>()
+            if (elapsedNanos > spec.timeBudgetMs * 1_000_000L) {
+                notes.add(
+                    "Exceeded time budget ${spec.timeBudgetMs} ms (ran ${elapsedNanos / 1_000_000} ms); " +
+                        "flagged so the dispatcher can shed load"
                 )
             }
+            val result = AgentTaskResult(
+                taskId = task.id,
+                agentId = task.agentId,
+                startedAtMs = started,
+                durationMs = (elapsedNanos / 1_000_000).coerceAtLeast(0),
+                findings = produced,
+                error = error,
+                notes = notes
+            )
 
             results.add(result)
             recordHealth(task.agentId, result)
@@ -487,20 +506,33 @@ object DeterministicActionGate {
     fun authorize(finding: Finding, spec: AgentSpec): AgentCoordinator.AuthorizedAction? {
         if (!spec.capabilities.canAutoBlock) return null
         if (finding.recommendedAction != com.adshield.pro.core.evidence.RecommendedAction.AUTO_BLOCK) return null
+        // A categorical claim ("this is a dynamic-DNS name") is true of thousands of unrelated
+        // sites. Alone it must never authorize an action, even at maximum confidence.
+        if (finding.claimType == com.adshield.pro.core.evidence.ClaimType.CATEGORICAL) return null
         val band = finding.band
         if (band != com.adshield.pro.core.evidence.ConfidenceBand.HIGH &&
             band != com.adshield.pro.core.evidence.ConfidenceBand.CRITICAL
         ) return null
-        val independent = finding.evidence.count {
-            it.polarity == com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS &&
-                it.kind != com.adshield.pro.core.evidence.EvidenceKind.HYPOTHESIS
-        }
+        // "Independent" means distinct source families, not a record count. Counting records let
+        // one feed listing a domain twice satisfy the gate on its own: two SUPPORTS records from
+        // BUNDLED_CURATED_FEED produced support=2 and an authorized auto-block, which is exactly
+        // the single-source over-claim this gate exists to prevent. A source that repeats itself
+        // has still only made one claim.
+        val independentSources = finding.evidence
+            .filter {
+                it.polarity == com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS &&
+                    it.kind != com.adshield.pro.core.evidence.EvidenceKind.HYPOTHESIS
+            }
+            .map { it.source }
+            .distinct()
+        val independent = independentSources.size
         if (independent < 2) return null
         val contradiction = com.adshield.pro.core.evidence.EvidenceMath.contradictMass(finding.evidence)
         if (contradiction > MAX_CONTRADICTION_FOR_AUTO_ACTION) return null
         return AgentCoordinator.AuthorizedAction(
             finding = finding,
-            reason = "Gate passed: band=${band.label}, support=$independent, contradiction=" +
+            reason = "Gate passed: band=${band.label}, independentSources=$independent " +
+                "(${independentSources.joinToString { it.id }}), contradiction=" +
                 "${(contradiction * 100).toInt()}%, agent=${spec.id.codename}"
         )
     }

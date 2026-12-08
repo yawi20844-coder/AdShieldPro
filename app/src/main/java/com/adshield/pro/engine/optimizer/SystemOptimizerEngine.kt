@@ -279,7 +279,9 @@ class SystemOptimizerEngine @Inject constructor(
             BatteryManager.BATTERY_PLUGGED_AC -> "Charging (AC Adapter)"
             BatteryManager.BATTERY_PLUGGED_USB -> "Charging (USB Port)"
             BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Charging (Wireless)"
-            else -> if (isCharging) "Charging" else "Discharging (On Battery)"
+            else -> {
+                if (isCharging) "Charging" else "Discharging (On Battery)"
+            }
         }
 
         val rawVoltage = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
@@ -372,10 +374,8 @@ class SystemOptimizerEngine @Inject constructor(
         val candidates = mutableListOf<JunkCandidateItem>()
 
         fun isExcluded(file: File): Boolean {
+            if (isProtectedFromCleaning(file)) return true
             val path = file.absolutePath
-            // CRITICAL: Never touch active AdShield Room DB or compiled filter list rule caches!
-            if (path.contains("databases") || path.contains("datastore")) return true
-            if (file.parentFile?.name == "filter_cache" && file.extension == "txt") return true
             return excludedPaths.any { ex ->
                 ex.isNotBlank() && path.contains(ex.trim(), ignoreCase = true)
             }
@@ -413,7 +413,8 @@ class SystemOptimizerEngine @Inject constructor(
         val filterCacheDir = File(context.filesDir, "filter_cache")
         if (filterCacheDir.exists()) {
             filterCacheDir.listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.endsWith(".tmp") || file.name.endsWith(".bak") || file.name.endsWith(".log")) && !isExcluded(file)) {
+                // .bak files are the rollback copies used by the filter updater, so only stale .tmp/.log files are cleanable.
+                if (file.isFile && (file.name.endsWith(".tmp") || file.name.endsWith(".log")) && !isExcluded(file)) {
                     candidates.add(
                         JunkCandidateItem(
                             id = file.absolutePath,
@@ -542,6 +543,40 @@ class SystemOptimizerEngine @Inject constructor(
     }
 
     /**
+     * Files that must never be removed by junk cleaning: the Room database, DataStore preferences,
+     * active filter list caches and their rollback copies, and APKs downloaded for a pending update.
+     */
+    /**
+     * Only files under the app's own cache/staging directories or the scanned user locations may be deleted.
+     * Canonical paths resolve "..", symlinks, and similar tricks, so a crafted candidate cannot escape a root.
+     */
+    private fun isWithinCleanableRoots(file: File): Boolean {
+        val target = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        val roots = buildList {
+            add(context.cacheDir)
+            context.codeCacheDir?.let { add(it) }
+            context.externalCacheDir?.let { add(it) }
+            add(File(context.filesDir, "filter_cache"))
+            context.getExternalFilesDir(null)?.let { add(it) }
+            runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }
+                .getOrNull()?.let { add(it) }
+        }
+        return roots.any { root ->
+            val canonicalRoot = runCatching { root.canonicalFile }.getOrNull() ?: return@any false
+            target.path == canonicalRoot.path || target.path.startsWith(canonicalRoot.path + File.separator)
+        }
+    }
+
+    private fun isProtectedFromCleaning(file: File): Boolean {
+        val path = file.absolutePath
+        if (path.contains("databases") || path.contains("datastore")) return true
+        if (file.parentFile?.name == "filter_cache" && (file.extension == "txt" || file.extension == "bak")) return true
+        val updatesDir = File(context.cacheDir, "updates").absolutePath + File.separator
+        if (path.startsWith(updatesDir)) return true
+        return false
+    }
+
+    /**
      * Pure helper for SHA-256 duplicate file identification.
      * Groups files by identical size first, then computes SHA-256 digest and returns
      * secondary copies (preserving the first original file in each hash group).
@@ -599,6 +634,8 @@ class SystemOptimizerEngine @Inject constructor(
 
         for (item in eligible) {
             val file = File(item.absolutePath)
+            // Re-check protection and root containment at delete time: candidate lists can be stale or hand-edited.
+            if (isProtectedFromCleaning(file) || !isWithinCleanableRoots(file)) continue
             if (file.exists() && file.isFile) {
                 val len = file.length()
                 val deleted = runCatching { file.delete() }.getOrDefault(false)

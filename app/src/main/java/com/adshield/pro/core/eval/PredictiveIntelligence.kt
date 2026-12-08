@@ -1,5 +1,6 @@
 package com.adshield.pro.core.eval
 
+import com.adshield.pro.core.util.NumFormat.fixed
 import kotlin.math.exp
 import kotlin.math.ln
 
@@ -44,8 +45,8 @@ object PredictiveIntelligence {
         fun describe(): String = if (!available) {
             "Forecast unavailable: $reason"
         } else {
-            "Expected ${"%.1f".format(expected)} events/day (interval ${"%.0f".format(lowBound)}–" +
-                "${"%.0f".format(highBound)}), direction $direction. " +
+            "Expected ${fixed(expected, 1)} events/day (interval ${fixed(lowBound, 0)}–" +
+                "${fixed(highBound, 0)}), direction $direction. " +
                 "Statistical trend, not a guarantee; interval widens with noise."
         }
     }
@@ -154,7 +155,7 @@ object PredictiveIntelligence {
         return Forecast(
             available = true,
             reason = if (direction == Direction.STABLE) {
-                "trend not distinguishable from noise (deviance ${"%.2f".format(improvement)} ≤ $MIN_DEVIANCE_IMPROVEMENT)"
+                "trend not distinguishable from noise (deviance ${fixed(improvement, 2)} ≤ $MIN_DEVIANCE_IMPROVEMENT)"
             } else "",
             slopePerDay = b,
             expected = expected,

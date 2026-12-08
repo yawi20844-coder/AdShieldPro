@@ -222,7 +222,7 @@ fun FiltersScreen(
         // Filter List Cards
         items(sources, key = { it.id }) { source ->
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().animateItem(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {

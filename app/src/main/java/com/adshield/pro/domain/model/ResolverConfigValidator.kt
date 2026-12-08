@@ -8,7 +8,7 @@ object ResolverConfigValidator {
     fun validate(config: DnsResolverConfig): String? {
         if (config.preset != DnsProviderPreset.CUSTOM) return null
         return when (config.protocol) {
-            DnsProtocol.DOH -> {
+            DnsProtocol.DOH, DnsProtocol.DOH3 -> {
                 val raw = config.customDohUrl.trim()
                 val uri = runCatching { URI(raw) }.getOrNull()
                 when {

@@ -15,11 +15,15 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.adshield.pro.MainActivity
 import com.adshield.pro.R
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.data.repository.AdShieldRepository
+import com.adshield.pro.core.dns.QueryDispatcher
+import com.adshield.pro.core.dns.InFlightCoalescer
+import com.adshield.pro.core.dns.UidAttributionCache
 import com.adshield.pro.domain.model.VpnStatus
 import com.adshield.pro.engine.dns.DnsPacketCodec
 import com.adshield.pro.engine.dns.IpPacketFraming
@@ -43,6 +47,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
@@ -70,6 +75,10 @@ class AdShieldVpnService : VpnService() {
     @Inject lateinit var preferencesRepository: UserPreferencesRepository
     @Inject lateinit var filterRuleEngine: FilterRuleEngine
     @Inject lateinit var upstreamDnsResolver: UpstreamDnsResolver
+    @Inject lateinit var adaptiveRulesCoordinator: com.adshield.pro.data.repository.AdaptiveRulesCoordinator
+
+    private val queryDispatcher = QueryDispatcher()
+    private val coalescer = InFlightCoalescer()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
@@ -81,7 +90,7 @@ class AdShieldVpnService : VpnService() {
     private val vpnStateMutex = Mutex()
     private val tunWriteLock = Any()
     private data class AppAttribution(val packageName: String, val label: String)
-    private val appAttributionByUid = ConcurrentHashMap<Int, AppAttribution>()
+    private val appAttributionByUid = UidAttributionCache(maxEntries = 512)
 
     private data class TcpFlowKey(
         val sourceAddress: ByteArray,
@@ -147,6 +156,7 @@ class AdShieldVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action != ACTION_STOP_VPN) startForegroundWithNotification()
         when (intent?.action) {
             ACTION_STOP_VPN -> {
                 val stoppedGeneration = stopVpnTunnel()
@@ -202,7 +212,6 @@ class AdShieldVpnService : VpnService() {
             }
             else -> {
                 synchronized(tunnelStateLock) { isPaused = false }
-                startForegroundWithNotification()
                 startVpnTunnel()
                 return START_STICKY
             }
@@ -414,13 +423,76 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
+    /** Bounded admission, duplicate coalescing and fail-closed error answering for both transports. */
+    private suspend fun resolveDnsWithAdmission(
+        query: DnsPacketCodec.ParsedDnsQuery,
+        app: AppAttribution?
+    ): ByteArray {
+        val key = query.cacheKey
+        val admission = queryDispatcher.admit(key, System.currentTimeMillis())
+        if (admission.admission == QueryDispatcher.Admission.REJECTED) {
+            return DnsPacketCodec.buildServFailResponse(query)
+        }
+        return try {
+            when (val role = coalescer.begin(key)) {
+                is InFlightCoalescer.Role.Leader -> {
+                    try {
+                        val answer = processDnsQuery(query, app)
+                        coalescer.finish(key, answer)
+                        answer
+                    } catch (t: Throwable) {
+                        coalescer.finish(key, null)
+                        throw t
+                    }
+                }
+                is InFlightCoalescer.Role.Follower -> {
+                    val shared = withContext(Dispatchers.IO) {
+                        coalescer.await(key, InFlightCoalescer.DEFAULT_AWAIT_TIMEOUT_MS)
+                    }
+                    if (shared != null) {
+                        val rewritten = DnsPacketCodec.rewriteTransactionId(shared, query.transactionId)
+                        DnsPacketCodec.restoreQuestionCase(rewritten, query.rawPayload)
+                    } else {
+                        processDnsQuery(query, app)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logDnsPathError(query, t)
+            DnsPacketCodec.buildServFailResponse(query)
+        } finally {
+            queryDispatcher.release(key)
+        }
+    }
+
+    private suspend fun logDnsPathError(query: DnsPacketCodec.ParsedDnsQuery, t: Throwable) {
+        Log.w("AdShieldVpn", "DNS path error for ${query.questionDomain}; answering SERVFAIL: $t")
+        runCatching {
+            repository.recordDnsQueryEvent(
+                domain = query.questionDomain,
+                queryType = query.qTypeName,
+                isBlocked = false,
+                category = null,
+                matchedRule = null,
+                sourceList = "Resolver Error",
+                latencyMs = 0,
+                protocolUsed = "SERVFAIL (${t.javaClass.simpleName})",
+                fromCache = false,
+                appPackageName = null,
+                appName = null
+            )
+        }
+    }
+
     private suspend fun handleUdpDnsPacket(
         udpPacket: IpPacketFraming.ParsedTransportPacket.UdpPacket,
         outputStream: FileOutputStream
     ) {
         val dnsQuery = DnsPacketCodec.parseQuery(udpPacket.payload) ?: return
         val app = resolveDnsOwner(IpPacketFraming.PROTOCOL_UDP, udpPacket)
-        val dnsResponseBytes = processDnsQuery(dnsQuery, app)
+        val dnsResponseBytes = resolveDnsWithAdmission(dnsQuery, app)
         // The TUN MTU is 1500 bytes and this layer does not emit IP fragments. Large valid
         // answers (especially from DoH) must trigger the standard DNS TCP-retry path instead.
         val boundedResponse = if (dnsResponseBytes.size > MAX_UDP_DNS_PAYLOAD_BYTES) {
@@ -544,7 +616,7 @@ class AdShieldVpnService : VpnService() {
             return
         }
         for (query in result.queries) {
-            val response = processDnsQuery(query, app)
+            val response = resolveDnsWithAdmission(query, app)
             if (!state.connection.enqueueResponse(response)) {
                 resetTcpFlow(key, state, flows, outputStream, tcpPacket)
                 return
@@ -558,7 +630,7 @@ class AdShieldVpnService : VpnService() {
                 return
             }
             for (query in drained.queries) {
-                val response = processDnsQuery(query, app)
+                val response = resolveDnsWithAdmission(query, app)
                 if (!state.connection.enqueueResponse(response)) {
                     resetTcpFlow(key, state, flows, outputStream, tcpPacket)
                     return
@@ -634,22 +706,34 @@ class AdShieldVpnService : VpnService() {
             InetSocketAddress(InetAddress.getByAddress(packet.destinationAddress), packet.destinationPort)
         )
         if (uid == Process.INVALID_UID) return null
-        appAttributionByUid[uid]?.let { return it }
+        val now = System.currentTimeMillis()
+        appAttributionByUid.get(uid, now)?.let { (pkg, label) -> return AppAttribution(pkg, label) }
+        // A previous lookup for this uid failed very recently: skip PackageManager for a moment so a
+        // DNS burst cannot hammer it, but do NOT treat the failure as this app's identity.
+        if (appAttributionByUid.isKnownUnresolved(uid, now)) return null
         val packageName = packageManager.getPackagesForUid(uid)
             ?.firstOrNull { it != this.packageName }
             ?: packageManager.getPackagesForUid(uid)?.firstOrNull()
-            ?: return null
-        val appInfo = packageManager.getApplicationInfo(packageName, 0)
-        val attribution = AppAttribution(packageName, packageManager.getApplicationLabel(appInfo).toString())
-        appAttributionByUid[uid] = attribution
-        attribution
+        if (packageName == null) {
+            appAttributionByUid.putUnresolved(uid, now)
+            return null
+        }
+        val appInfo = runCatching { packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+        if (appInfo == null) {
+            appAttributionByUid.putUnresolved(uid, now)
+            return null
+        }
+        val label = runCatching { packageManager.getApplicationLabel(appInfo).toString() }.getOrNull()
+            ?: packageName
+        appAttributionByUid.putResolved(uid, packageName, label, now)
+        AppAttribution(packageName, label)
     }.getOrNull()
 
     private suspend fun processDnsQuery(
         query: DnsPacketCodec.ParsedDnsQuery,
         app: AppAttribution?
     ): ByteArray {
-        val currentSettings = preferencesRepository.getSettingsSnapshot()
+        val currentSettings = preferencesRepository.getHotSettings()
 
         // If protection is temporarily paused by user, forward directly to encrypted upstream DNS
         if (isPaused) {
@@ -665,7 +749,8 @@ class AdShieldVpnService : VpnService() {
                 protocolUsed = upstream.protocolUsed,
                 fromCache = upstream.fromCache,
                 appPackageName = app?.packageName,
-                appName = app?.label
+                appName = app?.label,
+                detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             return upstream.responseBytes
         }
@@ -690,7 +775,42 @@ class AdShieldVpnService : VpnService() {
                 protocolUsed = if (mode.blockSinkholeZeroIp) "Sinkhole 0.0.0.0" else "Local NXDOMAIN",
                 fromCache = false,
                 appPackageName = app?.packageName,
-                appName = app?.label
+                appName = app?.label,
+                detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
+            )
+            maybeRefreshNotificationCounter()
+            return blockedBytes
+        }
+
+        // Learned rules run only after curated rules and never override an explicit allow.
+        val adaptive = if (evaluation.matchedRule == null) {
+            adaptiveRulesCoordinator.decide(
+                domain = query.questionDomain,
+                nowMs = System.currentTimeMillis(),
+                enabled = currentSettings.adaptiveRulesEnabled
+            )
+        } else {
+            com.adshield.pro.core.rules.AdaptiveDecision.Allowed("explicit allow rule wins")
+        }
+        if (adaptive is com.adshield.pro.core.rules.AdaptiveDecision.Blocked) {
+            val mode = filterRuleEngine.getCurrentSnapshot().protectionMode
+            val blockedBytes = DnsPacketCodec.buildBlockedResponse(
+                query = query,
+                sinkholeZeroIp = mode.blockSinkholeZeroIp
+            )
+            repository.recordDnsQueryEvent(
+                domain = query.questionDomain,
+                queryType = query.qTypeName,
+                isBlocked = true,
+                category = null,
+                matchedRule = "${adaptive.ruleId} (${adaptive.vendor})",
+                sourceList = "Adaptive rules (learned)",
+                latencyMs = 0,
+                protocolUsed = if (mode.blockSinkholeZeroIp) "Sinkhole 0.0.0.0" else "Local NXDOMAIN",
+                fromCache = false,
+                appPackageName = app?.packageName,
+                appName = app?.label,
+                detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
             )
             maybeRefreshNotificationCounter()
             return blockedBytes
@@ -709,7 +829,8 @@ class AdShieldVpnService : VpnService() {
             protocolUsed = upstreamResult.protocolUsed,
             fromCache = upstreamResult.fromCache,
             appPackageName = app?.packageName,
-            appName = app?.label
+            appName = app?.label,
+            detailedLoggingEnabled = currentSettings.detailedDnsLoggingEnabled
         )
         maybeRefreshNotificationCounter()
         return upstreamResult.responseBytes
@@ -739,6 +860,8 @@ class AdShieldVpnService : VpnService() {
             }
 
             override fun onLost(network: Network) {
+                val replacement = cm.activeNetwork?.takeIf { it != network }
+                runCatching { setUnderlyingNetworks(replacement?.let { arrayOf(it) }) }
                 updateConnectedStatusIfActive()
             }
         }
@@ -906,6 +1029,8 @@ class AdShieldVpnService : VpnService() {
             repository.updateVpnStatus(VpnStatus.DISCONNECTED, error = reason)
         }
         runCatching { oldInterface?.close() }
+        queryDispatcher.clear()
+        coalescer.clear()
         return stoppedGeneration
     }
 

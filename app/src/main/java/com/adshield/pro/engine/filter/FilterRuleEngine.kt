@@ -285,8 +285,9 @@ class FilterRuleEngine @Inject constructor() {
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalArgumentException("Rule pattern cannot be empty."))
         }
-        if (trimmed.length > 253) {
-            return Result.failure(IllegalArgumentException("Domain pattern exceeds maximum length of 253 characters."))
+        // Raw input may include @@, ||, ^ and |...| wrappers; the normalized domain is checked against 253 below.
+        if (trimmed.length > 300) {
+            return Result.failure(IllegalArgumentException("Rule exceeds maximum length of 300 characters."))
         }
         if (trimmed.any { it.isWhitespace() || it in setOf('<', '>', '"', '\'', ';', '(', ')', '{', '}') }) {
             return Result.failure(IllegalArgumentException("Rule contains illegal or unsafe characters."))
@@ -300,6 +301,14 @@ class FilterRuleEngine @Inject constructor() {
         if (working.startsWith("@@")) {
             detectedRuleType = explicitType ?: RuleType.ALLOW
             working = working.removePrefix("@@")
+        }
+
+        // Detect exact-match |domain| syntax (written by rule export so EXACT rules survive a round trip)
+        if (working.length >= 3 && working.startsWith("|") && !working.startsWith("||") && working.endsWith("|")) {
+            working = working.substring(1, working.length - 1)
+            if (detectedMatchType == null) {
+                detectedMatchType = RuleMatchType.EXACT
+            }
         }
 
         // Detect Adblock ||domain^ syntax

@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +35,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.adshield.pro.ui.components.ConicHalo
+import com.adshield.pro.ui.components.V5SectionHeader
+import com.adshield.pro.ui.components.v5Entrance
+import com.adshield.pro.ui.theme.PurpleAccent
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dns
@@ -103,7 +110,7 @@ import java.util.Locale
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     vpnState: VpnRuntimeState,
@@ -126,7 +133,9 @@ fun HomeScreen(
     onSelectProtectionMode: (ProtectionMode) -> Unit,
     onTriggerFilterSync: () -> Unit,
     onRunOptimizeNow: () -> Unit,
-    onOpenOptimizerTab: () -> Unit
+    onOpenOptimizerTab: () -> Unit,
+    /** Additive: opens the intelligence surface. Null keeps the existing Home layout pristine. */
+    onOpenIntelligence: (() -> Unit)? = null
 ) {
     val isConnected = vpnState.status == VpnStatus.CONNECTED
     val isPaused = vpnState.status == VpnStatus.PAUSED
@@ -202,6 +211,11 @@ fun HomeScreen(
         (displayBlocked.toFloat() / displayTotal.toFloat()) * 100f
     } else 0f
 
+    PullToRefreshBox(
+        isRefreshing = isUpdatingFilters,
+        onRefresh = onTriggerFilterSync,
+        modifier = Modifier.fillMaxSize()
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -211,7 +225,7 @@ fun HomeScreen(
     ) {
         // Top Header Bar
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().v5Entrance(0),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -280,6 +294,7 @@ fun HomeScreen(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
+                .v5Entrance(1)
                 .border(
                     width = 1.dp,
                     color = shieldColor.copy(alpha = 0.45f),
@@ -376,6 +391,16 @@ fun HomeScreen(
                             }
                         }
                     }
+                    // Ambient halo behind the shield: same palette, purely additive, and it only
+                    // animates while protection is connected (no idle frames).
+                    ConicHalo(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(184.dp)
+                            .scale(ringScale),
+                        active = isConnected,
+                        strokeWidth = 1.5.dp
+                    )
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.size(128.dp).scale(shieldScale)
@@ -523,7 +548,7 @@ fun HomeScreen(
 
         // Live DNS Request Counters (4-Card Grid — Real Queries Only)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().v5Entrance(2),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             DashboardStatCard(
@@ -543,7 +568,7 @@ fun HomeScreen(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().v5Entrance(3),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             DashboardStatCard(
@@ -566,6 +591,7 @@ fun HomeScreen(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
+                .v5Entrance(4)
                 .border(
                     width = 1.dp,
                     color = CyberCyan.copy(alpha = 0.4f),
@@ -694,10 +720,54 @@ fun HomeScreen(
                 }
             }
         }
+        // OMNISHIELD X intelligence entry point. The Home screen root is a scrolling Column (not a
+        // LazyColumn), so this is emitted directly rather than wrapped in item {}.
+        if (onOpenIntelligence != null) {
+            run {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .v5Entrance(5)
+                        .clickable { onOpenIntelligence() },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = PurpleAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Security Intelligence",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Evidence-based analysis, hostile answer rejection and verifiable records",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
 
         // Real-Time Activity Chart Card
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().v5Entrance(6),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
@@ -707,17 +777,10 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = "DNS Filtering Activity (Last 7 Days)",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "Green = allowed • Red = blocked",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    V5SectionHeader(
+                        title = "DNS Filtering Activity (Last 7 Days)",
+                        subtitle = "Green = allowed • Red = blocked"
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -733,7 +796,7 @@ fun HomeScreen(
 
         // Protection Mode Selector (Standard, Strict, Privacy, Custom)
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().v5Entrance(7),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
@@ -825,7 +888,7 @@ fun HomeScreen(
 
         // DNS Resolver & Last Blocklist Update Status Card
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().v5Entrance(8),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
@@ -905,7 +968,7 @@ fun HomeScreen(
 
         // Transparent Technical Coverage Disclosure Card (Required by Prompt)
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().v5Entrance(9),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -936,6 +999,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 

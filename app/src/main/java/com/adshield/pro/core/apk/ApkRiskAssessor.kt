@@ -84,10 +84,17 @@ object ApkRiskAssessor {
     )
 
     fun permissionRisks(permissions: List<String>): List<PermissionRisk> =
-        permissions.map { perm ->
+        // De-duplicated before classification. APK manifest merging routinely lists the same
+        // permission more than once (a library and the app both declare it), and the old map()
+        // emitted one PermissionRisk per occurrence: an app declaring two risky permissions
+        // reported three, with the duplicate shown as a separate finding. distinct() is on the
+        // normalised name so a case difference cannot smuggle a second entry through.
+        permissions.distinctBy { it.trim() }.map { perm ->
             val dangerous = DANGEROUS_PERMISSIONS[perm]
             when {
-                perm in SPECIAL_PERMISSIONS || (dangerous != null && perm in SPECIAL_PERMISSIONS) ->
+                // SPECIAL is checked once; the redundant `dangerous != null && perm in
+                // SPECIAL_PERMISSIONS` clause that used to sit here could never change the result.
+                perm in SPECIAL_PERMISSIONS ->
                     PermissionRisk(
                         perm,
                         PermissionRisk.Level.SPECIAL,

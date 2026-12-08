@@ -246,7 +246,12 @@ object CnameAnalyzer {
             queriedHost = queried,
             chain = observation.chain,
             siteDomain = site,
-            leavesSite = crossingIndex > 0,
+            // "Leaves the site" describes where the chain ENDS, not whether it ever crossed a
+            // boundary on the way. The old test (crossingIndex > 0) was true for a chain that
+            // crossed out and came back - www.example.com -> tracker.net -> example.com - which
+            // is a redirect that returns to the site. That made the resolver's cloaking counter
+            // and the UI card report a third-party departure that the evidence does not support.
+            leavesSite = DomainUtils.registrableDomain(finalHost) != site,
             finalHost = finalHost,
             vendor = vendor,
             crossingIndex = crossingIndex,

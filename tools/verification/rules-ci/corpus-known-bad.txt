@@ -1,0 +1,4 @@
+# EV-013 rules-CI corpus — fixture domains the ruleset-under-test must block.
+ad.doubleclick.net
+stats.tracker-corp.test
+x.y.tracker-corp.test

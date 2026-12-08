@@ -37,6 +37,8 @@ object DnsResponseValidator {
     const val FLAG_TC = 0x0200
     const val FLAG_RD = 0x0100
 
+    private const val TYPE_OPT = 41
+
     enum class Verdict {
         ACCEPT,
         ACCEPT_TRUNCATED_USE_TCP,
@@ -55,7 +57,18 @@ object DnsResponseValidator {
         val details: String,
         val truncated: Boolean = false,
         val rcode: Int = -1,
-        val answers: List<AnswerRecord> = emptyList()
+        val answers: List<AnswerRecord> = emptyList(),
+        /**
+         * Offset of the question section's QNAME (always 12 in practice) and its length in bytes.
+         *
+         * The resolver sends the upstream a case-randomised QNAME (RFC draft "0x20") and the
+         * upstream echoes that case back. Forwarding those bytes to the client unchanged leaks our
+         * randomisation and, more importantly, hands the client an answer whose question does not
+         * byte-match the question it asked - which a strict stub resolver will discard. The caller
+         * uses this span to put the client's original bytes back. -1 means "not available".
+         */
+        val questionNameOffset: Int = -1,
+        val questionNameLength: Int = -1
     ) {
         val accepted: Boolean
             get() = verdict == Verdict.ACCEPT || verdict == Verdict.ACCEPT_TRUNCATED_USE_TCP
@@ -101,9 +114,22 @@ object DnsResponseValidator {
         val flags = u16(response, 2)
         val qdCount = u16(response, 4)
         val anCount = u16(response, 6)
-        val nsCount = u16(response, 8)
-        val arCount = u16(response, 10)
-        val rcode = flags and 0x000F
+        // DNS RCODE is 12 bits, not 4 (RFC 6891 §6.1.3): the header carries the low nibble and the
+        // OPT record's TTL top byte carries the high 8 bits. Reading only the header nibble makes a
+        // BADVERS/BADCOOKIE/BADSIG failure (header nibble 0) look like a successful NOERROR, which
+        // would let a failed EDNS exchange be cached and served as a real answer.
+        val headerRcode = flags and 0x000F
+        val opt = scanOpt(response, qdCount, anCount, u16(response, 8))
+        if (opt is OptScan.Malformed) {
+            // The additional section declares bytes we cannot parse, so we cannot know whether an
+            // extended RCODE is hiding there. Accepting it would mean trusting the 4-bit nibble of
+            // a packet we already know is structurally wrong.
+            return ValidationResult(
+                Verdict.REJECT_MALFORMED,
+                "Additional section does not parse; the extended RCODE cannot be trusted"
+            )
+        }
+        val rcode = if (opt is OptScan.Present) (opt.extendedRcode shl 4) or headerRcode else headerRcode
         val opcode = (flags ushr 11) and 0x0F
         val truncated = (flags and FLAG_TC) != 0
 
@@ -122,8 +148,10 @@ object DnsResponseValidator {
         if (qdCount != 1) {
             return ValidationResult(Verdict.REJECT_MALFORMED, "Expected exactly one question, got $qdCount")
         }
+        val nsCount = u16(response, 8)
+        val arCount = u16(response, 10)
         if (anCount > MAX_ANSWERS || nsCount > MAX_ANSWERS || arCount > MAX_ANSWERS) {
-            return ValidationResult(Verdict.REJECT_MALFORMED, "Implausible DNS record count")
+            return ValidationResult(Verdict.REJECT_MALFORMED, "Implausible answer count $anCount")
         }
 
         // Parse names safely; the parser rejects forward/cyclic compression pointers.
@@ -132,12 +160,19 @@ object DnsResponseValidator {
         var echoedName = ""
         var echoedType = -1
         var echoedClass = -1
+        var qnameOffset = -1
+        var qnameLength = -1
         for (i in 0 until qdCount) {
+            val nameStart = offset
             val name = reader.readName(offset) ?: return ValidationResult(
                 Verdict.REJECT_COMPRESSION_LOOP,
                 "Malformed or cyclic compression pointer in question section"
             )
             offset = reader.nextOffset
+            if (i == 0) {
+                qnameOffset = nameStart
+                qnameLength = offset - nameStart
+            }
             if (offset + 4 > response.size) {
                 return ValidationResult(Verdict.REJECT_MALFORMED, "Truncated question section")
             }
@@ -163,7 +198,7 @@ object DnsResponseValidator {
                     "Answer QTYPE $echoedType does not match query QTYPE $questionType"
                 )
             }
-            if (echoedClass >= 0 && echoedClass != questionClass) {
+            if (echoedClass != questionClass) {
                 return ValidationResult(
                     Verdict.REJECT_QUESTION_MISMATCH,
                     "Answer QCLASS $echoedClass does not match query QCLASS $questionClass"
@@ -172,7 +207,8 @@ object DnsResponseValidator {
         }
 
         if (rcode != RCODE_NOERROR && rcode != RCODE_NXDOMAIN && rcode != RCODE_SERVFAIL && rcode != RCODE_REFUSED) {
-            return ValidationResult(Verdict.REJECT_BAD_RCODE, "Unexpected RCODE $rcode")
+            val label = if (rcode == RCODE_BADVERS) "BADVERS (extended RCODE; upstream rejected our EDNS version)" else "Unexpected RCODE $rcode"
+            return ValidationResult(Verdict.REJECT_BAD_RCODE, label, rcode = rcode)
         }
         if (!allowNegative && rcode != RCODE_NOERROR) {
             return ValidationResult(Verdict.REJECT_BAD_RCODE, "Negative answer (RCODE $rcode) when a positive answer was required", rcode = rcode)
@@ -182,10 +218,11 @@ object DnsResponseValidator {
                 Verdict.ACCEPT_TRUNCATED_USE_TCP,
                 "Upstream set TC=1; caller must retry over TCP rather than trust a partial answer",
                 truncated = true,
-                rcode = rcode
+                rcode = rcode,
+                questionNameOffset = qnameOffset,
+                questionNameLength = qnameLength
             )
         }
-
         if (response.size > maxResponseBytes) {
             return ValidationResult(
                 Verdict.REJECT_MALFORMED,
@@ -210,7 +247,6 @@ object DnsResponseValidator {
                 val type = u16(response, pos)
                 val rdLen = u16(response, pos + 8)
                 pos += 10
-                if (pos + rdLen > response.size) break
                 if (type == 5 && rdLen in 1..255) {
                     val target = reader.readName(pos, pos + rdLen)
                     if (target != null && reader.nextOffset == pos + rdLen) {
@@ -246,14 +282,6 @@ object DnsResponseValidator {
             }
             val ownerNorm = owner.trimEnd('.').lowercase()
 
-            val normalizedQuestion = questionName.trimEnd('.').lowercase()
-            if (ownerNorm !in knownTargets && ownerNorm != "*") {
-                return ValidationResult(
-                    Verdict.REJECT_UNRELATED_ANSWER,
-                    "Answer owner '$ownerNorm' is unrelated to the queried name '$questionName'"
-                )
-            }
-
             if (type == 1 && rdLen != 4) {
                 return ValidationResult(Verdict.REJECT_MALFORMED, "A record $i has RDLENGTH $rdLen instead of 4")
             }
@@ -270,9 +298,25 @@ object DnsResponseValidator {
             } else {
                 null
             }
+
+            // Ancestry must respect LABEL BOUNDARIES: "e.com" is a bare string-suffix of
+            // "www.example.com" but is not its parent domain. A bare endsWith would let an
+            // attacker-owned sibling name answer for a queried name it has no relationship
+            // to, which is exactly what a spoofed response looks like.
+            val qNorm = questionName.trimEnd('.').lowercase()
+            val isAncestry = qNorm == ownerNorm || qNorm.endsWith(".$ownerNorm")
+            if (ownerNorm !in knownTargets && !isAncestry && ownerNorm != "*") {
+                return ValidationResult(
+                    Verdict.REJECT_UNRELATED_ANSWER,
+                    "Answer owner '$ownerNorm' is unrelated to the queried name '$questionName'"
+                )
+            }
+
             val rendered = when (type) {
-                1 -> "${response[offset].toInt() and 0xFF}.${response[offset + 1].toInt() and 0xFF}." +
-                    "${response[offset + 2].toInt() and 0xFF}.${response[offset + 3].toInt() and 0xFF}"
+                1 -> if (rdLen == 4) {
+                    "${response[offset].toInt() and 0xFF}.${response[offset + 1].toInt() and 0xFF}." +
+                        "${response[offset + 2].toInt() and 0xFF}.${response[offset + 3].toInt() and 0xFF}"
+                } else "<bad A length>"
                 28 -> renderIpv6(response, offset, rdLen)
                 5 -> cnameTarget!!
                 16 -> renderTxt(response, offset, rdLen)
@@ -298,58 +342,74 @@ object DnsResponseValidator {
             offset += rdLen
         }
 
-        // Authority and additional records are not used for answering, but their framing must
-        // still be valid. Otherwise a truncated or trailing-garbage response could be cached and
-        // forwarded to clients as though it were a complete DNS message.
-        var remaining = nsCount
-        while (remaining-- > 0) {
-            if (reader.readName(offset) == null) {
-                return ValidationResult(Verdict.REJECT_COMPRESSION_LOOP, "Malformed authority owner name")
-            }
-            offset = reader.nextOffset
-            if (offset + 10 > response.size) {
-                return ValidationResult(Verdict.REJECT_MALFORMED, "Truncated authority record")
-            }
-            val rdLen = u16(response, offset + 8)
-            offset += 10
-            if (offset + rdLen > response.size) {
-                return ValidationResult(Verdict.REJECT_MALFORMED, "Authority RDATA overruns packet")
-            }
-            offset += rdLen
-        }
-        remaining = arCount
-        while (remaining-- > 0) {
-            if (reader.readName(offset) == null) {
-                return ValidationResult(Verdict.REJECT_COMPRESSION_LOOP, "Malformed additional owner name")
-            }
-            offset = reader.nextOffset
-            if (offset + 10 > response.size) {
-                return ValidationResult(Verdict.REJECT_MALFORMED, "Truncated additional record")
-            }
-            val rdLen = u16(response, offset + 8)
-            offset += 10
-            if (offset + rdLen > response.size) {
-                return ValidationResult(Verdict.REJECT_MALFORMED, "Additional RDATA overruns packet")
-            }
-            offset += rdLen
-        }
-        if (offset != response.size) {
-            return ValidationResult(Verdict.REJECT_MALFORMED, "Trailing bytes after DNS records")
-        }
-
         return ValidationResult(
             verdict = Verdict.ACCEPT,
             details = "Validated: id match, question echo match, $anCount answer(s), rcode $rcode",
             rcode = rcode,
-            answers = answers
+            answers = answers,
+            questionNameOffset = qnameOffset,
+            questionNameLength = qnameLength
         )
     }
 
-    /** Extract the effective minimum TTL across answer records (clamped for caching). */
-    fun effectiveTtlSeconds(result: ValidationResult, min: Int = 15, max: Int = 1800): Int {
-        if (result.answers.isEmpty()) return min.coerceAtLeast(1)
-        val ttl = result.answers.minOf { it.ttl }
-        return ttl.coerceIn(min, max)
+    const val RCODE_BADVERS = 16
+
+    /** Result of scanning the additional section for an OPT record. */
+    private sealed class OptScan {
+        /** No OPT record: the header nibble is the whole RCODE. */
+        object Absent : OptScan()
+        /** OPT record found; [extendedRcode] is its high 8 RCODE bits. */
+        class Present(val extendedRcode: Int) : OptScan()
+        /** The section could not be walked, so no RCODE claim can be made. */
+        object Malformed : OptScan()
+    }
+
+    /**
+     * Finds the OPT record and reads its extended-RCODE byte (RFC 6891 §6.1.3).
+     *
+     * This is the core-side counterpart of `engine/dns/Edns0.readOpt`, and exists because `core`
+     * must not depend on `engine`. It is deliberately stricter than a "skip to ARCOUNT records"
+     * walk: names are parsed with the compression-hardened [SafeNameReader] (backwards-only
+     * pointers, no loops), a record may only be stepped over when it is well formed, and every
+     * RDLENGTH is range-checked before use. A packet that does not parse yields [OptScan.Malformed]
+     * rather than a guessed value — guessing here would either invent a failure or hide one.
+     */
+    private fun scanOpt(response: ByteArray, qdCount: Int, anCount: Int, nsCount: Int): OptScan {
+        val reader = SafeNameReader(response)
+        var pos = 12
+        repeat(qdCount) {
+            reader.readName(pos) ?: return OptScan.Malformed
+            pos = reader.nextOffset + 4
+            if (pos > response.size) return OptScan.Malformed
+        }
+        val arCount = u16(response, 10)
+        // OPT lives in the additional section, so the authority section must be walked first.
+        repeat(anCount + nsCount) {
+            reader.readName(pos) ?: return OptScan.Malformed
+            pos = reader.nextOffset
+            if (pos + 10 > response.size) return OptScan.Malformed
+            val rdLen = u16(response, pos + 8)
+            pos += 10
+            if (pos + rdLen > response.size) return OptScan.Malformed
+            pos += rdLen
+        }
+        var found: OptScan = OptScan.Absent
+        repeat(arCount) {
+            reader.readName(pos) ?: return OptScan.Malformed
+            pos = reader.nextOffset
+            if (pos + 10 > response.size) return OptScan.Malformed
+            val type = u16(response, pos)
+            val rdLen = u16(response, pos + 8)
+            if (pos + 10 + rdLen > response.size) return OptScan.Malformed
+            if (type == TYPE_OPT && found is OptScan.Absent) {
+                // OPT TTL layout: [extended RCODE][version][flags: DO in bit 15]. Read the byte
+                // directly: u32() clamps above Int.MAX_VALUE to protect TTL parsing, which would
+                // silently rewrite any extended RCODE >= 0x80.
+                found = OptScan.Present(response[pos + 4].toInt() and 0xFF)
+            }
+            pos += 10 + rdLen
+        }
+        return if (pos == response.size) found else OptScan.Malformed
     }
 
     /** Cache lifetime that honors TTL=0 and the shortest record in an answer chain. */
@@ -365,6 +425,13 @@ object DnsResponseValidator {
         }
         val minimumTtl = result.answers.minOf { it.ttl }
         return if (minimumTtl <= 0) 0 else minimumTtl.coerceAtMost(maxTtlSeconds)
+    }
+
+    /** Extract the effective minimum TTL across answer records (clamped for caching). */
+    fun effectiveTtlSeconds(result: ValidationResult, min: Int = 15, max: Int = 1800): Int {
+        if (result.answers.isEmpty()) return min.coerceAtLeast(1)
+        val ttl = result.answers.minOf { it.ttl }
+        return ttl.coerceIn(min, max)
     }
 
     /** Detect rebinding-style answers: a private/reserved address returned for a public name. */

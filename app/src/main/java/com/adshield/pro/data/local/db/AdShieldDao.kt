@@ -17,6 +17,19 @@ interface AdShieldDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDnsLog(log: DnsLogEntity)
 
+    // --- Per-app daily tallies ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAppDailyStat(stat: AppDailyStatEntity)
+
+    @Query("SELECT * FROM app_daily_stats WHERE date_epoch_day = :epochDay")
+    suspend fun getAppStatsForDay(epochDay: Long): List<AppDailyStatEntity>
+
+    @Query("SELECT * FROM app_daily_stats WHERE package_name = :packageName AND date_epoch_day = :epochDay LIMIT 1")
+    suspend fun getAppStat(packageName: String, epochDay: Long): AppDailyStatEntity?
+
+    @Query("DELETE FROM app_daily_stats WHERE date_epoch_day < :cutoffEpochDay")
+    suspend fun pruneAppStatsOlderThan(cutoffEpochDay: Long)
+
     @Query("SELECT * FROM dns_logs ORDER BY timestamp_epoch_ms DESC LIMIT :limit")
     fun observeRecentLogs(limit: Int = 250): Flow<List<DnsLogEntity>>
 
@@ -28,7 +41,7 @@ interface AdShieldDao {
 
     @Query(
         """
-        SELECT domain, category, COUNT(*) AS count 
+        SELECT domain, MAX(category) AS category, COUNT(*) AS count
         FROM dns_logs 
         WHERE is_blocked = 1 
         GROUP BY domain 
@@ -105,8 +118,9 @@ interface AdShieldDao {
     @Query("DELETE FROM custom_rules")
     suspend fun clearAllCustomRules()
 
+    /** Replaces every custom rule in one transaction, so a failed insert cannot leave the rule set empty. */
     @Transaction
-    suspend fun replaceCustomRules(rules: List<CustomRuleEntity>) {
+    suspend fun replaceAllCustomRules(rules: List<CustomRuleEntity>) {
         clearAllCustomRules()
         insertCustomRules(rules)
     }

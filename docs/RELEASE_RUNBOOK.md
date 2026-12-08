@@ -38,7 +38,7 @@ APK signed by any certificate that does not match this digest.
 
 Open **Actions → production-release → Run workflow** and enter:
 
-- `tag`: the exact app version, for example `v2.2.5`
+- `tag`: the exact app version, for example `v2.3.2`
 - `notes`: user-facing release notes
 - `publish`: leave **false** for the first run
 
