@@ -1,57 +1,44 @@
 # Core verification run
 
+**Date:** 2026-12-08
+**Commit:** `b9c406615c7255ed5ab67bcff331f14c65219b1b`
 **Command:** `tools/build-standalone.sh`
-**Environment:** JDK 17+ runtime, Kotlin compiler 2.5.0, no Gradle, no Android SDK, no network.
-**Date:** 2026-12-06
+**Environment:** JDK 17 runtime, Kotlin compiler 2.0.21, no Gradle, no Android SDK, no network.
 
+```text
+SUMMARY passed=74 failed=0 elapsedMs=1181
 ```
-SUMMARY passed=40 failed=0
-```
 
-All 40 tests in `app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt` pass. The same
-class runs under JUnit 4 in `./gradlew testDebugUnitTest` when the Android toolchain is present
-(the standalone harness only supplies a source-compatible shim so the suite is executable
-anywhere).
+The same commit passed the `core-verification` GitHub Actions workflow as run
+[48100577427](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48100577427).
 
-## Added in this pass
+## Suites included
 
-| Area | Tests |
+| Area | Suite |
 |---|---|
-| Event orchestration (Part 29) | `eventBus_correlatesDeduplicatesAndPrioritises`, `eventBus_isolatesFailingSubscribersAndEnforcesResponsePolicy` |
-| Prediction (Part 25) | `prediction_refusesToReportATrendFromNoise`, `prediction_detectsARealTrendAndRefusesThinHistory`, `prediction_reliabilityEstimateKeepsIntervalsHonest` |
+| Intelligence core, adversarial lab, auditor, PSL, typosquatting, APK/SBOM/crypto checks | `CoreIntelligenceTest` |
+| DNS codec/validator, IPv4/IPv6 framing, TCP DNS state, resolver validation, updater integrity | `DnsProtocolHardeningTest` |
+| AI-reels profile | `AiReelsFilterProfileTest` |
+| Social-video profile | `SocialVideoFilterProfileTest` |
+| Playback Guard safety profile | `VideoPlaybackGuardTest` |
+| Custom allow/block precedence and bounded wildcard matching | `FilterRuleEnginePrecedenceTest` |
+| Restore/import validation, identity checks, duplicate IDs, atomic limit failure | `ConfigurationImportValidatorTest` |
 
-Two of these were written after the implementation refused my first expectations: the response
-policy asked the user instead of escalating on single-source evidence (correct), and the priority
-formula ranked a high-confidence single finding above a mixed-confidence cluster (also correct —
-breadth is only comparable at equal severity and confidence). The tests were corrected to isolate
-one variable at a time; the implementation was not bent to match the test.
+## What this proves
 
-## Code auditor (CA-1 … CA-7)
+- The platform-free production sources compile with the project-matching Kotlin version.
+- All 74 labelled, adversarial, and boundary regression tests pass.
+- Configuration restore revalidates raw rule patterns before any Room/DataStore mutation.
+- Text imports ignore comments/malformed lines and fail as one batch before partial insertion when
+  the 10,000-rule limit would be exceeded.
 
-`core/audit/CodeAuditor.kt` executes seven security-invariant rules against the real repository
-files and is asserted by `codeAuditor_securityInvariantsHoldInRepository`:
+## What this does not prove
 
-| Rule | Invariant | Result |
-|---|---|---|
-| CA-1 | Encrypted DNS never downgrades to plaintext; SERVFAIL path present | PASS |
-| CA-2 | Only the two /32 and /128 DNS routes enter the tunnel (no 0.0.0.0/0) | PASS |
-| CA-3 | No deprecated crypto primitives (MD5/SHA-1/DES/RC4) in production code | PASS |
-| CA-4 | Cleartext traffic and backup disabled in the manifest | PASS |
-| CA-5 | The intelligence core performs no live networking | PASS |
-| CA-6 | Upstream resolver sockets are protected from the tunnel | PASS |
-| CA-7 | Optional agents are isolated; the DNS service does not depend on them | PASS |
+- Android runtime behaviour such as VPN establishment, socket protection, TUN packet flow,
+  WorkManager, UI behaviour, or device performance.
+- Production signing, Play Console policy approval, or release publication.
+- General real-world detection accuracy; the bundled calibration sample remains below the
+  documented 100-sample reporting threshold.
 
-## Scope of what this proves
-
-- Every algorithm in `com.adshield.pro.core` compiles and behaves as asserted against labelled
-  inputs, adversarial inputs and boundary values.
-- Detection quality on the bundled 24-sample set meets the stated thresholds (0 false negatives,
-  ≤10% false positive rate). **This is not a general accuracy claim** — the metrics layer flags
-  the sample as below the 100-sample reporting bar, and that flag is itself asserted.
-
-## Scope of what this does **not** prove
-
-- Anything about Android runtime behaviour (tunnel, sockets, WorkManager, UI).
-- Real-world detection rates.
-- Performance on device.
-- That the Android app builds — that requires Gradle + Android SDK and is recorded separately.
+Android compilation, unit tests, lint, debug packaging, and release/R8 packaging are tracked
+separately in `HARDENING_STATIC_REVIEW.md`.

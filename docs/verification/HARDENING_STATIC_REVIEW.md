@@ -1,8 +1,9 @@
-# Hardening static review — 2026-12-08
+# Hardening verification review — 2026-12-08
 
-Branch: `arena/a5dc1c8b-adshieldpro` (uncommitted working tree)
+Branch: `arena/a5dc1c8b-adshieldpro`
+Verified commit: `b9c406615c7255ed5ab67bcff331f14c65219b1b`
 
-## Scope completed
+## Release-blocking fixes completed
 
 - Added conservative AI-reels/short-drama and social-video DNS profiles, plus an allow-only
   Playback Guard source with exact-name bundled-asset loading and upgrade seeding.
@@ -14,6 +15,14 @@ Branch: `arena/a5dc1c8b-adshieldpro` (uncommitted working tree)
 - Added a pure-JVM TCP DNS state machine with random server ISNs, wrapped sequence arithmetic,
   immediate ACKs, segmentation, retransmission, FIN/RST handling, bounded query draining, and
   per-tunnel flow isolation.
+- Closed VPN lifecycle races: start/stop/pause/resume/reload publication is generation-guarded;
+  stale finalizers cannot close or stop a replacement tunnel; reload works while STARTING; and a
+  rapid Stop → Start cannot clear the replacement tunnel's persisted active flag.
+- Serialized every custom-rule mutation through the same mutex and changed enable/disable to a
+  targeted Room update so stale UI objects cannot overwrite unrelated rule fields.
+- Added a pure configuration import/restore validator. Restore revalidates raw patterns, IDs,
+  timestamps, duplicate persistent IDs, and rule limits before mutation. Text imports fail as one
+  batch before partial insertion at the rule limit.
 - Hardened browser same-site checks and cosmetic selector/injection behavior, including live
   setting updates and safe disabling.
 - Required corroboration before curated HIGH/CRITICAL findings can auto-block; added age-gated
@@ -22,32 +31,44 @@ Branch: `arena/a5dc1c8b-adshieldpro` (uncommitted working tree)
 - Replaced broad package enumeration with launcher-scoped package visibility.
 - Replaced the partial suffix table with a pinned full Public Suffix List snapshot, including
   PRIVATE rules, wildcard rules, and exceptions.
+- Removed the Windows-only `WINDOWS-ROOT` JVM truststore setting that prevented Gradle dependency
+  resolution on Linux and CI.
 
-## Static checks executed
+## Verification executed
 
-- `git diff --check`: clean.
-- Android manifest and update FileProvider XML: parsed successfully as XML.
-- Bundled profile assets: 94 AI-reels, 48 social-video, and 32 Playback Guard rules; new assets
-  have no duplicate or whitespace-containing rules and preserve the documented protected roots.
+| Gate | Result | Evidence |
+|---|---|---|
+| Standalone JVM suite | **74 passed, 0 failed** | `.cache/standalone-all.log`; `CORE_TEST_RUN.md` |
+| Core CI | **PASS** | [run 48100577427](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48100577427) |
+| Android unit tests | **PASS** | [run 48100577465](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48100577465), `:app:testDebugUnitTest` |
+| Android release lint | **PASS** | Same run, `:app:lintRelease` |
+| Debug APK | **PASS** | Same run, `:app:assembleDebug` |
+| Release APK with R8/resource shrinking | **PASS** | Same run, `:app:assembleRelease` |
+| Diff/XML/asset checks | **PASS** | `git diff --check`; manifest/FileProvider XML parsed; profile assets validated |
+
+The Android release build used a temporary CI-only keystore. This proves compilation, R8,
+resource shrinking, and packaging, but it is **not** an operator-signed production artifact.
+
+## Static checks retained
+
 - Public Suffix List snapshot: 10,573 unique rules, exact match to upstream
   `public_suffix_list.dat` at commit
   `d5115742d9ef78a8a001a1b6f8b3daca82a58ed1`; source SHA-256
   `7b6d6a7f6c35e75a3aa4e79bb09ed93b43348d6199cba12c405b690f3b4f13b5`.
-- Public-suffix algorithm cases checked independently for `github.io`, `co.uk`, `com.ph`,
-  wildcard `*.ck`, and exception `city.kawasaki.jp`.
 - Manifest check: no `QUERY_ALL_PACKAGES`; launcher `<queries>` visibility present.
-- Gradle wrapper executable bit restored.
+- Bundled profile assets: 94 AI-reels, 48 social-video, and 32 Playback Guard rules; no duplicate
+  or whitespace-containing rules and documented protected roots preserved.
+- IPv4 DF packets remain accepted; MF and non-zero fragment offsets are rejected. IPv6 atomic
+  fragments are accepted and non-atomic fragments are rejected.
 
-## Not executed / release blockers
+## Remaining release gates
 
-The sandbox has no `java`, `javac`, `kotlinc`, Android SDK, `ANDROID_HOME`, or
-`ANDROID_SDK_ROOT`. Therefore none of the following was run, and no passing result is claimed:
+The project is **not yet release-ready** until all of the following are completed:
 
-- `./gradlew testDebugUnitTest`
-- `tools/build-standalone.sh`
-- Android lint / assemble / signing
-- Device or emulator VPN, DoH/DoT bootstrap, TCP DNS, browser, updater, and package-visibility
-  regression runs
+1. Device/emulator VPN regression run: establishment, revoke, pause/resume, reload, DoH/DoT/UDP,
+   TCP DNS, browser filtering, updater, and package visibility.
+2. Production artifact signed with the operator's release keystore and verified with `apksigner`.
+3. Play Console policy/data-safety confirmation and release-track rollout.
+4. Final performance measurements on stated hardware.
 
-The release-safety gate in `docs/audit/ACCEPTANCE_GATES.md` remains **not satisfied** until the
-JVM/Android suites and device checks pass and a signed artifact is produced.
+The release-safety gate in `docs/audit/ACCEPTANCE_GATES.md` therefore remains **not satisfied**.

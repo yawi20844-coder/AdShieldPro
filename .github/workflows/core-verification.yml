@@ -12,6 +12,7 @@ on:
       - "app/src/main/java/com/adshield/pro/core/**"
       - "app/src/main/java/com/adshield/pro/domain/model/**"
       - "app/src/main/java/com/adshield/pro/data/repository/BundledFilterCatalog.kt"
+      - "app/src/main/java/com/adshield/pro/data/repository/ConfigurationImportValidator.kt"
       - "app/src/main/java/com/adshield/pro/engine/filter/**"
       - "app/src/main/java/com/adshield/pro/engine/dns/**"
       - "app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt"
@@ -21,6 +22,7 @@ on:
       - "app/src/test/java/com/adshield/pro/*FilterProfileTest.kt"
       - "app/src/test/java/com/adshield/pro/VideoPlaybackGuardTest.kt"
       - "app/src/test/java/com/adshield/pro/FilterRuleEnginePrecedenceTest.kt"
+      - "app/src/test/java/com/adshield/pro/data/repository/ConfigurationImportValidatorTest.kt"
       - "tools/**"
       - ".github/workflows/core-verification.yml"
   pull_request:
@@ -28,6 +30,7 @@ on:
       - "app/src/main/java/com/adshield/pro/core/**"
       - "app/src/main/java/com/adshield/pro/domain/model/**"
       - "app/src/main/java/com/adshield/pro/data/repository/BundledFilterCatalog.kt"
+      - "app/src/main/java/com/adshield/pro/data/repository/ConfigurationImportValidator.kt"
       - "app/src/main/java/com/adshield/pro/engine/filter/**"
       - "app/src/main/java/com/adshield/pro/engine/dns/**"
       - "app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt"
@@ -37,6 +40,7 @@ on:
       - "app/src/test/java/com/adshield/pro/*FilterProfileTest.kt"
       - "app/src/test/java/com/adshield/pro/VideoPlaybackGuardTest.kt"
       - "app/src/test/java/com/adshield/pro/FilterRuleEnginePrecedenceTest.kt"
+      - "app/src/test/java/com/adshield/pro/data/repository/ConfigurationImportValidatorTest.kt"
       - "tools/**"
   workflow_dispatch:
 
