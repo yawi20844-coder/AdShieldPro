@@ -3,7 +3,8 @@
 The `production-release` GitHub Actions workflow is the only supported path for creating an
 operator-signed AdShield Pro release. It runs the standalone core gate, Android unit tests,
 release lint, APK/AAB packaging, signature verification, certificate pinning, and checksum
-creation before opening a draft GitHub release.
+creation before opening a draft GitHub release. GitHub exposes `workflow_dispatch` workflows from
+the default branch, so merge this branch to `main` before expecting the manual action to appear.
 
 ## 1. Complete the device smoke test
 
