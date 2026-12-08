@@ -1,0 +1,357 @@
+package com.adshield.pro.engine.dns
+
+import com.adshield.pro.core.dns.DnsResponseValidator
+import com.adshield.pro.domain.model.DnsProtocol
+import com.adshield.pro.domain.model.DnsProviderPreset
+import com.adshield.pro.domain.model.DnsResolverConfig
+import com.adshield.pro.domain.model.ResolverConfigValidator
+import com.adshield.pro.update.UpdateSecurity
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+
+/** Pure-JVM regressions for DNS transport, resolver validation, and update integrity. */
+class DnsProtocolHardeningTest {
+    private val src = byteArrayOf(10, 0, 0, 2)
+    private val dst = byteArrayOf(10, 215.toByte(), 173.toByte(), 2.toByte())
+
+    @Test
+    fun tcpHandshakeSegmentationAckAndFinWithData() {
+        val state = TcpDnsConnectionState(tcp(1000L, 0L, IpPacketFraming.TCP_FLAG_SYN), 5000L, 0L)
+        val synAck = state.onPacket(tcp(1000L, 0L, IpPacketFraming.TCP_FLAG_SYN), 0L).outbound.single()
+        assertEquals(5000L, synAck.sequence)
+        assertEquals(1001L, synAck.acknowledgment)
+        assertTrue((synAck.flags and IpPacketFraming.TCP_FLAG_SYN) != 0)
+
+        val handshake = state.onPacket(tcp(1001L, 5001L, IpPacketFraming.TCP_FLAG_ACK), 1L)
+        assertTrue(state.established)
+        assertTrue(handshake.outbound.isEmpty())
+
+        val query = query(0x1234)
+        val frame = frame(query.rawPayload)
+        val withData = state.onPacket(
+            tcp(1001L, 5001L, IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK, frame),
+            2L
+        )
+        assertEquals(listOf(query.questionDomain), withData.queries.map { it.questionDomain })
+        assertEquals(1001L + frame.size, withData.outbound.single().acknowledgment)
+
+        assertTrue(state.enqueueResponse(ByteArray(1400) { 7 }))
+        val segments = state.flush(3L)
+        assertEquals(2, segments.size)
+        assertEquals(5001L, segments.first().sequence)
+        assertEquals(1200, segments.first().payload.size)
+
+        // FIN is not sent until the client half-closes. Sending FIN in the same packet as
+        // the retransmitted query must still acknowledge the contiguous query bytes plus FIN.
+        val closedPacket = state.onPacket(
+            tcp(1001L, 5001L, IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK or IpPacketFraming.TCP_FLAG_FIN, frame),
+            4L
+        )
+        // Retransmitted query bytes are harmless; its FIN is still accepted at the contiguous end.
+        assertEquals(1002L + frame.size, closedPacket.outbound.single().acknowledgment)
+        val fin = state.flush(5L).single()
+        assertTrue((fin.flags and IpPacketFraming.TCP_FLAG_FIN) != 0)
+        assertEquals(5001L + 1402L, fin.sequence)
+        assertFalse(state.closed)
+        val finalAck = state.onPacket(tcp(1002L + frame.size, fin.sequence + 1L, IpPacketFraming.TCP_FLAG_ACK), 6L)
+        assertTrue(finalAck.closed)
+        assertTrue(state.closed)
+    }
+
+    @Test
+    fun tcpFinWithDataAcknowledgesPayloadBeforeResolution() {
+        val state = TcpDnsConnectionState(tcp(10L, 0L, IpPacketFraming.TCP_FLAG_SYN), 900L, 0L)
+        state.onPacket(tcp(11L, 901L, IpPacketFraming.TCP_FLAG_ACK), 1L)
+        val frame = frame(query(1).rawPayload)
+        val result = state.onPacket(
+            tcp(11L, 901L, IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK or IpPacketFraming.TCP_FLAG_FIN, frame),
+            2L
+        )
+        assertEquals(12L + frame.size, result.outbound.single().acknowledgment)
+        assertTrue(state.enqueueResponse(DnsPacketCodec.buildServFailResponse(query(1))))
+        assertTrue((state.flush(3L).last().flags and IpPacketFraming.TCP_FLAG_FIN) != 0)
+    }
+
+    @Test
+    fun tcpRetransmissionAndWrappedSequenceArithmetic() {
+        val serverIsn = 0xFFFFFFF0L
+        val state = TcpDnsConnectionState(tcp(0xFFFFFFF0L, 0L, IpPacketFraming.TCP_FLAG_SYN), serverIsn, 0L)
+        state.onPacket(tcp(0xFFFFFFF1L, 0xFFFFFFF1L, IpPacketFraming.TCP_FLAG_ACK), 1L)
+        val frame = frame(query(2).rawPayload)
+        val data = state.onPacket(
+            tcp(0xFFFFFFF1L, 0xFFFFFFF1L, IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK, frame),
+            2L
+        )
+        assertEquals((0xFFFFFFF1L + frame.size) and 0xFFFFFFFFL, data.outbound.single().acknowledgment)
+        assertTrue(state.enqueueResponse(ByteArray(40) { 1 }))
+        val first = state.flush(3L).single()
+        assertEquals(0xFFFFFFF1L, first.sequence)
+        val retransmit = state.maintain(1003L).outbound.single()
+        assertArrayEquals(first.payload, retransmit.payload)
+        assertEquals(first.sequence, retransmit.sequence)
+        val ackAfterWrap = (first.sequence + first.payload.size) and 0xFFFFFFFFL
+        assertFalse(state.onPacket(tcp((0xFFFFFFF1L + frame.size) and 0xFFFFFFFFL, ackAfterWrap, IpPacketFraming.TCP_FLAG_ACK), 1004L).reset)
+    }
+
+    @Test
+    fun tcpRejectsFutureAckAndAcceptsOnlyOldRetransmissionsAfterFin() {
+        val state = TcpDnsConnectionState(tcp(100L, 0L, IpPacketFraming.TCP_FLAG_SYN), 500L, 0L)
+        state.onPacket(tcp(101L, 501L, IpPacketFraming.TCP_FLAG_ACK), 1L)
+        assertTrue(state.onPacket(tcp(101L, 9999L, IpPacketFraming.TCP_FLAG_ACK), 2L).reset)
+        val finState = TcpDnsConnectionState(tcp(100L, 0L, IpPacketFraming.TCP_FLAG_SYN), 500L, 0L)
+        finState.onPacket(tcp(101L, 501L, IpPacketFraming.TCP_FLAG_ACK), 1L)
+        assertFalse(finState.onPacket(tcp(101L, 501L, IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK), 2L).reset)
+        assertEquals(102L, finState.onPacket(tcp(101L, 501L, IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK), 3L).outbound.single().acknowledgment)
+        assertTrue(finState.onPacket(tcp(102L, 501L, IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK, byteArrayOf(1)), 4L).reset)
+    }
+
+    @Test
+    fun tcpTrackerHandlesOutOfOrderConflictsAndBoundedDraining() {
+        val one = frame(query(10).rawPayload)
+        val two = frame(query(11).rawPayload)
+        val tracker = TcpDnsFlowTracker(1000L, maxBufferedBytes = 256, maxQueriesPerFeed = 1)
+        tracker.onClientData(1000L + one.size, two)
+        assertTrue(tracker.bufferedBytes > 0)
+        val first = tracker.onClientData(1000L, one)
+        assertEquals(1, first.queries.size)
+        assertEquals(1, tracker.drainCompleteMessages().queries.size)
+        assertFalse(tracker.drainCompleteMessages().failed)
+        val conflict = TcpDnsFlowTracker(1000L)
+        conflict.onClientData(1002L, byteArrayOf(0, 10))
+        assertTrue(conflict.onClientData(1002L, byteArrayOf(0, 11)).failed)
+    }
+
+    @Test
+    fun dnsValidatorEnforcesClassOwnerBoundariesAndUdpSize() {
+        val response = response(0x1234, "example.com", 1, 1, owner = "ample.com", answer = true)
+        assertEquals(
+            DnsResponseValidator.Verdict.REJECT_UNRELATED_ANSWER,
+            DnsResponseValidator.validate(response, 0x1234, "example.com", 1).verdict
+        )
+        val wrongClass = response(0x1234, "example.com", 1, 3, answer = false)
+        assertEquals(
+            DnsResponseValidator.Verdict.REJECT_QUESTION_MISMATCH,
+            DnsResponseValidator.validate(wrongClass, 0x1234, "example.com", 1, 1).verdict
+        )
+        val trailing = response(0x1234, "example.com", 1, 1, answer = false) + byteArrayOf(0)
+        assertFalse(DnsResponseValidator.validate(trailing, 0x1234, "example.com", 1).accepted)
+        val missingAdditional = response(0x1234, "example.com", 1, 1, answer = false).also {
+            it[10] = 1
+        }
+        assertFalse(DnsResponseValidator.validate(missingAdditional, 0x1234, "example.com", 1).accepted)
+        val large = response(0x1234, "example.com", DnsPacketCodec.TYPE_TXT, 1, answer = true, txt = ByteArray(4200) { 65 })
+        assertTrue(DnsResponseValidator.validate(large, 0x1234, "example.com", DnsPacketCodec.TYPE_TXT).accepted)
+        assertFalse(DnsResponseValidator.validate(large, 0x1234, "example.com", DnsPacketCodec.TYPE_TXT, maxResponseBytes = 4096).accepted)
+        large[2] = (large[2].toInt() or 0x02).toByte() // TC is bit 9 (high flag byte).
+        val truncatedResult = DnsResponseValidator.validate(
+            large, 0x1234, "example.com", DnsPacketCodec.TYPE_TXT, maxResponseBytes = 4096
+        )
+        assertTrue(
+            "Expected TC=1 acceptance, got ${truncatedResult.verdict}: ${truncatedResult.details}",
+            truncatedResult.truncated
+        )
+        val malformedTxt = response(0x1234, "example.com", DnsPacketCodec.TYPE_TXT, 1, answer = true, txt = ByteArray(5) { 65 })
+        malformedTxt[malformedTxt.size - 6] = 6
+        assertFalse(DnsResponseValidator.validate(malformedTxt, 0x1234, "example.com", DnsPacketCodec.TYPE_TXT).accepted)
+    }
+
+    @Test
+    fun dnsCodecRejectsMultipleQuestionsAndBlockedNonAddressTypesStayNxDomain() {
+        val valid = query(44)
+        val multi = valid.rawPayload.copyOf().also {
+            it[4] = 0
+            it[5] = 2
+        }
+        assertNull(DnsPacketCodec.parseQuery(multi))
+        val unsupportedOpcode = valid.rawPayload.copyOf().also { it[2] = 0x08.toByte() }
+        assertNull(DnsPacketCodec.parseQuery(unsupportedOpcode))
+        val https = query(44, DnsPacketCodec.TYPE_HTTPS)
+        val blocked = DnsPacketCodec.buildBlockedResponse(https, sinkholeZeroIp = true)
+        assertEquals(3, blocked[3].toInt() and 0x0F)
+        assertEquals(0, ((blocked[6].toInt() and 0xFF) shl 8) or (blocked[7].toInt() and 0xFF))
+        assertArrayEquals(https.rawPayload.copyOfRange(12, https.questionSectionEndOffset),
+            blocked.copyOfRange(12, 12 + https.questionSectionEndOffset - 12))
+        val truncated = DnsPacketCodec.buildTruncatedResponse(valid)
+        val truncatedFlags = ((truncated[2].toInt() and 0xFF) shl 8) or (truncated[3].toInt() and 0xFF)
+        assertTrue((truncatedFlags and 0x0200) != 0)
+        assertTrue(truncated.size < 1200)
+        assertArrayEquals(valid.rawPayload.copyOfRange(12, valid.questionSectionEndOffset),
+            truncated.copyOfRange(12, truncated.size))
+    }
+
+    @Test
+    fun ipFramingBuildsValidChecksumsAndRejectsFragments() {
+        val request = IpPacketFraming.ParsedTransportPacket.UdpPacket(
+            ipVersion = 4,
+            sourceAddress = src,
+            destinationAddress = dst,
+            sourcePort = 53000,
+            destinationPort = 53,
+            payload = query(70).rawPayload
+        )
+        val response = IpPacketFraming.buildUdpResponsePacket(request, query(70).rawPayload)
+        assertEquals(0, IpPacketFraming.computeOnesComplementChecksum(response, 0, 20))
+        assertEquals(0, IpPacketFraming.computeTransportChecksum(4, dst, src, IpPacketFraming.PROTOCOL_UDP, response.copyOfRange(20, response.size)))
+        assertNotNull(IpPacketFraming.parseIpPacket(response))
+
+        val fragmented = response.copyOf().also { it[6] = (it[6].toInt() or 0x20).toByte() }
+        assertNull(IpPacketFraming.parseIpPacket(fragmented))
+        val truncated = response.copyOf().also { it[3] = (it[3].toInt() + 1).toByte() }
+        assertNull(IpPacketFraming.parseIpPacket(truncated))
+
+        val atomicIpv6 = ipv6UdpWithFragmentHeader(fragmentField = 0)
+        assertNotNull(IpPacketFraming.parseIpPacket(atomicIpv6))
+        assertNull(IpPacketFraming.parseIpPacket(ipv6UdpWithFragmentHeader(fragmentField = 1)))
+        assertNull(IpPacketFraming.parseIpPacket(ipv6UdpWithFragmentHeader(fragmentField = 2)))
+    }
+
+    private fun ipv6UdpWithFragmentHeader(fragmentField: Int): ByteArray {
+        val udp = byteArrayOf(0, 53, 0xCF.toByte(), 0x08, 0, 12, 0, 0, 1, 2, 3, 4)
+        val fragment = byteArrayOf(
+            IpPacketFraming.PROTOCOL_UDP.toByte(), 0,
+            (fragmentField ushr 8).toByte(), fragmentField.toByte(),
+            0, 0, 0, 1
+        )
+        val payload = fragment + udp
+        val packet = ByteArray(40 + payload.size)
+        packet[0] = 0x60.toByte()
+        writeU16Bytes(packet, 4, payload.size)
+        packet[6] = 44
+        packet[7] = 64
+        for (i in 0 until 16) {
+            packet[8 + i] = i.toByte()
+            packet[24 + i] = (i + 16).toByte()
+        }
+        payload.copyInto(packet, 40)
+        return packet
+    }
+
+    private fun writeU16Bytes(target: ByteArray, offset: Int, value: Int) {
+        target[offset] = ((value ushr 8) and 0xFF).toByte()
+        target[offset + 1] = (value and 0xFF).toByte()
+    }
+
+    @Test
+    fun resolverValidationRejectsDowngradesAndMalformedBootstrap() {
+        val base = DnsResolverConfig(DnsProviderPreset.CUSTOM, DnsProtocol.DOH)
+        assertNull(ResolverConfigValidator.validate(base))
+        assertNotNull(ResolverConfigValidator.validate(base.copy(customDohUrl = "http://dns.example/dns-query")))
+        assertNotNull(ResolverConfigValidator.validate(base.copy(customDohUrl = "https://user@dns.example/dns-query")))
+        assertNotNull(ResolverConfigValidator.validate(base.copy(customPrimaryIpv4 = "1.1.1.999")))
+        assertNotNull(ResolverConfigValidator.validate(base.copy(customSecondaryIpv4 = "not-an-ip")))
+        assertNotNull(ResolverConfigValidator.validate(base.copy(protocol = DnsProtocol.DOT, customDotHost = "dns.example:853")))
+        assertNull(ResolverConfigValidator.validate(base.copy(protocol = DnsProtocol.UDP_TCP, customPrimaryIpv4 = "9.9.9.9")))
+    }
+
+    @Test
+    fun updateIntegrityRejectsUntrustedUrlsAndBadDigests() {
+        val digest = "a".repeat(64)
+        assertTrue(UpdateSecurity.isTrustedApkUrl("https://github.com/hillman3948-cyber/AdShieldPro/releases/download/v2.2.5/app.apk"))
+        assertFalse(UpdateSecurity.isTrustedApkUrl("http://github.com/o/r/releases/download/v1/app.apk"))
+        assertFalse(UpdateSecurity.isTrustedApkUrl("https://github.com.evil.test/o/r/releases/download/v1/app.apk"))
+        assertTrue(UpdateSecurity.verifySha256("abc".toByteArray(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+        assertFalse(UpdateSecurity.verifySha256("abc".toByteArray(), digest))
+        assertFalse(UpdateSecurity.verifySha256("abc".toByteArray(), null))
+    }
+
+    private fun tcp(
+        sequence: Long,
+        acknowledgment: Long,
+        flags: Int,
+        payload: ByteArray = ByteArray(0)
+    ) = IpPacketFraming.ParsedTransportPacket.TcpPacket(
+        ipVersion = 4,
+        sourceAddress = src,
+        destinationAddress = dst,
+        sourcePort = 53000,
+        destinationPort = 53,
+        sequenceNumber = sequence,
+        acknowledgmentNumber = acknowledgment,
+        flags = flags,
+        windowSize = 65535,
+        payload = payload
+    )
+
+    private fun frame(message: ByteArray): ByteArray = byteArrayOf(
+        (message.size ushr 8).toByte(),
+        message.size.toByte()
+    ) + message
+
+    private fun query(id: Int, type: Int = DnsPacketCodec.TYPE_A): DnsPacketCodec.ParsedDnsQuery {
+        val bytes = ByteArrayOutputStream()
+        writeU16(bytes, id)
+        writeU16(bytes, 0x0100)
+        writeU16(bytes, 1)
+        writeU16(bytes, 0)
+        writeU16(bytes, 0)
+        writeU16(bytes, 0)
+        for (label in listOf("example", "com")) {
+            bytes.write(label.length)
+            bytes.write(label.toByteArray(Charsets.US_ASCII))
+        }
+        bytes.write(0)
+        writeU16(bytes, type)
+        writeU16(bytes, DnsPacketCodec.CLASS_IN)
+        return DnsPacketCodec.parseQuery(bytes.toByteArray())!!
+    }
+
+    private fun response(
+        id: Int,
+        name: String,
+        type: Int,
+        klass: Int,
+        owner: String = name,
+        answer: Boolean,
+        txt: ByteArray? = null
+    ): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        writeU16(bytes, id)
+        writeU16(bytes, 0x8180)
+        writeU16(bytes, 1)
+        writeU16(bytes, if (answer) 1 else 0)
+        writeU16(bytes, 0)
+        writeU16(bytes, 0)
+        writeName(bytes, name)
+        writeU16(bytes, type)
+        writeU16(bytes, klass)
+        if (answer) {
+            writeName(bytes, owner)
+            writeU16(bytes, if (txt == null) DnsPacketCodec.TYPE_A else DnsPacketCodec.TYPE_TXT)
+            writeU16(bytes, DnsPacketCodec.CLASS_IN)
+            writeU16(bytes, 60)
+            writeU16(bytes, 0)
+            if (txt == null) {
+                writeU16(bytes, 4)
+                bytes.write(byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34.toByte()))
+            } else {
+                // TXT RDATA is a sequence of one-byte-length strings, not one huge string.
+                val chunks = txt.toList().chunked(200).filter { it.isNotEmpty() }
+                writeU16(bytes, chunks.sumOf { it.size + 1 })
+                for (chunk in chunks) {
+                    bytes.write(chunk.size)
+                    for (value in chunk) bytes.write(value.toInt() and 0xFF)
+                }
+            }
+        }
+        return bytes.toByteArray()
+    }
+
+    private fun writeName(out: ByteArrayOutputStream, name: String) {
+        for (label in name.split('.')) {
+            out.write(label.length)
+            out.write(label.toByteArray(Charsets.US_ASCII))
+        }
+        out.write(0)
+    }
+
+    private fun writeU16(out: ByteArrayOutputStream, value: Int) {
+        out.write((value ushr 8) and 0xFF)
+        out.write(value and 0xFF)
+    }
+}

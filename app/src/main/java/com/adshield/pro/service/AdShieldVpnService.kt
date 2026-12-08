@@ -12,9 +12,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
-import android.os.Process
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import androidx.core.app.NotificationCompat
 import com.adshield.pro.MainActivity
 import com.adshield.pro.R
@@ -23,22 +23,34 @@ import com.adshield.pro.data.repository.AdShieldRepository
 import com.adshield.pro.domain.model.VpnStatus
 import com.adshield.pro.engine.dns.DnsPacketCodec
 import com.adshield.pro.engine.dns.IpPacketFraming
+import com.adshield.pro.engine.dns.TcpDnsConnectionState
 import com.adshield.pro.engine.dns.UpstreamDnsResolver
 import com.adshield.pro.engine.filter.FilterRuleEngine
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 /**
@@ -60,11 +72,60 @@ class AdShieldVpnService : VpnService() {
     @Inject lateinit var upstreamDnsResolver: UpstreamDnsResolver
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var vpnInterface: ParcelFileDescriptor? = null
     private var tunnelJob: Job? = null
+    private val tunnelGeneration = AtomicLong(0L)
+    private val vpnStateMutex = Mutex()
     private val tunWriteLock = Any()
     private data class AppAttribution(val packageName: String, val label: String)
     private val appAttributionByUid = ConcurrentHashMap<Int, AppAttribution>()
+
+    private data class TcpFlowKey(
+        val sourceAddress: ByteArray,
+        val sourcePort: Int,
+        val destinationAddress: ByteArray,
+        val destinationPort: Int
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is TcpFlowKey) return false
+            return sourcePort == other.sourcePort && destinationPort == other.destinationPort &&
+                sourceAddress.contentEquals(other.sourceAddress) &&
+                destinationAddress.contentEquals(other.destinationAddress)
+        }
+
+        override fun hashCode(): Int {
+            var result = sourcePort
+            result = 31 * result + destinationPort
+            result = 31 * result + sourceAddress.contentHashCode()
+            result = 31 * result + destinationAddress.contentHashCode()
+            return result
+        }
+    }
+
+    private data class TcpFlowState(
+        val connection: TcpDnsConnectionState,
+        val request: IpPacketFraming.ParsedTransportPacket.TcpPacket,
+        val outputStream: FileOutputStream
+    )
+
+    private data class UdpWorkItem(
+        val packet: IpPacketFraming.ParsedTransportPacket.UdpPacket,
+        val outputStream: FileOutputStream
+    )
+
+    private data class TcpWorkItem(
+        val packet: IpPacketFraming.ParsedTransportPacket.TcpPacket,
+        val outputStream: FileOutputStream
+    )
+
+    // Each tunnel generation owns its flows. A replaced tunnel can then finish draining without
+    // deleting or writing packets into a newer tunnel that happens to reuse the same 4-tuple.
+    private class PacketLoopState {
+        val tcpFlows = ConcurrentHashMap<TcpFlowKey, TcpFlowState>()
+    }
+    private val tcpServerIsnRandom = SecureRandom()
 
     @Volatile
     private var isPaused: Boolean = false
@@ -85,11 +146,13 @@ class AdShieldVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_VPN -> {
-                serviceScope.launch {
-                    preferencesRepository.setVpnShouldRemainActive(false)
-                }
                 stopVpnTunnel()
-                stopSelf()
+                serviceScope.launch {
+                    vpnStateMutex.withLock {
+                        preferencesRepository.setVpnShouldRemainActive(false)
+                    }
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_VPN -> {
@@ -116,6 +179,7 @@ class AdShieldVpnService : VpnService() {
                 return START_STICKY
             }
             else -> {
+                isPaused = false
                 startForegroundWithNotification()
                 startVpnTunnel()
                 return START_STICKY
@@ -124,6 +188,7 @@ class AdShieldVpnService : VpnService() {
     }
 
     private fun startVpnTunnel() {
+        val generation = tunnelGeneration.incrementAndGet()
         tunnelJob?.cancel()
         closeTunInterface()
 
@@ -132,7 +197,7 @@ class AdShieldVpnService : VpnService() {
         tunnelJob = serviceScope.launch {
             try {
                 val settings = preferencesRepository.getSettingsSnapshot()
-                preferencesRepository.setVpnShouldRemainActive(true)
+                if (generation != tunnelGeneration.get()) return@launch
                 filterRuleEngine.updateProtectionMode(settings.protectionMode)
                 repository.syncRuntimeModeAndResolver(settings.protectionMode, settings)
 
@@ -151,8 +216,9 @@ class AdShieldVpnService : VpnService() {
                     builder.addDnsServer(VIRTUAL_IPV6_DNS)
                 }
 
-                // Always exclude AdShield Pro itself so upstream requests never loop
-                runCatching { builder.addDisallowedApplication(packageName) }
+                // Always exclude AdShield Pro itself so upstream requests never loop. If this
+                // fails, abort tunnel creation instead of risking a recursive DNS routing loop.
+                builder.addDisallowedApplication(packageName)
 
                 // Apply per-app VPN exclusions configured by the user
                 for (excludedPkg in settings.excludedAppPackages) {
@@ -170,7 +236,12 @@ class AdShieldVpnService : VpnService() {
                 builder.setConfigureIntent(configureIntent)
 
                 val establishedPfd = builder.establish()
+                if (generation != tunnelGeneration.get()) {
+                    runCatching { establishedPfd?.close() }
+                    return@launch
+                }
                 if (establishedPfd == null) {
+                    if (generation != tunnelGeneration.get()) return@launch
                     repository.updateVpnStatus(
                         status = VpnStatus.ERROR,
                         error = "VPN permission not granted or another Always-On VPN is blocking tunnel creation."
@@ -179,16 +250,42 @@ class AdShieldVpnService : VpnService() {
                     return@launch
                 }
 
+                vpnStateMutex.withLock {
+                    if (generation != tunnelGeneration.get()) {
+                        runCatching { establishedPfd.close() }
+                        return@launch
+                    }
+                    preferencesRepository.setVpnShouldRemainActive(true)
+                }
+                if (generation != tunnelGeneration.get()) {
+                    runCatching { establishedPfd.close() }
+                    return@launch
+                }
+
                 vpnInterface = establishedPfd
-                isPaused = false
                 repository.updateVpnStatus(
                     status = VpnStatus.CONNECTED,
                     networkLabel = detectCurrentNetworkLabel()
                 )
                 updateForegroundNotification()
 
-                runPacketLoop(establishedPfd)
+                runPacketLoop(establishedPfd, generation)
+                if (generation == tunnelGeneration.get() &&
+                    vpnInterface === establishedPfd && currentCoroutineContext().isActive
+                ) {
+                    closeTunInterface()
+                    repository.updateVpnStatus(
+                        status = VpnStatus.ERROR,
+                        error = "VPN tunnel stopped unexpectedly."
+                    )
+                    stopSelf()
+                }
+            } catch (e: CancellationException) {
+                // A reload/stop cancels the previous generation. It must not overwrite the
+                // replacement tunnel's status or stop the service from its stale catch block.
+                throw e
             } catch (t: Throwable) {
+                if (generation != tunnelGeneration.get()) return@launch
                 repository.updateVpnStatus(
                     status = VpnStatus.ERROR,
                     error = "VPN Engine Error: ${t.message ?: t.javaClass.simpleName}"
@@ -198,46 +295,75 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
-    private suspend fun runPacketLoop(pfd: ParcelFileDescriptor) {
+    private suspend fun runPacketLoop(pfd: ParcelFileDescriptor, generation: Long) {
+        val loopState = PacketLoopState()
         val inputStream = FileInputStream(pfd.fileDescriptor)
         val outputStream = FileOutputStream(pfd.fileDescriptor)
-        val packetBuffer = ByteArray(MAX_PACKET_SIZE)
-
         try {
-            while (serviceScope.isActive && vpnInterface != null) {
-                val length = try {
-                    inputStream.read(packetBuffer)
-                } catch (_: InterruptedIOException) {
-                    break
-                } catch (e: Exception) {
-                    if (!serviceScope.isActive) break
-                    continue
+            coroutineScope {
+                val packetBuffer = ByteArray(MAX_PACKET_SIZE)
+                val udpWorkChannel = Channel<UdpWorkItem>(UDP_QUEUE_CAPACITY)
+                val tcpWorkChannel = Channel<TcpWorkItem>(TCP_QUEUE_CAPACITY)
+                val workers = ArrayList<Job>(UDP_DNS_WORKERS + 1)
+
+                repeat(UDP_DNS_WORKERS) {
+                    workers += launch(Dispatchers.IO) {
+                        for (item in udpWorkChannel) {
+                            try {
+                                handleUdpDnsPacket(item.packet, item.outputStream)
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                // A single malformed query or database failure must not kill a worker.
+                            }
+                        }
+                    }
+                }
+                workers += launch(Dispatchers.IO) {
+                    runTcpDnsWorker(tcpWorkChannel, loopState)
                 }
 
-                if (length <= 0) continue
+                try {
+                    while (currentCoroutineContext().isActive &&
+                        generation == tunnelGeneration.get() && vpnInterface === pfd
+                    ) {
+                        val length = try {
+                            inputStream.read(packetBuffer)
+                        } catch (_: InterruptedIOException) {
+                            break
+                        } catch (_: Exception) {
+                            break
+                        }
+                        if (length < 0) break
+                        if (length == 0) continue
 
-                val parsedPacket = IpPacketFraming.parseIpPacket(packetBuffer, length) ?: continue
-
-                when (parsedPacket) {
-                    is IpPacketFraming.ParsedTransportPacket.UdpPacket -> {
-                        if (parsedPacket.destinationPort == 53) {
-                            serviceScope.launch {
-                                handleUdpDnsPacket(parsedPacket, outputStream)
+                        val parsedPacket = IpPacketFraming.parseIpPacket(packetBuffer, length) ?: continue
+                        when (parsedPacket) {
+                            is IpPacketFraming.ParsedTransportPacket.UdpPacket -> {
+                                if (parsedPacket.destinationPort == 53) {
+                                    // Drop on saturation instead of growing an unbounded queue.
+                                    udpWorkChannel.trySend(UdpWorkItem(parsedPacket, outputStream))
+                                }
+                            }
+                            is IpPacketFraming.ParsedTransportPacket.TcpPacket -> {
+                                if (parsedPacket.destinationPort == 53) {
+                                    // One ordered worker preserves packet order. TCP retransmission
+                                    // recovers a segment dropped because the bounded queue is full.
+                                    tcpWorkChannel.trySend(TcpWorkItem(parsedPacket, outputStream))
+                                }
                             }
                         }
                     }
-                    is IpPacketFraming.ParsedTransportPacket.TcpPacket -> {
-                        if (parsedPacket.destinationPort == 53) {
-                            serviceScope.launch {
-                                handleTcpDnsPacket(parsedPacket, outputStream)
-                            }
-                        }
-                    }
+                } finally {
+                    udpWorkChannel.close()
+                    tcpWorkChannel.close()
+                    workers.forEach { it.cancel() }
                 }
             }
         } finally {
+            loopState.tcpFlows.clear()
             runCatching { inputStream.close() }
             runCatching { outputStream.close() }
+            runCatching { pfd.close() }
         }
     }
 
@@ -248,67 +374,205 @@ class AdShieldVpnService : VpnService() {
         val dnsQuery = DnsPacketCodec.parseQuery(udpPacket.payload) ?: return
         val app = resolveDnsOwner(IpPacketFraming.PROTOCOL_UDP, udpPacket)
         val dnsResponseBytes = processDnsQuery(dnsQuery, app)
-        val responseIpPacket = IpPacketFraming.buildUdpResponsePacket(udpPacket, dnsResponseBytes)
+        // The TUN MTU is 1500 bytes and this layer does not emit IP fragments. Large valid
+        // answers (especially from DoH) must trigger the standard DNS TCP-retry path instead.
+        val boundedResponse = if (dnsResponseBytes.size > MAX_UDP_DNS_PAYLOAD_BYTES) {
+            DnsPacketCodec.buildTruncatedResponse(dnsQuery)
+        } else {
+            dnsResponseBytes
+        }
+        val responseIpPacket = IpPacketFraming.buildUdpResponsePacket(udpPacket, boundedResponse)
         writeToTunSafe(outputStream, responseIpPacket)
     }
 
     /**
-     * Lightweight stateless TCP port 53 responder for the virtual DNS IP:
-     * - SYN -> SYN+ACK
-     * - PSH+ACK / payload with 2-byte length prefix -> DNS response with 2-byte length prefix + ACK
-     * - FIN -> FIN+ACK
+     * A bounded, ordered TCP DNS flow worker. The virtual side only uses client-to-server
+     * payload; upstream resolution uses separate protected sockets. TCP ACK/window progression,
+     * retransmission, FIN/RST and expiry are owned by [TcpDnsConnectionState].
      */
+    private suspend fun runTcpDnsWorker(channel: Channel<TcpWorkItem>, loopState: PacketLoopState) {
+        var lastMaintenanceMs = 0L
+        while (currentCoroutineContext().isActive) {
+            val item = try {
+                select<TcpWorkItem?> {
+                    channel.onReceive { it }
+                    onTimeout(1000L) { null }
+                }
+            } catch (_: ClosedReceiveChannelException) {
+                null
+            }
+
+            if (item != null) {
+                try {
+                    handleTcpDnsPacket(item.packet, item.outputStream, loopState)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    // Fail only this flow; the ordered worker must remain alive.
+                    val key = tcpFlowKey(item.packet)
+                    loopState.tcpFlows.remove(key)?.let { state ->
+                        writeTcpSegments(item.outputStream, item.packet, listOf(state.connection.reset()))
+                    }
+                }
+            } else if (channel.isClosedForReceive) {
+                break
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastMaintenanceMs >= TCP_MAINTENANCE_INTERVAL_MS) {
+                lastMaintenanceMs = now
+                maintainTcpFlows(now, loopState)
+            }
+        }
+    }
+
+    private fun maintainTcpFlows(nowMs: Long, loopState: PacketLoopState) {
+        for (entry in loopState.tcpFlows.entries) {
+            val state = entry.value
+            if (nowMs - state.connection.lastUsedEpochMs > TCP_FLOW_IDLE_TIMEOUT_MS) {
+                loopState.tcpFlows.remove(entry.key, state)
+                continue
+            }
+            val maintenance = state.connection.maintain(nowMs)
+            writeTcpSegments(state.outputStream, state.request, maintenance.outbound)
+            if (maintenance.reset || maintenance.closed) loopState.tcpFlows.remove(entry.key, state)
+        }
+    }
+
+    private fun tcpFlowKey(packet: IpPacketFraming.ParsedTransportPacket.TcpPacket): TcpFlowKey =
+        TcpFlowKey(
+            sourceAddress = packet.sourceAddress,
+            sourcePort = packet.sourcePort,
+            destinationAddress = packet.destinationAddress,
+            destinationPort = packet.destinationPort
+        )
+
     private suspend fun handleTcpDnsPacket(
         tcpPacket: IpPacketFraming.ParsedTransportPacket.TcpPacket,
-        outputStream: FileOutputStream
+        outputStream: FileOutputStream,
+        loopState: PacketLoopState
     ) {
+        val flows = loopState.tcpFlows
         val flags = tcpPacket.flags
-        if ((flags and IpPacketFraming.TCP_FLAG_RST) != 0) return
+        val key = tcpFlowKey(tcpPacket)
+        val now = System.currentTimeMillis()
 
-        if ((flags and IpPacketFraming.TCP_FLAG_SYN) != 0 && (flags and IpPacketFraming.TCP_FLAG_ACK) == 0) {
-            val synAck = IpPacketFraming.buildTcpResponsePacket(
-                request = tcpPacket,
-                seqNum = 1000L,
-                ackNum = (tcpPacket.sequenceNumber + 1L) and 0xFFFFFFFFL,
-                flags = IpPacketFraming.TCP_FLAG_SYN or IpPacketFraming.TCP_FLAG_ACK
-            )
-            writeToTunSafe(outputStream, synAck)
+        if (flags and IpPacketFraming.TCP_FLAG_RST != 0) {
+            flows.remove(key)
             return
         }
 
-        if (tcpPacket.payload.size >= 14) {
-            val dnsLen = ((tcpPacket.payload[0].toInt() and 0xFF) shl 8) or
-                (tcpPacket.payload[1].toInt() and 0xFF)
-            if (dnsLen >= 12 && 2 + dnsLen <= tcpPacket.payload.size) {
-                val dnsQuery = DnsPacketCodec.parseQuery(tcpPacket.payload, 2, dnsLen)
-                if (dnsQuery != null) {
-                    val app = resolveDnsOwner(IpPacketFraming.PROTOCOL_TCP, tcpPacket)
-                    val dnsResp = processDnsQuery(dnsQuery, app)
-                    val tcpDnsPayload = ByteArray(2 + dnsResp.size)
-                    tcpDnsPayload[0] = ((dnsResp.size ushr 8) and 0xFF).toByte()
-                    tcpDnsPayload[1] = (dnsResp.size and 0xFF).toByte()
-                    System.arraycopy(dnsResp, 0, tcpDnsPayload, 2, dnsResp.size)
+        var state = flows[key]
+        if (state == null) {
+            if (flags and IpPacketFraming.TCP_FLAG_SYN == 0 ||
+                flags and IpPacketFraming.TCP_FLAG_ACK != 0
+            ) {
+                sendTcpReset(outputStream, tcpPacket)
+                return
+            }
+            if (flows.size >= MAX_TCP_FLOWS) {
+                sendTcpReset(outputStream, tcpPacket)
+                return
+            }
+            val connection = TcpDnsConnectionState(
+                syn = tcpPacket,
+                serverInitialSequence = tcpServerIsnRandom.nextLong() and 0xFFFFFFFFL,
+                nowMs = now,
+                maxSegmentPayload = TCP_MAX_SEGMENT_PAYLOAD
+            )
+            state = TcpFlowState(connection, tcpPacket, outputStream)
+            flows[key] = state
+        }
 
-                    val respSegment = IpPacketFraming.buildTcpResponsePacket(
-                        request = tcpPacket,
-                        seqNum = tcpPacket.acknowledgmentNumber,
-                        ackNum = (tcpPacket.sequenceNumber + tcpPacket.payload.size) and 0xFFFFFFFFL,
-                        flags = IpPacketFraming.TCP_FLAG_PSH or IpPacketFraming.TCP_FLAG_ACK,
-                        tcpPayload = tcpDnsPayload
-                    )
-                    writeToTunSafe(outputStream, respSegment)
-                }
+        val result = state.connection.onPacket(tcpPacket, now)
+        writeTcpSegments(outputStream, tcpPacket, result.outbound)
+        if (result.reset || result.closed) {
+            flows.remove(key)
+            return
+        }
+
+        val app = if (result.queries.isEmpty()) null else resolveDnsOwner(IpPacketFraming.PROTOCOL_TCP, tcpPacket)
+        var queryCount = result.queries.size
+        if (queryCount > MAX_TCP_QUERIES_PER_PACKET) {
+            resetTcpFlow(key, state, flows, outputStream, tcpPacket)
+            return
+        }
+        for (query in result.queries) {
+            val response = processDnsQuery(query, app)
+            if (!state.connection.enqueueResponse(response)) {
+                resetTcpFlow(key, state, flows, outputStream, tcpPacket)
+                return
             }
         }
 
-        if ((flags and IpPacketFraming.TCP_FLAG_FIN) != 0) {
-            val finAck = IpPacketFraming.buildTcpResponsePacket(
-                request = tcpPacket,
-                seqNum = tcpPacket.acknowledgmentNumber,
-                ackNum = (tcpPacket.sequenceNumber + tcpPacket.payload.size + 1L) and 0xFFFFFFFFL,
-                flags = IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK
+        var drained = state.connection.drainQueries()
+        while (!drained.failed && drained.queries.isNotEmpty()) {
+            if (queryCount + drained.queries.size > MAX_TCP_QUERIES_PER_PACKET) {
+                resetTcpFlow(key, state, flows, outputStream, tcpPacket)
+                return
+            }
+            for (query in drained.queries) {
+                val response = processDnsQuery(query, app)
+                if (!state.connection.enqueueResponse(response)) {
+                    resetTcpFlow(key, state, flows, outputStream, tcpPacket)
+                    return
+                }
+                queryCount++
+            }
+            drained = state.connection.drainQueries()
+        }
+        if (drained.failed) {
+            resetTcpFlow(key, state, flows, outputStream, tcpPacket)
+            return
+        }
+
+        writeTcpSegments(outputStream, tcpPacket, state.connection.flush(now))
+        if (state.connection.closed) flows.remove(key)
+    }
+
+    private fun resetTcpFlow(
+        key: TcpFlowKey,
+        state: TcpFlowState,
+        flows: ConcurrentHashMap<TcpFlowKey, TcpFlowState>,
+        outputStream: FileOutputStream,
+        request: IpPacketFraming.ParsedTransportPacket.TcpPacket
+    ) {
+        writeTcpSegments(outputStream, request, listOf(state.connection.reset()))
+        flows.remove(key)
+    }
+
+    private fun sendTcpReset(
+        outputStream: FileOutputStream,
+        request: IpPacketFraming.ParsedTransportPacket.TcpPacket
+    ) {
+        val ack = (request.sequenceNumber + request.payload.size +
+            if (request.flags and IpPacketFraming.TCP_FLAG_FIN != 0) 1L else 0L) and 0xFFFFFFFFL
+        writeToTunSafe(
+            outputStream,
+            IpPacketFraming.buildTcpResponsePacket(
+                request = request,
+                seqNum = 0L,
+                ackNum = ack,
+                flags = IpPacketFraming.TCP_FLAG_RST or IpPacketFraming.TCP_FLAG_ACK
             )
-            writeToTunSafe(outputStream, finAck)
+        )
+    }
+
+    private fun writeTcpSegments(
+        outputStream: FileOutputStream,
+        request: IpPacketFraming.ParsedTransportPacket.TcpPacket,
+        segments: List<TcpDnsConnectionState.OutboundSegment>
+    ) {
+        for (segment in segments) {
+            writeToTunSafe(
+                outputStream,
+                IpPacketFraming.buildTcpResponsePacket(
+                    request = request,
+                    seqNum = segment.sequence,
+                    ackNum = segment.acknowledgment,
+                    flags = segment.flags,
+                    tcpPayload = segment.payload
+                )
+            )
         }
     }
 
@@ -563,15 +827,18 @@ class AdShieldVpnService : VpnService() {
 
     override fun onRevoke() {
         // Triggered when the user or another VPN application revokes our VPN permission
-        serviceScope.launch {
-            preferencesRepository.setVpnShouldRemainActive(false)
-        }
         stopVpnTunnel(reason = "VPN permission was revoked or superseded by another VPN app.")
-        stopSelf()
+        serviceScope.launch {
+            vpnStateMutex.withLock {
+                preferencesRepository.setVpnShouldRemainActive(false)
+            }
+            stopSelf()
+        }
         super.onRevoke()
     }
 
     private fun stopVpnTunnel(reason: String? = null) {
+        tunnelGeneration.incrementAndGet()
         tunnelJob?.cancel()
         tunnelJob = null
         closeTunInterface()
@@ -587,8 +854,8 @@ class AdShieldVpnService : VpnService() {
         networkCallback?.let { cb ->
             runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
         }
-        upstreamDnsResolver.bindVpnSocketProtectors(null, null)
         stopVpnTunnel()
+        upstreamDnsResolver.release()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -605,6 +872,15 @@ class AdShieldVpnService : VpnService() {
 
         private const val VPN_MTU = 1500
         private const val MAX_PACKET_SIZE = 32767
+        private const val UDP_QUEUE_CAPACITY = 64
+        private const val TCP_QUEUE_CAPACITY = 64
+        private const val UDP_DNS_WORKERS = 4
+        private const val MAX_TCP_FLOWS = 128
+        private const val MAX_TCP_QUERIES_PER_PACKET = 64
+        private const val TCP_FLOW_IDLE_TIMEOUT_MS = 60_000L
+        private const val TCP_MAINTENANCE_INTERVAL_MS = 1_000L
+        private const val TCP_MAX_SEGMENT_PAYLOAD = 1200
+        private const val MAX_UDP_DNS_PAYLOAD_BYTES = 1200
 
         const val VIRTUAL_IPV4_CLIENT = "10.215.173.1"
         const val VIRTUAL_IPV4_DNS = "10.215.173.2"

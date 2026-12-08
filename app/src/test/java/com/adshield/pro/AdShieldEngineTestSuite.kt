@@ -310,6 +310,29 @@ class AdShieldEngineTestSuite {
         )
         assertNotNull(script)
         assertTrue(script!!.contains(".custom-sponsored-slot"))
+        assertFalse(script.contains("if (window.__adshieldCosmeticApplied) return"))
+        assertTrue(script.contains("style.textContent = cssRules"))
+
+        val hardened = blocker.buildCosmeticFilterScript(
+            pageHost = "news.example.com",
+            allowlistedSites = emptySet(),
+            customSelectors = setOf(".safe-selector", "body;background:url(https://evil.test)", "</style><script>")
+        )
+        assertTrue(hardened!!.contains(".safe-selector"))
+        assertFalse(hardened.contains("evil.test"))
+        assertFalse(hardened.contains("<script>"))
+        assertTrue(blocker.buildCosmeticDisableScript().contains("disconnect()"))
+
+        // Same registrable domain is first-party; a lookalike suffix is not.
+        assertFalse(blocker.evaluateRequest(
+            "https://cdn.example.com/ads/ads.js", "news.example.com", emptySet()
+        ).shouldBlock)
+        assertTrue(blocker.evaluateRequest(
+            "https://cdn.example.com.evil.test/ads/ads.js", "news.example.com", emptySet()
+        ).shouldBlock)
+        assertFalse(blocker.evaluateRequest(
+            "https://cdn.example.co.uk/ads/ads.js", "news.example.co.uk", emptySet()
+        ).shouldBlock)
     }
 
     @Test

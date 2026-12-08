@@ -15,8 +15,10 @@ import com.adshield.pro.domain.model.AppDnsActivity
 import com.adshield.pro.domain.model.CustomRule
 import com.adshield.pro.domain.model.DnsActivityRecord
 import com.adshield.pro.domain.model.DomainBlockCount
+import com.adshield.pro.domain.model.DnsResolverConfig
 import com.adshield.pro.domain.model.FilterListSource
 import com.adshield.pro.domain.model.ProtectionMode
+import com.adshield.pro.domain.model.ResolverConfigValidator
 import com.adshield.pro.domain.model.RuleCategory
 import com.adshield.pro.domain.model.RuleConflictReport
 import com.adshield.pro.domain.model.RuleMatchType
@@ -46,6 +48,12 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.net.URI
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -63,6 +71,7 @@ class AdShieldRepository @Inject constructor(
 ) {
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val filterMutex = Mutex()
+    private val customRuleMutex = Mutex()
     private val statsMutex = Mutex()
 
     private val filterCacheDir: File by lazy {
@@ -139,8 +148,8 @@ class AdShieldRepository @Inject constructor(
             filterEngine.updateProtectionMode(currentSettings.protectionMode)
 
             var sources = dao.getAllFilterSourcesNow()
+            val defaults = buildDefaultFilterSources()
             if (sources.isEmpty()) {
-                val defaults = buildDefaultFilterSources()
                 dao.upsertFilterSources(defaults)
                 sources = defaults
             } else {
@@ -160,8 +169,16 @@ class AdShieldRepository @Inject constructor(
                 }
                 if (migrated != sources) {
                     dao.upsertFilterSources(migrated)
-                    sources = migrated
                 }
+
+                // Add newly shipped built-in sources on upgrades without overwriting the
+                // user's existing enable/disable choices for sources already in the database.
+                val existingIds = migrated.mapTo(HashSet()) { it.id }
+                val missingBuiltIns = defaults.filter { it.id !in existingIds }
+                if (missingBuiltIns.isNotEmpty()) {
+                    dao.upsertFilterSources(missingBuiltIns)
+                }
+                sources = migrated + missingBuiltIns
             }
 
             val customRules = dao.getAllCustomRulesNow().map { it.toDomain() }
@@ -369,10 +386,17 @@ class AdShieldRepository @Inject constructor(
             comment = comment
         ).getOrElse { return@withContext Result.failure(it) }
 
-        val id = dao.insertCustomRule(validated.toEntity())
-        val saved = validated.copy(id = id)
-        syncCustomRulesToEngine()
-        Result.success(saved)
+        customRuleMutex.withLock {
+            if (dao.getAllCustomRulesNow().size >= MAX_CUSTOM_RULES) {
+                return@withLock Result.failure(
+                    IllegalArgumentException("Custom rule limit reached ($MAX_CUSTOM_RULES). Delete unused rules before adding more.")
+                )
+            }
+            val id = dao.insertCustomRule(validated.toEntity())
+            val saved = validated.copy(id = id)
+            syncCustomRulesToEngine()
+            Result.success(saved)
+        }
     }
 
     suspend fun updateCustomRule(rule: CustomRule): Result<Unit> = withContext(Dispatchers.IO) {
@@ -441,23 +465,34 @@ class AdShieldRepository @Inject constructor(
         }
     }
 
-    suspend fun importRulesFromText(content: String): Int = withContext(Dispatchers.IO) {
-        var imported = 0
-        val toInsert = ArrayList<CustomRuleEntity>()
-        content.lineSequence().forEach { line ->
-            val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) return@forEach
-            val parsed = filterEngine.validateAndParseRuleInput(trimmed).getOrNull()
-            if (parsed != null) {
-                toInsert.add(parsed.toEntity())
-                imported++
+    suspend fun importRulesFromText(content: String): Result<Int> = withContext(Dispatchers.IO) {
+        customRuleMutex.withLock {
+            if (content.length > MAX_IMPORT_CHARS) {
+                return@withLock Result.failure(IllegalArgumentException("Rule import is too large (maximum $MAX_IMPORT_CHARS characters)."))
             }
+            var imported = 0
+            val toInsert = ArrayList<CustomRuleEntity>()
+            val existingCount = dao.getAllCustomRulesNow().size
+            content.lineSequence().forEach { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) return@forEach
+                val parsed = filterEngine.validateAndParseRuleInput(trimmed).getOrNull()
+                if (parsed != null) {
+                    if (existingCount + toInsert.size >= MAX_CUSTOM_RULES) {
+                        return@withLock Result.failure(
+                            IllegalArgumentException("Custom rule limit reached ($MAX_CUSTOM_RULES). No rules were imported.")
+                        )
+                    }
+                    toInsert.add(parsed.toEntity())
+                    imported++
+                }
+            }
+            if (toInsert.isNotEmpty()) {
+                dao.insertCustomRules(toInsert)
+                syncCustomRulesToEngine()
+            }
+            Result.success(imported)
         }
-        if (toInsert.isNotEmpty()) {
-            dao.insertCustomRules(toInsert)
-            syncCustomRulesToEngine()
-        }
-        imported
     }
 
     private suspend fun syncCustomRulesToEngine() {
@@ -487,8 +522,12 @@ class AdShieldRepository @Inject constructor(
         if (cleanName.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Filter list name is required."))
         }
-        if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
-            return@withContext Result.failure(IllegalArgumentException("Only secure HTTPS filter list URLs (https://...) are permitted."))
+        val uri = runCatching { URI(cleanUrl) }.getOrNull()
+        if (cleanName.length > 120 || cleanUrl.length > 2048 || uri == null ||
+            !uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank() ||
+            uri.rawUserInfo != null || uri.rawFragment != null || uri.port !in -1..65535
+        ) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a valid HTTPS filter list URL without credentials or a fragment."))
         }
 
         val id = "custom_" + sha256Hex(cleanUrl).take(12)
@@ -536,8 +575,8 @@ class AdShieldRepository @Inject constructor(
             for (source in sources) {
                 if (!source.isEnabled) continue
                 if (source.url.startsWith("asset://")) {
-                    // Refresh bundled asset rules
-                    val assetContent = readBundledDefaultBlocklist()
+                    // Refresh this bundled source from its own validated asset.
+                    val assetContent = readBundledFilterSource(source)
                     val parsed = filterEngine.parseFilterListContent(
                         assetContent,
                         RuleCategory.valueOf(source.category),
@@ -575,10 +614,29 @@ class AdShieldRepository @Inject constructor(
                         if (!resp.isSuccessful) {
                             throw IllegalStateException("HTTP ${resp.code}")
                         }
-                        val bodyStr = resp.body?.string() ?: throw IllegalStateException("Empty response")
-                        if (bodyStr.length > 15_000_000) {
+                        if (!resp.request.url.scheme.equals("https", ignoreCase = true)) {
+                            throw SecurityException("Filter download redirected to an insecure endpoint")
+                        }
+                        val body = resp.body ?: throw IllegalStateException("Empty response")
+                        val maxBytes = 15_000_000L
+                        if (body.contentLength() > maxBytes) {
                             throw IllegalStateException("Filter list exceeds safe memory limit (15 MB)")
                         }
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                if (total > maxBytes) {
+                                    throw IllegalStateException("Filter list exceeds safe memory limit (15 MB)")
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                        val bodyStr = String(output.toByteArray(), Charsets.UTF_8)
                         val category = runCatching { RuleCategory.valueOf(source.category) }
                             .getOrDefault(RuleCategory.ADS)
                         val parsed = filterEngine.parseFilterListContent(bodyStr, category, source.name)
@@ -588,14 +646,22 @@ class AdShieldRepository @Inject constructor(
                             throw IllegalStateException("Zero valid domain rules found in source")
                         }
 
-                        // Write to temp file first
-                        tempFile.writeText(bodyStr, Charsets.UTF_8)
-                        // Backup previous cache file
+                        // Write and sync a temp file first, then atomically replace the cache.
+                        FileOutputStream(tempFile).use { file ->
+                            file.write(bodyStr.toByteArray(Charsets.UTF_8))
+                            file.fd.sync()
+                        }
                         if (cacheFile.exists()) {
                             cacheFile.copyTo(backupFile, overwrite = true)
                         }
-                        tempFile.copyTo(cacheFile, overwrite = true)
-                        tempFile.delete()
+                        try {
+                            Files.move(
+                                tempFile.toPath(), cacheFile.toPath(),
+                                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE
+                            )
+                        } catch (_: AtomicMoveNotSupportedException) {
+                            Files.move(tempFile.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        }
 
                         val hash = sha256Hex(bodyStr).take(16)
                         dao.upsertFilterSource(
@@ -621,7 +687,7 @@ class AdShieldRepository @Inject constructor(
                     val fallbackNote = if (cacheFile.exists()) {
                         "Cached rules active (Update failed: $errMsg)"
                     } else {
-                        "Bundled fallback active ($errMsg)"
+                        "No cached rules active (Update failed: $errMsg)"
                     }
                     dao.upsertFilterSource(
                         source.copy(
@@ -649,7 +715,7 @@ class AdShieldRepository @Inject constructor(
         }
     }
 
-    private fun rebuildActiveFilterListsLocked(sources: List<FilterSourceEntity>) {
+    private suspend fun rebuildActiveFilterListsLocked(sources: List<FilterSourceEntity>) {
         val mergedSubdomains = HashMap<String, FilterRuleEngine.FilterListEntry>(4096)
         val mergedExact = HashMap<String, FilterRuleEngine.FilterListEntry>()
         val mergedWildcards = ArrayList<FilterRuleEngine.WildcardEntry>()
@@ -662,7 +728,7 @@ class AdShieldRepository @Inject constructor(
             val category = runCatching { RuleCategory.valueOf(source.category) }.getOrDefault(RuleCategory.ADS)
 
             val rawContent: String? = if (source.url.startsWith("asset://")) {
-                readBundledDefaultBlocklist()
+                readBundledFilterSource(source)
             } else {
                 val cachedFile = File(filterCacheDir, "${source.id}.txt")
                 if (cachedFile.exists()) runCatching { cachedFile.readText(Charsets.UTF_8) }.getOrNull() else null
@@ -681,15 +747,16 @@ class AdShieldRepository @Inject constructor(
                     mergedAllow.addAll(parsed.allowSubdomains)
 
                     if (source.ruleCount == 0) {
-                        repositoryScope.launch {
-                            dao.upsertFilterSource(
-                                source.copy(
-                                    ruleCount = parsed.totalValidRules,
-                                    duplicateCount = parsed.duplicateCount,
-                                    lastUpdatedEpochMs = if (source.lastUpdatedEpochMs == 0L) now else source.lastUpdatedEpochMs
-                                )
+                        // Persist metadata while holding the same mutation lock as toggle/delete.
+                        // An asynchronous write here could re-enable a source the user disabled
+                        // immediately after the rebuild started.
+                        dao.upsertFilterSource(
+                            source.copy(
+                                ruleCount = parsed.totalValidRules,
+                                duplicateCount = parsed.duplicateCount,
+                                lastUpdatedEpochMs = if (source.lastUpdatedEpochMs == 0L) now else source.lastUpdatedEpochMs
                             )
-                        }
+                        )
                     }
                 }
             }
@@ -703,9 +770,10 @@ class AdShieldRepository @Inject constructor(
         )
     }
 
-    private fun readBundledDefaultBlocklist(): String {
+    private fun readBundledFilterSource(source: FilterSourceEntity): String {
+        val assetName = BundledFilterCatalog.assetNameForUrl(source.url) ?: return ""
         return runCatching {
-            context.assets.open("default_blocklist.txt").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            context.assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
         }.getOrDefault("")
     }
 
@@ -713,52 +781,93 @@ class AdShieldRepository @Inject constructor(
 
     @Serializable
     data class FullConfigurationBackup(
+        // Decode legacy files that predate explicit versioning as v2; exports set the
+        // current version explicitly below.
         val version: Int = 2,
         val exportedAtEpochMs: Long = System.currentTimeMillis(),
         val protectionMode: ProtectionMode,
         val customRules: List<CustomRule>,
         val browserSiteExceptions: Set<String>,
-        val excludedAppPackages: Set<String>
+        val excludedAppPackages: Set<String>,
+        // Nullable solely for backwards-compatible decoding of version 1/2 backups.
+        val resolverConfig: DnsResolverConfig? = null
     )
 
     suspend fun createConfigurationBackupJson(): String = withContext(Dispatchers.IO) {
         val settings = prefs.getSettingsSnapshot()
         val rules = dao.getAllCustomRulesNow().map { it.toDomain() }
         val backup = FullConfigurationBackup(
+            version = CURRENT_BACKUP_VERSION,
             protectionMode = settings.protectionMode,
             customRules = rules,
             browserSiteExceptions = settings.browserSiteExceptions,
-            excludedAppPackages = settings.excludedAppPackages
+            excludedAppPackages = settings.excludedAppPackages,
+            resolverConfig = settings.resolverConfig
         )
         jsonSerializer.encodeToString(backup)
     }
 
     suspend fun restoreConfigurationFromJson(rawJson: String): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val backup = jsonSerializer.decodeFromString<FullConfigurationBackup>(rawJson)
-            prefs.setProtectionMode(backup.protectionMode)
-            filterEngine.updateProtectionMode(backup.protectionMode)
+        customRuleMutex.withLock {
+            runCatching {
+                require(rawJson.length <= MAX_BACKUP_JSON_CHARS) { "Configuration backup is too large" }
+                val backup = jsonSerializer.decodeFromString<FullConfigurationBackup>(rawJson)
+                require(backup.version in 1..CURRENT_BACKUP_VERSION) {
+                    "Unsupported configuration backup version: ${backup.version}"
+                }
+                require(backup.customRules.size <= MAX_CUSTOM_RULES) {
+                    "Configuration backup contains too many custom rules"
+                }
+                if (backup.version >= 3) {
+                    requireNotNull(backup.resolverConfig) { "Configuration backup is missing resolver settings" }
+                    require(ResolverConfigValidator.isValid(backup.resolverConfig)) {
+                        "Configuration backup contains invalid resolver settings"
+                    }
+                }
 
-            val validEntities = backup.customRules.mapNotNull { rule ->
-                filterEngine.validateAndParseRuleInput(
-                    rawInput = rule.rawPattern,
-                    explicitType = rule.ruleType,
-                    explicitMatchType = rule.matchType,
-                    comment = rule.comment
-                ).getOrNull()?.copy(isEnabled = rule.isEnabled)?.toEntity()
-            }
+                val validEntities = backup.customRules.map { rule ->
+                    require(rule.id >= 0L) { "Configuration backup contains an invalid custom-rule ID" }
+                    require(rule.createdAtEpochMs >= 0L) { "Configuration backup contains an invalid rule timestamp" }
+                    filterEngine.validateAndParseRuleInput(
+                        rawInput = rule.rawPattern,
+                        explicitType = rule.ruleType,
+                        explicitMatchType = rule.matchType,
+                        comment = rule.comment
+                    ).getOrThrow().copy(
+                        id = rule.id,
+                        createdAtEpochMs = rule.createdAtEpochMs,
+                        isEnabled = rule.isEnabled
+                    ).toEntity()
+                }
+                val positiveIds = validEntities.mapNotNull { it.id.takeIf { id -> id > 0L } }
+                require(positiveIds.size == positiveIds.toSet().size) {
+                    "Configuration backup contains duplicate custom-rule IDs"
+                }
 
-            dao.clearAllCustomRules()
-            dao.insertCustomRules(validEntities)
-            syncCustomRulesToEngine()
-
-            for (site in backup.browserSiteExceptions) {
-                prefs.toggleBrowserSiteException(site, true)
+                val previousRules = dao.getAllCustomRulesNow()
+                val previousSettings = prefs.getSettingsSnapshot()
+                try {
+                    dao.replaceCustomRules(validEntities)
+                    syncCustomRulesToEngine()
+                    filterEngine.updateProtectionMode(backup.protectionMode)
+                    prefs.restoreConfigurationSettings(
+                        protectionMode = backup.protectionMode,
+                        resolverConfig = backup.resolverConfig,
+                        browserSiteExceptions = backup.browserSiteExceptions,
+                        excludedAppPackages = backup.excludedAppPackages
+                    )
+                } catch (e: Exception) {
+                    // DataStore and Room cannot share one transaction. Roll the database/engine
+                    // back if preference validation or persistence fails after the rule swap.
+                    runCatching {
+                        dao.replaceCustomRules(previousRules)
+                        syncCustomRulesToEngine()
+                        filterEngine.updateProtectionMode(previousSettings.protectionMode)
+                    }
+                    throw e
+                }
+                validEntities.size
             }
-            for (pkg in backup.excludedAppPackages) {
-                prefs.toggleExcludedAppPackage(pkg, true)
-            }
-            validEntities.size
         }
     }
 
@@ -805,10 +914,10 @@ class AdShieldRepository @Inject constructor(
         val now = System.currentTimeMillis()
         return listOf(
             FilterSourceEntity(
-                id = "bundled_adshield_core",
+                id = BundledFilterCatalog.CORE_SOURCE_ID,
                 name = "AdShield Core Multi-Layer List",
                 description = "Bundled offline-ready baseline covering major mobile ad SDKs, trackers, telemetry, and malware.",
-                url = "asset://default_blocklist.txt",
+                url = "asset://${BundledFilterCatalog.CORE_ASSET_NAME}",
                 licenseName = "AdShield Pro Open Baseline (GPLv3/MIT Compatible)",
                 category = RuleCategory.ADS.name,
                 isBuiltIn = true,
@@ -818,6 +927,51 @@ class AdShieldRepository @Inject constructor(
                 duplicateCount = 0,
                 lastUpdatedEpochMs = now,
                 lastStatusMessage = "Bundled & Active"
+            ),
+            FilterSourceEntity(
+                id = BundledFilterCatalog.PLAYBACK_GUARD_SOURCE_ID,
+                name = "Video Playback Guard (Safety Allowlist)",
+                description = "Enabled by default. Allows known YouTube, Facebook/Instagram, and TikTok video, API, login, and content-delivery hosts so overbroad blocklists are less likely to interrupt playback. Contains allow rules only; user custom block rules still override it.",
+                url = "asset://${BundledFilterCatalog.PLAYBACK_GUARD_ASSET_NAME}",
+                licenseName = "AdShield Pro Open Baseline (GPLv3/MIT Compatible)",
+                category = RuleCategory.SAFETY.name,
+                isBuiltIn = true,
+                isEnabled = true,
+                isPremiumOnly = false,
+                ruleCount = BundledFilterCatalog.PLAYBACK_GUARD_RULE_COUNT,
+                duplicateCount = 0,
+                lastUpdatedEpochMs = now,
+                lastStatusMessage = "Active • protects known video/API/CDN hosts"
+            ),
+            FilterSourceEntity(
+                id = BundledFilterCatalog.AI_REELS_SOURCE_ID,
+                name = "AI Reels & Short-Drama Ads (Conservative)",
+                description = "Opt-in, best-effort blocking of third-party mobile ad networks used by AI-reel and short-drama apps. Excludes app API, login, video, and CDN domains; first-party video ads cannot be removed safely with DNS.",
+                url = "asset://${BundledFilterCatalog.AI_REELS_ASSET_NAME}",
+                licenseName = "AdShield Pro Open Baseline (GPLv3/MIT Compatible)",
+                category = RuleCategory.ADS.name,
+                isBuiltIn = true,
+                isEnabled = false,
+                isPremiumOnly = false,
+                ruleCount = BundledFilterCatalog.AI_REELS_RULE_COUNT,
+                duplicateCount = 0,
+                lastUpdatedEpochMs = now,
+                lastStatusMessage = "Opt-in • third-party ad networks only"
+            ),
+            FilterSourceEntity(
+                id = BundledFilterCatalog.SOCIAL_VIDEO_SOURCE_ID,
+                name = "YouTube / Facebook / TikTok Ads (Conservative)",
+                description = "Opt-in, best-effort blocking of dedicated ad and measurement domains used by YouTube, Facebook/Instagram, TikTok, and their ad partners. Protects primary API, login, video, and CDN domains; first-party in-stream/feed ads cannot be removed safely with DNS.",
+                url = "asset://${BundledFilterCatalog.SOCIAL_VIDEO_ASSET_NAME}",
+                licenseName = "AdShield Pro Open Baseline (GPLv3/MIT Compatible)",
+                category = RuleCategory.ADS.name,
+                isBuiltIn = true,
+                isEnabled = false,
+                isPremiumOnly = false,
+                ruleCount = BundledFilterCatalog.SOCIAL_VIDEO_RULE_COUNT,
+                duplicateCount = 0,
+                lastUpdatedEpochMs = now,
+                lastStatusMessage = "Opt-in • dedicated ad/tracker endpoints only"
             ),
             FilterSourceEntity(
                 id = "adguard_dns_filter",
@@ -964,6 +1118,10 @@ class AdShieldRepository @Inject constructor(
 
     companion object {
         const val MILLIS_PER_DAY = 86_400_000L
+        const val CURRENT_BACKUP_VERSION = 3
+        private const val MAX_BACKUP_JSON_CHARS = 8_000_000
+        private const val MAX_IMPORT_CHARS = 8_000_000
+        private const val MAX_CUSTOM_RULES = 10_000
 
         val FIRST_PARTY_MULTIPLEXED_AD_PACKAGES = setOf(
             "com.google.android.youtube",

@@ -83,8 +83,13 @@ object DnsResponseValidator {
         expectedTxId: Int,
         questionName: String,
         questionType: Int,
-        allowNegative: Boolean = true
+        questionClass: Int = 1,
+        allowNegative: Boolean = true,
+        maxResponseBytes: Int = MAX_MESSAGE_SIZE
     ): ValidationResult {
+        if (maxResponseBytes !in 12..MAX_MESSAGE_SIZE) {
+            return ValidationResult(Verdict.REJECT_MALFORMED, "Invalid DNS response size limit")
+        }
         if (response.size < 12) {
             return ValidationResult(Verdict.REJECT_MALFORMED, "Response shorter than a DNS header (${response.size} bytes)")
         }
@@ -96,6 +101,8 @@ object DnsResponseValidator {
         val flags = u16(response, 2)
         val qdCount = u16(response, 4)
         val anCount = u16(response, 6)
+        val nsCount = u16(response, 8)
+        val arCount = u16(response, 10)
         val rcode = flags and 0x000F
         val opcode = (flags ushr 11) and 0x0F
         val truncated = (flags and FLAG_TC) != 0
@@ -112,8 +119,11 @@ object DnsResponseValidator {
                 "Transaction ID 0x${txId.toString(16)} does not match outstanding query 0x${expectedTxId.toString(16)}"
             )
         }
-        if (anCount > MAX_ANSWERS) {
-            return ValidationResult(Verdict.REJECT_MALFORMED, "Implausible answer count $anCount")
+        if (qdCount != 1) {
+            return ValidationResult(Verdict.REJECT_MALFORMED, "Expected exactly one question, got $qdCount")
+        }
+        if (anCount > MAX_ANSWERS || nsCount > MAX_ANSWERS || arCount > MAX_ANSWERS) {
+            return ValidationResult(Verdict.REJECT_MALFORMED, "Implausible DNS record count")
         }
 
         // Parse names safely; the parser rejects forward/cyclic compression pointers.
@@ -121,6 +131,7 @@ object DnsResponseValidator {
         var offset = 12
         var echoedName = ""
         var echoedType = -1
+        var echoedClass = -1
         for (i in 0 until qdCount) {
             val name = reader.readName(offset) ?: return ValidationResult(
                 Verdict.REJECT_COMPRESSION_LOOP,
@@ -133,6 +144,7 @@ object DnsResponseValidator {
             if (i == 0) {
                 echoedName = name
                 echoedType = u16(response, offset)
+                echoedClass = u16(response, offset + 2)
             }
             offset += 4
         }
@@ -151,6 +163,12 @@ object DnsResponseValidator {
                     "Answer QTYPE $echoedType does not match query QTYPE $questionType"
                 )
             }
+            if (echoedClass >= 0 && echoedClass != questionClass) {
+                return ValidationResult(
+                    Verdict.REJECT_QUESTION_MISMATCH,
+                    "Answer QCLASS $echoedClass does not match query QCLASS $questionClass"
+                )
+            }
         }
 
         if (rcode != RCODE_NOERROR && rcode != RCODE_NXDOMAIN && rcode != RCODE_SERVFAIL && rcode != RCODE_REFUSED) {
@@ -164,6 +182,14 @@ object DnsResponseValidator {
                 Verdict.ACCEPT_TRUNCATED_USE_TCP,
                 "Upstream set TC=1; caller must retry over TCP rather than trust a partial answer",
                 truncated = true,
+                rcode = rcode
+            )
+        }
+
+        if (response.size > maxResponseBytes) {
+            return ValidationResult(
+                Verdict.REJECT_MALFORMED,
+                "Response is ${response.size} bytes, exceeding the $maxResponseBytes-byte transport limit without TC=1",
                 rcode = rcode
             )
         }
@@ -184,8 +210,12 @@ object DnsResponseValidator {
                 val type = u16(response, pos)
                 val rdLen = u16(response, pos + 8)
                 pos += 10
+                if (pos + rdLen > response.size) break
                 if (type == 5 && rdLen in 1..255) {
-                    reader.readName(pos)?.let { target -> cnameTargets.add(target.trimEnd('.').lowercase()) }
+                    val target = reader.readName(pos, pos + rdLen)
+                    if (target != null && reader.nextOffset == pos + rdLen) {
+                        cnameTargets.add(target.trimEnd('.').lowercase())
+                    }
                 }
                 pos += rdLen
                 if (pos > response.size) break
@@ -216,21 +246,37 @@ object DnsResponseValidator {
             }
             val ownerNorm = owner.trimEnd('.').lowercase()
 
-            if (ownerNorm !in knownTargets && !questionName.endsWith(ownerNorm) && ownerNorm != "*") {
+            val normalizedQuestion = questionName.trimEnd('.').lowercase()
+            if (ownerNorm !in knownTargets && ownerNorm != "*") {
                 return ValidationResult(
                     Verdict.REJECT_UNRELATED_ANSWER,
                     "Answer owner '$ownerNorm' is unrelated to the queried name '$questionName'"
                 )
             }
 
+            if (type == 1 && rdLen != 4) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "A record $i has RDLENGTH $rdLen instead of 4")
+            }
+            if (type == 28 && rdLen != 16) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "AAAA record $i has RDLENGTH $rdLen instead of 16")
+            }
+            val cnameTarget = if (type == 5) {
+                val target = reader.readName(offset, offset + rdLen)?.trimEnd('.')?.lowercase()
+                    ?: return ValidationResult(Verdict.REJECT_MALFORMED, "Malformed CNAME RDATA at record $i")
+                if (reader.nextOffset != offset + rdLen) {
+                    return ValidationResult(Verdict.REJECT_MALFORMED, "CNAME RDATA has trailing bytes at record $i")
+                }
+                target
+            } else {
+                null
+            }
             val rendered = when (type) {
-                1 -> if (rdLen == 4) {
-                    "${response[offset].toInt() and 0xFF}.${response[offset + 1].toInt() and 0xFF}." +
-                        "${response[offset + 2].toInt() and 0xFF}.${response[offset + 3].toInt() and 0xFF}"
-                } else "<bad A length>"
+                1 -> "${response[offset].toInt() and 0xFF}.${response[offset + 1].toInt() and 0xFF}." +
+                    "${response[offset + 2].toInt() and 0xFF}.${response[offset + 3].toInt() and 0xFF}"
                 28 -> renderIpv6(response, offset, rdLen)
-                5 -> reader.readName(offset)?.trimEnd('.')?.lowercase() ?: "<bad cname>"
+                5 -> cnameTarget!!
                 16 -> renderTxt(response, offset, rdLen)
+                    ?: return ValidationResult(Verdict.REJECT_MALFORMED, "Malformed TXT RDATA at record $i")
                 6 -> "SOA"
                 15 -> "MX"
                 65, 64 -> "SVCB/HTTPS"
@@ -252,6 +298,45 @@ object DnsResponseValidator {
             offset += rdLen
         }
 
+        // Authority and additional records are not used for answering, but their framing must
+        // still be valid. Otherwise a truncated or trailing-garbage response could be cached and
+        // forwarded to clients as though it were a complete DNS message.
+        var remaining = nsCount
+        while (remaining-- > 0) {
+            if (reader.readName(offset) == null) {
+                return ValidationResult(Verdict.REJECT_COMPRESSION_LOOP, "Malformed authority owner name")
+            }
+            offset = reader.nextOffset
+            if (offset + 10 > response.size) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "Truncated authority record")
+            }
+            val rdLen = u16(response, offset + 8)
+            offset += 10
+            if (offset + rdLen > response.size) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "Authority RDATA overruns packet")
+            }
+            offset += rdLen
+        }
+        remaining = arCount
+        while (remaining-- > 0) {
+            if (reader.readName(offset) == null) {
+                return ValidationResult(Verdict.REJECT_COMPRESSION_LOOP, "Malformed additional owner name")
+            }
+            offset = reader.nextOffset
+            if (offset + 10 > response.size) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "Truncated additional record")
+            }
+            val rdLen = u16(response, offset + 8)
+            offset += 10
+            if (offset + rdLen > response.size) {
+                return ValidationResult(Verdict.REJECT_MALFORMED, "Additional RDATA overruns packet")
+            }
+            offset += rdLen
+        }
+        if (offset != response.size) {
+            return ValidationResult(Verdict.REJECT_MALFORMED, "Trailing bytes after DNS records")
+        }
+
         return ValidationResult(
             verdict = Verdict.ACCEPT,
             details = "Validated: id match, question echo match, $anCount answer(s), rcode $rcode",
@@ -265,6 +350,21 @@ object DnsResponseValidator {
         if (result.answers.isEmpty()) return min.coerceAtLeast(1)
         val ttl = result.answers.minOf { it.ttl }
         return ttl.coerceIn(min, max)
+    }
+
+    /** Cache lifetime that honors TTL=0 and the shortest record in an answer chain. */
+    fun cacheTtlSeconds(
+        result: ValidationResult,
+        negativeTtlSeconds: Int = 30,
+        emptyAnswerTtlSeconds: Int = 60,
+        maxTtlSeconds: Int = 1_800
+    ): Int {
+        if (!result.accepted || result.truncated) return 0
+        if (result.answers.isEmpty()) {
+            return if (result.rcode == RCODE_NXDOMAIN) negativeTtlSeconds else emptyAnswerTtlSeconds
+        }
+        val minimumTtl = result.answers.minOf { it.ttl }
+        return if (minimumTtl <= 0) 0 else minimumTtl.coerceAtMost(maxTtlSeconds)
     }
 
     /** Detect rebinding-style answers: a private/reserved address returned for a public name. */
@@ -291,9 +391,32 @@ object DnsResponseValidator {
     }
 
     fun isPrivateIpv6(ip: String): Boolean {
-        val lower = ip.lowercase()
-        return lower == "::1" || lower.startsWith("fc") || lower.startsWith("fd") ||
-            lower.startsWith("fe80") || lower == "::"
+        val lower = ip.lowercase().substringBefore('%')
+        if (lower.startsWith("::ffff:") && lower.contains('.')) {
+            return isPrivateIpv4(lower.substringAfterLast(':'))
+        }
+
+        val halves = lower.split("::", limit = 2)
+        val left = halves[0].split(':').filter { it.isNotEmpty() }
+        val right = if (halves.size == 2) {
+            halves[1].split(':').filter { it.isNotEmpty() }
+        } else {
+            emptyList()
+        }
+        val missing = 8 - left.size - right.size
+        if (missing < 0 || (halves.size == 1 && left.size != 8)) return false
+
+        val groups = left + List(missing) { "0" } + right
+        if (groups.size != 8) return false
+        val values = groups.mapNotNull { it.toIntOrNull(16) }
+        if (values.size != 8) return false
+
+        val first = values[0]
+        val uniqueLocal = (first and 0xFE00) == 0xFC00
+        val linkLocal = (first and 0xFFC0) == 0xFE80
+        val unspecified = values.all { it == 0 }
+        val loopback = values.take(7).all { it == 0 } && values[7] == 1
+        return uniqueLocal || linkLocal || unspecified || loopback
     }
 
     private fun renderIpv6(buf: ByteArray, offset: Int, len: Int): String {
@@ -304,12 +427,12 @@ object DnsResponseValidator {
         return groups.joinToString(":") { Integer.toHexString(it) }
     }
 
-    private fun renderTxt(buf: ByteArray, offset: Int, len: Int): String {
+    private fun renderTxt(buf: ByteArray, offset: Int, len: Int): String? {
         val sb = StringBuilder()
         var i = 0
         while (i < len) {
             val segLen = buf[offset + i].toInt() and 0xFF
-            if (i + 1 + segLen > len) break
+            if (i + 1 + segLen > len) return null
             if (sb.isNotEmpty()) sb.append(' ')
             sb.append(String(buf, offset + i + 1, segLen, Charsets.ISO_8859_1))
             i += 1 + segLen
@@ -338,14 +461,17 @@ object DnsResponseValidator {
         var nextOffset: Int = 0
             private set
 
-        fun readName(start: Int): String? {
+        fun readName(start: Int): String? = readName(start, buf.size)
+
+        fun readName(start: Int, encodedLimit: Int): String? {
             val sb = StringBuilder(64)
             var pos = start
+            var directLimit = encodedLimit
             var jumps = 0
             var consumed = -1
             var total = 0
             while (true) {
-                if (pos >= buf.size) return null
+                if (pos >= directLimit || pos >= buf.size) return null
                 val len = buf[pos].toInt() and 0xFF
                 if (len == 0) {
                     if (consumed < 0) consumed = pos + 1
@@ -353,7 +479,7 @@ object DnsResponseValidator {
                 }
                 when (len and 0xC0) {
                     0xC0 -> {
-                        if (pos + 1 >= buf.size) return null
+                        if (pos + 1 >= directLimit || pos + 1 >= buf.size) return null
                         val pointer = ((len and 0x3F) shl 8) or (buf[pos + 1].toInt() and 0xFF)
                         if (consumed < 0) consumed = pos + 2
                         // Strict backward-only pointers prevent loops and forward self-reference.
@@ -361,13 +487,14 @@ object DnsResponseValidator {
                         jumps++
                         if (jumps > 32) return null
                         pos = pointer
+                        directLimit = buf.size
                     }
                     0x00 -> {
-                        if (len > 63 || pos + 1 + len > buf.size) return null
+                        if (len > 63 || pos + 1 + len > directLimit || pos + 1 + len > buf.size) return null
                         if (sb.isNotEmpty()) sb.append('.')
                         for (i in 0 until len) {
                             val b = buf[pos + 1 + i].toInt() and 0xFF
-                            if (b < 0x20 || b == 0x7F) return null
+                            if (b < 0x21 || b > 0x7E || b == '.'.code) return null
                             sb.append(b.toChar())
                         }
                         total += len + 1

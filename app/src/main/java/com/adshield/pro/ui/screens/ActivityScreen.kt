@@ -166,7 +166,7 @@ fun ActivityScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "Note: Counters reflect actual DNS queries evaluated ($allTimeBlocked blocked / $allTimeTotal total). Apps frequently retry blocked ad/tracker domains in the background, so blocked DNS query counts are higher than visual advertisements removed.",
+                        text = "Note: Counters reflect actual DNS queries evaluated ($allTimeBlocked blocked / $allTimeTotal total). Apps frequently retry blocked ad/tracker domains in the background, so blocked DNS query counts are higher than visual advertisements removed. If playback breaks, open the Blocked filter and tap Allow beside the affected domain.",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

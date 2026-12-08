@@ -1,0 +1,143 @@
+# AdShield Pro — AI Reels & Short-Drama Ads (Conservative)
+# Format: Adblock DNS domain rules
+# License: AdShield Pro Open Baseline (GPLv3/MIT Compatible)
+#
+# PURPOSE
+# Best-effort blocking of third-party mobile advertising networks commonly used by
+# short-drama, AI-reel, and vertical-video apps.
+#
+# SAFETY MODEL
+# - This list intentionally contains NO app API, login, payment, video, or CDN domains.
+# - It must never be expanded with an app's primary domain or content-delivery domain.
+# - First-party ads multiplexed with video cannot be removed safely with DNS alone.
+# - This source is opt-in. Disable it if playback, login, purchases, or rewards break.
+#
+# The rules below target advertising endpoints only. They are not app-specific and
+# cannot guarantee an ad-free experience in every app.
+
+# [CATEGORY:ADS]
+# Google AdMob / Google Ads
+||googleads.g.doubleclick.net^
+||pagead2.googlesyndication.com^
+||googlesyndication.com^
+||googleadservices.com^
+||adservice.google.com^
+||admob.com^
+||media.admob.com^
+
+# AppLovin
+||applovin.com^
+||a.applovin.com^
+||rt.applovin.com^
+||ms.applovin.com^
+||d.applovin.com^
+||prod-a.applovin.com^
+||assets.applovin.com^
+
+# Unity Ads
+||unityads.unity3d.com^
+||auction.unity3d.com^
+||config.unity3d.com^
+||webview.unity3d.com^
+
+# Vungle / Liftoff
+||vungle.com^
+||ads.api.vungle.com^
+||config.ads.vungle.com^
+
+# ironSource / SuperSonic
+||ironsrc.com^
+||supersonicads.com^
+||init.supersonicads.com^
+||outcome-ssp.supersonicads.com^
+
+# Chartboost
+||chartboost.com^
+||live.chartboost.com^
+
+# AdColony
+||adcolony.com^
+||ads30.adcolony.com^
+||events3alt.adcolony.com^
+
+# InMobi
+||inmobi.com^
+||config.inmobi.com^
+||supply.inmobicdn.net^
+
+# Mintegral
+||mintegral.com^
+||net.rayjump.com^
+
+# Pangle / ByteDance ad network
+||pangle.io^
+||pangle.net^
+||pangleglobal.com^
+||ads.pangle.com^
+||ads.tiktok.com^
+||ads-api.tiktok.com^
+
+# Meta Audience Network advertising endpoint only (not graph.facebook.com)
+||an.facebook.com^
+
+# MoPub
+||mopub.com^
+||ads.mopub.com^
+
+# Tapjoy
+||tapjoy.com^
+||tapjoyads.com^
+||ws.tapjoy.com^
+
+# Exchange and supply-side advertising platforms
+||pubmatic.com^
+||ads.pubmatic.com^
+||openx.net^
+||rtb.openx.net^
+||rubiconproject.com^
+||fastlane.rubiconproject.com^
+||casalemedia.com^
+||criteo.com^
+||criteo.net^
+||adnxs.com^
+||ib.adnxs.com^
+||adsrvr.org^
+||smartadserver.com^
+||adform.net^
+||yieldmo.com^
+||smaato.com^
+||smaato.net^
+||fyber.com^
+
+# Native and interstitial ad networks
+||taboola.com^
+||trc.taboola.com^
+||outbrain.com^
+||revcontent.com^
+||mgid.com^
+||startapp.com^
+||startappservice.com^
+||propellerads.com^
+||popads.net^
+||popcash.net^
+||adsterra.com^
+||exoclick.com^
+||syndication.exoclick.com^
+||juicyads.com^
+||trafficjunky.net^
+
+# Additional mobile/web ad serving and verification endpoints
+||amazon-adsystem.com^
+||aax.amazon-adsystem.com^
+||c.amazon-adsystem.com^
+||mads.amazon-adsystem.com^
+||ads.yahoo.com^
+||gemini.yahoo.com^
+||advertising.com^
+||ads.twitter.com^
+||ads-api.twitter.com^
+||ads.linkedin.com^
+||flashtalking.com^
+||serving-sys.com^
+||moatads.com^
+||adsafeprotected.com^

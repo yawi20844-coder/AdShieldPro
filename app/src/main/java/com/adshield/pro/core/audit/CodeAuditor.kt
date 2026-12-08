@@ -53,15 +53,74 @@ object CodeAuditor {
         val check: (List<Pair<String, String>>) -> Pair<Boolean, List<String>>
     )
 
-    /** Strips line and block comments so prose cannot satisfy or violate a rule. */
+    /** Strips line and block comments without treating `//` inside string literals as a comment. */
     fun stripComments(source: String): String {
-        val noBlock = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL).replace(source, "")
-        return noBlock.lineSequence()
-            .map { line ->
-                val idx = line.indexOf("//")
-                if (idx >= 0 && (idx == 0 || line[idx - 1] != ':')) line.substring(0, idx) else line
+        val out = StringBuilder(source.length)
+        var index = 0
+        var blockDepth = 0
+        while (index < source.length) {
+            val current = source[index]
+            val next = source.getOrNull(index + 1)
+            if (blockDepth > 0) {
+                if (current == '/' && next == '*') {
+                    blockDepth++
+                    index += 2
+                } else if (current == '*' && next == '/') {
+                    blockDepth--
+                    index += 2
+                } else {
+                    if (current == '\n') out.append(current)
+                    index++
+                }
+                continue
             }
-            .joinToString("\n")
+            when {
+                current == '/' && next == '/' -> {
+                    index += 2
+                    while (index < source.length && source[index] != '\n') index++
+                }
+                current == '/' && next == '*' -> {
+                    blockDepth = 1
+                    index += 2
+                }
+                current == '"' && next == '"' && source.getOrNull(index + 2) == '"' -> {
+                    out.append("\"\"\"")
+                    index += 3
+                    while (index < source.length) {
+                        if (source[index] == '"' && source.getOrNull(index + 1) == '"' &&
+                            source.getOrNull(index + 2) == '"'
+                        ) {
+                            out.append("\"\"\"")
+                            index += 3
+                            break
+                        }
+                        out.append(source[index])
+                        index++
+                    }
+                }
+                current == '"' || current == '\'' -> {
+                    val quote = current
+                    out.append(quote)
+                    index++
+                    while (index < source.length) {
+                        val ch = source[index]
+                        out.append(ch)
+                        index++
+                        if (ch == '\\' && index < source.length) {
+                            out.append(source[index])
+                            index++
+                        } else if (ch == quote) {
+                            break
+                        }
+                    }
+                }
+                else -> {
+                    out.append(current)
+                    index++
+                }
+            }
+        }
+        return out.toString()
     }
 
     private fun readBounded(file: java.io.File): String? {
@@ -72,6 +131,29 @@ object CodeAuditor {
     private fun kotlinFilesUnder(dir: java.io.File): List<java.io.File> =
         if (!dir.isDirectory) emptyList()
         else dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+
+    /** Returns the body of the first balanced brace block following [marker]. */
+    private fun blockAfter(source: String, marker: String): String? {
+        val markerIndex = source.indexOf(marker)
+        if (markerIndex < 0) return null
+        val open = if (marker.endsWith("{")) {
+            markerIndex + marker.length - 1
+        } else {
+            source.indexOf('{', markerIndex + marker.length)
+        }
+        if (open < 0) return null
+        var depth = 0
+        for (index in open until source.length) {
+            when (source[index]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return source.substring(open + 1, index)
+                }
+            }
+        }
+        return null
+    }
 
     fun audit(repoRoot: java.io.File): Report {
         val rules = listOf(
@@ -86,14 +168,18 @@ object CodeAuditor {
                     if (resolver == null) false to listOf("UpstreamDnsResolver.kt not found")
                     else {
                         val code = stripComments(resolver.second)
-                        val hasServFail = code.contains("buildServFailResponse")
-                        val hasSilentDowngrade = Regex(
-                            "DOH[^;]{0,400}queryUdpOrTcp|DOT[^;]{0,400}queryUdpOrTcp",
-                            RegexOption.DOT_MATCHES_ALL
-                        ).containsMatchIn(code)
-                        val ok = hasServFail && !hasSilentDowngrade
+                        val dohBlock = blockAfter(code, "DnsProtocol.DOH -> {")
+                        val dotBlock = blockAfter(code, "DnsProtocol.DOT -> {")
+                        val dohFailsClosed = dohBlock?.contains("buildServFailResponse") == true
+                        val dotFailsClosed = dotBlock?.contains("buildServFailResponse") == true
+                        val plaintextCalls = listOf("queryUdpOrTcp", "querySingleUdpServer")
+                        val hasSilentDowngrade = plaintextCalls.any { call ->
+                            dohBlock?.contains(call) == true || dotBlock?.contains(call) == true
+                        }
+                        val ok = dohFailsClosed && dotFailsClosed && !hasSilentDowngrade
                         ok to listOf(
-                            if (hasServFail) "SERVFAIL synthesis present" else "SERVFAIL synthesis MISSING",
+                            if (dohFailsClosed) "DoH fails closed with SERVFAIL" else "DoH SERVFAIL synthesis MISSING",
+                            if (dotFailsClosed) "DoT fails closed with SERVFAIL" else "DoT SERVFAIL synthesis MISSING",
                             if (hasSilentDowngrade) "possible plaintext downgrade path found" else "no plaintext downgrade path found"
                         )
                     }
@@ -145,17 +231,38 @@ object CodeAuditor {
                 description = "Cleartext HTTP must be disabled in the manifest and no plain-http endpoints " +
                     "may be embedded.",
                 anchor = "app/src/main/AndroidManifest.xml",
-                files = { root -> listOfNotNull(java.io.File(root, "app/src/main/AndroidManifest.xml").takeIf { it.isFile }) },
+                files = { root ->
+                    kotlinFilesUnder(java.io.File(root, "app/src/main/java")) +
+                        java.io.File(root, "app/src/main/res").walkTopDown()
+                            .filter { it.isFile && it.extension == "xml" }.toList() +
+                        listOfNotNull(java.io.File(root, "app/src/main/AndroidManifest.xml").takeIf { it.isFile })
+                },
                 check = { files ->
-                    val manifest = files.firstOrNull()
+                    val manifest = files.firstOrNull { it.first.endsWith("AndroidManifest.xml") }
                     if (manifest == null) false to listOf("manifest missing")
                     else {
                         val text = manifest.second
                         val cleartextDisabled = text.contains("android:usesCleartextTraffic=\"false\"")
                         val backupDisabled = text.contains("android:allowBackup=\"false\"")
-                        (cleartextDisabled && backupDisabled) to listOf(
+                        val httpEndpoint = Regex("\"http://[A-Za-z0-9]")
+                        val offenders = files.filter { (path, source) ->
+                            if (path.endsWith("CodeAuditor.kt")) false
+                            else {
+                                val code = stripComments(source)
+                                // Android XML namespaces are identifiers, not network endpoints.
+                                val withoutNamespaces = code.replace(
+                                    Regex("http://schemas\\.android\\.com/[^\"\\s]+"),
+                                    ""
+                                )
+                                httpEndpoint.containsMatchIn(withoutNamespaces)
+                            }
+                        }.map { it.first }
+                        val ok = cleartextDisabled && backupDisabled && offenders.isEmpty()
+                        ok to listOf(
                             if (cleartextDisabled) "cleartext disabled" else "CLEARTEXT ENABLED",
-                            if (backupDisabled) "backup disabled" else "BACKUP ENABLED"
+                            if (backupDisabled) "backup disabled" else "BACKUP ENABLED",
+                            if (offenders.isEmpty()) "no embedded plain-HTTP endpoints"
+                            else "plain-HTTP endpoints found: $offenders"
                         )
                     }
                 }
@@ -186,14 +293,36 @@ object CodeAuditor {
                 id = "CA-6",
                 description = "Upstream sockets must be protected from the tunnel (VpnService.protect).",
                 anchor = "app/src/main/java/com/adshield/pro/engine/dns/UpstreamDnsResolver.kt",
-                files = { root -> kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/engine/dns")) },
+                files = { root ->
+                    kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/engine/dns")) +
+                        kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/service"))
+                },
                 check = { files ->
                     val src = files.firstOrNull { it.first.endsWith("UpstreamDnsResolver.kt") }?.second
-                    if (src == null) false to listOf("resolver missing")
+                    val service = files.firstOrNull { it.first.endsWith("AdShieldVpnService.kt") }?.second
+                    if (src == null || service == null) false to listOf("resolver or VPN service missing")
                     else {
                         val code = stripComments(src)
-                        val protects = code.contains("currentProtector") || code.contains("protect(")
-                        protects to listOf(if (protects) "socket protectors wired" else "socket protection missing")
+                        val serviceCode = stripComments(service)
+                        val dotBlock = blockAfter(code, "private fun queryDotServer")
+                        val tcpBlock = blockAfter(code, "fun querySingleTcpServer")
+                        val udpBlock = blockAfter(code, "private fun querySingleUdpServer")
+                        val httpsFactoryBlock = blockAfter(code, "private val protectedSocketFactory")
+                        val protectsTcp = dotBlock?.contains("protectTcpSocket(rawSocket)") == true &&
+                            tcpBlock?.contains("protectTcpSocket(socket)") == true
+                        val protectsUdp = udpBlock?.contains("protectDatagramSocket(socket)") == true
+                        val protectsHttps = code.contains(".socketFactory(protectedSocketFactory)") &&
+                            httpsFactoryBlock?.contains("protectTcpSocket(socket)") == true
+                        val wired = serviceCode.contains("upstreamDnsResolver.bindVpnSocketProtectors") &&
+                            serviceCode.contains("protectTcp = { socket -> protect(socket) }") &&
+                            serviceCode.contains("protectUdp = { datagramSocket -> protect(datagramSocket) }")
+                        val protects = protectsTcp && protectsUdp && protectsHttps && wired
+                        protects to listOf(
+                            if (protectsTcp) "DoT/TCP sockets protected before connect" else "TCP socket protection missing",
+                            if (protectsUdp) "UDP socket protected before connect" else "UDP socket protection missing",
+                            if (protectsHttps) "HTTPS uses protected socket factory" else "HTTPS protection missing",
+                            if (wired) "VPN protectors bound" else "VPN protectors not bound"
+                        )
                     }
                 }
             ),
@@ -214,7 +343,7 @@ object CodeAuditor {
                         val catches = code.contains("catch (t: Throwable)")
                         val isolates = code.contains("MAX_CONSECUTIVE_FAILURES")
                         val dnsDependsOnAgents = files.any { (path, source) ->
-                            path.contains("/service/") && source.contains("AgentCoordinator")
+                            path.contains("/service/") && stripComments(source).contains("AgentCoordinator")
                         }
                         (catches && isolates && !dnsDependsOnAgents) to listOf(
                             if (catches) "per-task catch present" else "NO per-task catch",

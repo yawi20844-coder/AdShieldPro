@@ -151,8 +151,10 @@ object TyposquatEngine {
         val normalized = DomainUtils.normalize(host)
         if (normalized.isEmpty() || DomainUtils.isIpLiteral(normalized)) return emptyList()
         val reg = DomainUtils.registrableDomain(normalized)
-        val unicodeHost = Homoglyph.decodeIdnLabel(normalized)
-        val regUnicode = DomainUtils.registrableDomain(Homoglyph.decodeIdnLabel(reg))
+        // DomainUtils deliberately returns the ASCII/Punycode registrable form for stable
+        // same-site comparisons. Decode that exact form here so confusable folding sees the
+        // Unicode label instead of accidentally feeding it back through IDN.toASCII().
+        val regUnicode = Homoglyph.decodeIdnLabel(reg)
         val regName = regUnicode.substringBefore('.')
         val tld = regUnicode.substringAfterLast('.')
         // Text skeleton (digits preserved) for typo distance; full skeleton for homoglyphs.

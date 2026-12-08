@@ -119,17 +119,21 @@ object ThreatEngine {
             )
         }
 
-        // Negative/corroboration evidence against over-claiming.
-        val benignSignal = evidence.none { it.source == EvidenceSource.BUNDLED_CURATED_FEED } &&
-            lookalikes.isEmpty() && urlEvidence.all { it.weight < 0.4 } && input.cname == null
-        if (benignSignal && evidence.none { it.polarity == EvidencePolarity.NEUTRAL && it.weight > 0.3 }) {
+        // Negative/corroboration evidence against over-claiming. An anomaly lead is still an
+        // adverse signal even though it is weak; do not append "No adverse signal" beside it.
+        val hasAdverseSignal = input.curatedFeedHit != null ||
+            lookalikes.isNotEmpty() ||
+            urlEvidence.any { it.polarity == EvidencePolarity.SUPPORTS && it.weight >= 0.4 } ||
+            input.cname?.let { it.leavesSite || it.vendor != null } == true ||
+            input.anomalyLeads.any { lead -> lead.evidence.any { it.polarity == EvidencePolarity.SUPPORTS } }
+        if (!hasAdverseSignal && evidence.none { it.polarity == EvidencePolarity.SUPPORTS }) {
             evidence.add(
                 EvidenceRecord(
                     kind = EvidenceKind.OBSERVED,
                     source = EvidenceSource.DNS_OBSERVATION,
                     summary = "No adverse signal",
-                    detail = "No curated-list match, structural lure pattern, brand lookalike or cloaking " +
-                        "indicator was found. Absence of signal is NOT proof of safety.",
+                    detail = "No curated-list match, structural lure pattern, brand lookalike, cloaking " +
+                        "indicator or anomaly lead was found. Absence of signal is NOT proof of safety.",
                     polarity = EvidencePolarity.CONTRADICTS,
                     weight = 0.3,
                     observedAtMs = input.nowMs,
@@ -142,10 +146,17 @@ object ThreatEngine {
         val band = ConfidenceBand.fromScore(confidence)
         val severity = severityFor(evidence, confidence)
         val category = categorize(evidence)
+        val hasCuratedHit = evidence.any { it.source == EvidenceSource.BUNDLED_CURATED_FEED }
+        val hasIndependentCorroboration = evidence.any {
+            it.polarity == EvidencePolarity.SUPPORTS &&
+                it.source != EvidenceSource.BUNDLED_CURATED_FEED &&
+                it.source != EvidenceSource.USER_MAINTAINED_LIST &&
+                it.weight >= 0.4
+        }
         val action = when {
             input.inUserAllowlist -> RecommendedAction.OBSERVE
             band == ConfidenceBand.HIGH || band == ConfidenceBand.CRITICAL ->
-                if (evidence.any { it.source == EvidenceSource.BUNDLED_CURATED_FEED }) RecommendedAction.AUTO_BLOCK
+                if (hasCuratedHit && hasIndependentCorroboration) RecommendedAction.AUTO_BLOCK
                 else RecommendedAction.RECOMMEND_BLOCK
             band == ConfidenceBand.MEDIUM -> RecommendedAction.RECOMMEND_BLOCK
             else -> RecommendedAction.OBSERVE

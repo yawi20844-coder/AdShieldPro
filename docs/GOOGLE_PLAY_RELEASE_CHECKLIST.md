@@ -22,11 +22,11 @@ Use this checklist before submitting `app-release.aab` (`com.adshield.pro`) to G
 
 ---
 
-## 3. `QUERY_ALL_PACKAGES` Permission Declaration
+## 3. Scoped Package Visibility
 
-- [x] Used exclusively in `AdShieldRepository.getInstalledApps()` to populate the user-controlled **Per-App VPN Split Tunneling (Exclusions)** list.
+- [x] `QUERY_ALL_PACKAGES` is not declared. A launcher `<queries>` entry provides only the visibility needed for per-app VPN exclusions and launchable-game discovery.
 - [x] Installed package names are never transmitted off the device.
-- [ ] Alternatively, if targeting jurisdictions where Play restricts `QUERY_ALL_PACKAGES` for VPN split-tunneling, you may scope `<queries>` to `<intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>`.
+- [ ] Confirm in Play Console that the launcher visibility use case and the per-app VPN exclusion UI satisfy package-visibility policy for the release.
 
 ---
 

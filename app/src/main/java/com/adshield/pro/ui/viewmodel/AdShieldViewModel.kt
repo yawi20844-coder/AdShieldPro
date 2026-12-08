@@ -32,6 +32,7 @@ import com.adshield.pro.domain.model.RuleCategory
 import com.adshield.pro.domain.model.RuleConflictReport
 import com.adshield.pro.domain.model.RuleMatchType
 import com.adshield.pro.domain.model.RuleType
+import com.adshield.pro.domain.model.ResolverConfigValidator
 import com.adshield.pro.domain.model.SmartBoostResult
 import com.adshield.pro.domain.model.SourceEffectiveness
 import com.adshield.pro.domain.model.StorageMetrics
@@ -442,12 +443,20 @@ class AdShieldViewModel @Inject constructor(
     // --- DNS Resolver Settings ---
 
     fun updateDnsResolverConfig(config: DnsResolverConfig) {
+        val validationError = ResolverConfigValidator.validate(config)
+        if (validationError != null) {
+            showFeedback(validationError)
+            return
+        }
         viewModelScope.launch {
-            val prevIpv6 = settingsState.value.resolverConfig.enableIpv6
+            val previousSettings = preferencesRepository.getSettingsSnapshot()
             preferencesRepository.updateResolverConfig(config)
             upstreamDnsResolver.clearCache()
-            repository.syncRuntimeModeAndResolver(settingsState.value.protectionMode, settingsState.value.copy(resolverConfig = config))
-            if (prevIpv6 != config.enableIpv6) {
+            repository.syncRuntimeModeAndResolver(
+                previousSettings.protectionMode,
+                previousSettings.copy(resolverConfig = config)
+            )
+            if (previousSettings.resolverConfig.enableIpv6 != config.enableIpv6) {
                 reloadTunnelIfConnected()
             }
             showFeedback("DNS Resolver updated to ${config.preset.displayName} (${config.protocol.label})")
@@ -589,10 +598,16 @@ class AdShieldViewModel @Inject constructor(
 
     fun importRulesText(text: String) {
         viewModelScope.launch {
-            val count = repository.importRulesFromText(text)
-            upstreamDnsResolver.clearCache()
-            refreshRuleConflicts()
-            showFeedback("Imported $count valid domain rule(s).")
+            repository.importRulesFromText(text).fold(
+                onSuccess = { count ->
+                    upstreamDnsResolver.clearCache()
+                    refreshRuleConflicts()
+                    showFeedback("Imported $count valid domain rule(s).")
+                },
+                onFailure = { error ->
+                    showFeedback("Import failed: ${error.message ?: "Invalid rule data"}")
+                }
+            )
         }
     }
 
@@ -695,6 +710,10 @@ class AdShieldViewModel @Inject constructor(
     }
 
     fun addCustomCosmeticSelector(selector: String) {
+        if (!BrowserContentBlocker.isSafeCosmeticSelector(selector)) {
+            showFeedback("Invalid selector. Use a simple CSS selector without braces, semicolons, quotes, or url().")
+            return
+        }
         viewModelScope.launch {
             preferencesRepository.addCustomCosmeticSelector(selector)
             showFeedback("Added custom CSS element-hiding selector: $selector")
@@ -713,10 +732,21 @@ class AdShieldViewModel @Inject constructor(
 
     fun restoreFullBackupJson(rawJson: String) {
         viewModelScope.launch {
+            val previousSettings = preferencesRepository.getSettingsSnapshot()
             val res = repository.restoreConfigurationFromJson(rawJson)
             res.fold(
                 onSuccess = { ruleCount ->
+                    val restoredSettings = preferencesRepository.getSettingsSnapshot()
                     upstreamDnsResolver.clearCache()
+                    repository.syncRuntimeModeAndResolver(
+                        restoredSettings.protectionMode,
+                        restoredSettings
+                    )
+                    if (previousSettings.resolverConfig.enableIpv6 != restoredSettings.resolverConfig.enableIpv6 ||
+                        previousSettings.excludedAppPackages != restoredSettings.excludedAppPackages
+                    ) {
+                        reloadTunnelIfConnected()
+                    }
                     refreshRuleConflicts()
                     showFeedback("Restored configuration backup ($ruleCount custom rules).")
                 },

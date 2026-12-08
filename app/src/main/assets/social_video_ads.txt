@@ -1,0 +1,76 @@
+# AdShield Pro — YouTube / Facebook / TikTok Ads & Trackers (Conservative)
+# Format: Adblock DNS domain rules
+# License: AdShield Pro Open Baseline (GPLv3/MIT Compatible)
+#
+# PURPOSE
+# Best-effort reduction of dedicated third-party advertising and measurement requests
+# made by YouTube, Facebook/Instagram, TikTok, and their advertising partners.
+#
+# SAFETY MODEL
+# - This list intentionally contains NO primary app, API, login, payment, video, or CDN roots.
+# - Never add youtube.com, youtu.be, googlevideo.com, ytimg.com, facebook.com,
+#   graph.facebook.com, fbcdn.net, instagram.com, cdninstagram.com, tiktok.com,
+#   tiktokcdn.com, byteoversea.com, snssdk.com, ibytedtos.com, or pstatp.com.
+# - First-party in-stream/feed ads are multiplexed with content and cannot be removed
+#   reliably with DNS without risking playback.
+# - This source is opt-in. Disable it if playback, login, purchases, or rewards break.
+
+# [CATEGORY:ADS]
+# Google Ads / DoubleClick / YouTube ad serving
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||adservice.google.com^
+||googleads.g.doubleclick.net^
+||pagead2.googlesyndication.com^
+||ad.doubleclick.net^
+||stats.g.doubleclick.net^
+||cm.g.doubleclick.net^
+||securepubads.g.doubleclick.net^
+||tpc.googlesyndication.com^
+||2mdn.net^
+||s0.2mdn.net^
+||ads.youtube.com^
+
+# Meta Audience Network and dedicated measurement endpoints
+||an.facebook.com^
+||pixel.facebook.com^
+
+# TikTok / Pangle dedicated advertising endpoints
+||ads.tiktok.com^
+||ads-api.tiktok.com^
+||pangle.io^
+||pangle.net^
+||pangleglobal.com^
+||ads.pangle.com^
+
+# Common ad exchanges and supply-side platforms
+||adnxs.com^
+||ib.adnxs.com^
+||adsrvr.org^
+||pubmatic.com^
+||ads.pubmatic.com^
+||openx.net^
+||rtb.openx.net^
+||rubiconproject.com^
+||fastlane.rubiconproject.com^
+||casalemedia.com^
+||criteo.com^
+||criteo.net^
+||smartadserver.com^
+||adform.net^
+||yieldmo.com^
+||smaato.net^
+
+# [CATEGORY:TRACKERS]
+# Dedicated analytics and ad-measurement domains only
+||google-analytics.com^
+||www.google-analytics.com^
+||googletagmanager.com^
+||www.googletagmanager.com^
+||scorecardresearch.com^
+||quantserve.com^
+||analytics.facebook.com^
+||analytics.tiktok.com^
+||moatads.com^
+||adsafeprotected.com^

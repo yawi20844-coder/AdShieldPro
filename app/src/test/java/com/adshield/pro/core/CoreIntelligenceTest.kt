@@ -160,7 +160,16 @@ class CoreIntelligenceTest {
         assertTrue(DomainUtils.isIpLiteral("fd00:ad5:1e1d::2"))
         assertEquals(listOf("a.b.example.com", "b.example.com", "example.com"), DomainUtils.suffixes("a.b.example.com"))
         assertEquals("example.com.ph", DomainUtils.registrableDomain("shop.example.com.ph"))
+        assertEquals("github.io", DomainUtils.publicSuffix("alice.github.io"))
+        assertEquals("alice.github.io", DomainUtils.registrableDomain("alice.github.io"))
+        assertEquals("bob.github.io", DomainUtils.registrableDomain("bob.github.io"))
+        assertEquals("evilgoogle.com", DomainUtils.registrableDomain("evilgoogle.com"))
+        assertEquals("kawasaki.jp", DomainUtils.publicSuffix("city.kawasaki.jp"))
+        assertEquals("city.kawasaki.jp", DomainUtils.registrableDomain("city.kawasaki.jp"))
+        assertEquals("a.b.ck", DomainUtils.registrableDomain("a.b.ck"))
+        assertEquals("xn--bcher-kva.de", DomainUtils.registrableDomain("bücher.de"))
         assertFalse(DomainUtils.isValidHostname("bad_host!.com"))
+        assertFalse(DomainUtils.isValidHostname("bad_host.com"))
         assertTrue(DomainUtils.isValidHostname("good-host.com"))
     }
 
@@ -284,6 +293,47 @@ class CoreIntelligenceTest {
     }
 
     @Test
+    fun dnsValidator_rejectsParentOwnersAndMalformedCnameRdata() {
+        val question = "www.example.com"
+        val parentAnswer = AdversarialLab.buildResponse(
+            txId = 2, questionName = question, questionType = 1,
+            answers = listOf(Triple("example.com", 1, byteArrayOf(1, 2, 3, 4)))
+        )
+        assertEquals(
+            DnsResponseValidator.Verdict.REJECT_UNRELATED_ANSWER,
+            DnsResponseValidator.validate(parentAnswer, 2, question, 1).verdict
+        )
+
+        val malformedCname = AdversarialLab.buildResponse(
+            txId = 3, questionName = question, questionType = 1,
+            answers = listOf(Triple(question, 5, encodeName("target.example.net") + byteArrayOf(0)))
+        )
+        assertEquals(
+            DnsResponseValidator.Verdict.REJECT_MALFORMED,
+            DnsResponseValidator.validate(malformedCname, 3, question, 1).verdict
+        )
+    }
+
+    @Test
+    fun dnsValidator_cacheTtlHonorsZeroAndShortestAnswer() {
+        val accepted = DnsResponseValidator.ValidationResult(
+            verdict = DnsResponseValidator.Verdict.ACCEPT,
+            details = "fixture",
+            rcode = DnsResponseValidator.RCODE_NOERROR,
+            answers = listOf(
+                DnsResponseValidator.AnswerRecord("www.example.com", 5, 300, "target.example.net"),
+                DnsResponseValidator.AnswerRecord("target.example.net", 1, 0, "93.184.216.34")
+            )
+        )
+        assertEquals(0, DnsResponseValidator.cacheTtlSeconds(accepted))
+
+        val shortLived = accepted.copy(
+            answers = accepted.answers.map { it.copy(ttl = if (it.type == 1) 2 else 300) }
+        )
+        assertEquals(2, DnsResponseValidator.cacheTtlSeconds(shortLived))
+    }
+
+    @Test
     fun dnsValidator_privateAnswerDetection() {
         assertTrue(DnsResponseValidator.isPrivateIpv4("10.0.0.1"))
         assertTrue(DnsResponseValidator.isPrivateIpv4("192.168.1.1"))
@@ -359,6 +409,65 @@ class CoreIntelligenceTest {
         val spike = DnsAnomalyDetector.detectVolumeSpike("example.com", 60, 5.0, now)
         assertNotNull(spike)
         assertNull(DnsAnomalyDetector.detectVolumeSpike("example.com", 5, 5.0, now))
+    }
+
+    @Test
+    fun anomalyDetector_youngDomainBurstRequiresAgeAndInfrastructureUsesLabelBoundaries() {
+        val burst = (0 until 20).map { i ->
+            DnsAnomalyDetector.DnsEvent(
+                timestampMs = now + i * 10L,
+                host = "new-launch.example",
+                domainAgeDays = if (i == 0) 5.0 else null,
+                clientId = "local-client"
+            )
+        }
+        assertTrue(DnsAnomalyDetector.analyze(burst, now).any { it.detector == "D6-YOUNG-DOMAIN-BURST" })
+        val unknownAge = burst.map { it.copy(domainAgeDays = null) }
+        assertFalse(DnsAnomalyDetector.analyze(unknownAge, now).any { it.detector == "D6-YOUNG-DOMAIN-BURST" })
+
+        val lookalikeInfrastructure = (0 until 20).map { i ->
+            DnsAnomalyDetector.DnsEvent(timestampMs = now + i * 10L, host = "x$i.evilgoogle.com")
+        }
+        assertTrue(DnsAnomalyDetector.analyze(lookalikeInfrastructure, now)
+            .any { it.detector == "D2-TUNNELING-INDICATORS" })
+    }
+
+    @Test
+    fun threatEngine_anomalyIsAdverseAndCuratedAutoBlockNeedsCorroboration() {
+        val lead = DnsAnomalyDetector.AnomalyReport(
+            detector = "D2-TUNNELING-INDICATORS",
+            subject = "evil.example",
+            evidence = listOf(
+                EvidenceRecord(
+                    EvidenceKind.DERIVED,
+                    EvidenceSource.DNS_OBSERVATION,
+                    "DNS tunneling indicators",
+                    "High-entropy subdomains were observed.",
+                    EvidencePolarity.SUPPORTS,
+                    weight = 0.55,
+                    observedAtMs = now,
+                    subject = "evil.example"
+                )
+            ),
+            metrics = emptyMap()
+        )
+        val anomalyOnly = ThreatEngine.analyze(
+            ThreatEngine.Input("evil.example", now, anomalyLeads = listOf(lead))
+        )
+        assertFalse(anomalyOnly.evidence.any { it.summary == "No adverse signal" })
+
+        val curatedOnly = ThreatEngine.analyze(
+            ThreatEngine.Input("evil.example", now, curatedFeedHit = ThreatEngine.CuratedHit("malware", "Test feed"))
+        )
+        assertEquals(RecommendedAction.RECOMMEND_BLOCK, curatedOnly.recommendedAction)
+        val corroborated = ThreatEngine.analyze(
+            ThreatEngine.Input(
+                "evil.example", now,
+                curatedFeedHit = ThreatEngine.CuratedHit("malware", "Test feed"),
+                anomalyLeads = listOf(lead)
+            )
+        )
+        assertEquals(RecommendedAction.AUTO_BLOCK, corroborated.recommendedAction)
     }
 
     // ---------------------------------------------------------------- CNAME cloaking
@@ -917,6 +1026,22 @@ class CoreIntelligenceTest {
      * and fails when a security-relevant declaration regresses. This turns "we reviewed the
      * manifest" into a check that runs on every suite execution.
      */
+    @Test
+    fun codeAuditor_commentStripperPreservesStringLiterals() {
+        val source = """
+            val endpoint = "https://example.test/path" // real comment
+            /* block /* nested */ comment */
+            val raw = """ + "\"\"\"" + """
+            // raw string content
+            """ + "\"\"\"" + """
+        """.trimIndent()
+        val stripped = com.adshield.pro.core.audit.CodeAuditor.stripComments(source)
+        assertTrue(stripped.contains("https://example.test/path"))
+        assertTrue(stripped.contains("// raw string content"))
+        assertFalse(stripped.contains("real comment"))
+        assertFalse(stripped.contains("nested"))
+    }
+
     @Test
     fun standards_manifestPostureHasNotRegressed() {
         val manifest = java.io.File("app/src/main/AndroidManifest.xml")

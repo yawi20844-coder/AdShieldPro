@@ -29,6 +29,9 @@ AdShield Pro is a non-root Android app that filters DNS requests on-device and i
 - **Device-wide DNS filtering:** Run a local Android VPN service that routes DNS requests to AdShield's on-device filter. Other app traffic continues over the device's normal network connection; AdShield does not send it through a remote VPN server.
 - **Choose protection modes:** Standard, Strict, Privacy, and Custom modes control which categories and lists are active. Strict mode can interfere with some apps or sign-ins.
 - **Manage blocklists and rules:** Enable built-in ad, tracker, and threat lists; add custom HTTPS list sources; create custom block and allow rules; and review rule conflicts. Filter lists can sync in the background.
+- **Optional AI Reels & Short-Drama profile:** Enable a conservative bundled list that targets third-party mobile ad networks used by vertical-video apps. It is opt-in, excludes app API/login/video/CDN domains, and cannot remove first-party ads multiplexed with content.
+- **Optional YouTube / Facebook / TikTok profile:** Enable a conservative bundled list that targets dedicated ad and measurement endpoints while protecting primary API, login, video, and CDN domains. It is opt-in and cannot remove first-party in-stream/feed ads safely with DNS.
+- **Video Playback Guard:** Enabled by default, this allow-only safety source protects known YouTube, Facebook/Instagram, and TikTok video, API, login, and content-delivery hosts from overbroad blocklist matches. User custom block rules still override it.
 - **Use the built-in Privacy Browser:** Filter browser requests, remove common tracking query parameters, block pop-ups, manage third-party cookies, and apply cosmetic hiding rules inside this browser.
 - **See activity and statistics:** View DNS totals, allowed and blocked queries, recent local activity, trends, and a live top-app view when Android provides app attribution for a DNS request.
 - **Run AI Smart Boost:** Review memory, storage, battery, and temperature signals; safely clean eligible AdShield-owned temporary files; and optimize AdShield's own DNS cache and memory use. The “AI” feature name refers to local, rule-based analysis and recommendations; it does not call a cloud AI service. Android controls memory used by other apps, so Smart Boost does not promise to kill other apps or free their memory.
@@ -84,16 +87,30 @@ AdShield Pro is built with **Kotlin, Jetpack Compose (Material 3), Clean Archite
 - Built-in **Duplicate & Conflict Analyzer** (`detectConflictsAndDuplicates`) and interactive **Live Domain Diagnostic Sandbox**.
 
 ### Layer 5 — Atomic Filter List Updater (`data/repository/AdShieldRepository.kt` & `worker/FilterUpdateWorker.kt`)
-- Pre-configured with reputable filter sources (AdShield Core Bundled Baseline, AdGuard DNS Filter, OISD Small, HaGeZi Multi Light, URLHaus Malware Filter, StevenBlack Unified Hosts) + custom HTTPS filter URLs.
+- Pre-configured with reputable filter sources (AdShield Core Bundled Baseline, Video Playback Guard, optional AI Reels & Short-Drama Ads, optional YouTube / Facebook / TikTok Ads, AdGuard DNS Filter, OISD Small, HaGeZi Multi Light, URLHaus Malware Filter, StevenBlack Unified Hosts) + custom HTTPS filter URLs.
 - Validates downloaded lists (rejecting HTML, scripts, or binary payloads), strips duplicates, writes atomically via `.tmp` and `.bak` files, and automatically rolls back on failure.
 
 ---
 
 ## 2. Technical Limitations & Honest Disclosures
 
-1. **First-Party Multiplexed Streaming Ads:** Official YouTube, Facebook, TikTok, Instagram, and Twitch apps serve video/feed ads from the same first-party content delivery servers and TLS connections as legitimate videos. Blocking those domains via DNS would break video playback.
+1. **First-Party Multiplexed Streaming Ads:** Official YouTube, Facebook, TikTok, Instagram, and Twitch apps serve video/feed ads from the same first-party content delivery servers and TLS connections as legitimate videos. The same limitation applies to AI-reel and short-drama apps that embed ads in their own API responses or video streams. Blocking those domains via DNS would break video playback, so the optional vertical/social-video profiles only target separate third-party advertising and measurement domains.
 2. **Hardcoded Encrypted DNS Apps:** Apps that ignore Android system DNS and use proprietary internal DoH/QUIC resolvers bypass local DNS VPNs unless configured to use system DNS.
 3. **External Third-Party Browser Cosmetic Filtering:** Due to Android process sandboxing, a standalone non-root app cannot inject cosmetic CSS into external third-party browsers; cosmetic DOM element hiding applies inside AdShield Pro's built-in Privacy Browser.
+
+### Vertical & Social Video DNS profiles
+
+Three bundled sources improve the safety/blocking balance:
+
+- **Video Playback Guard (Safety Allowlist):** enabled by default; 32 allow-only rules protect known YouTube, Facebook/Instagram, and TikTok video, API, login, and content-delivery hosts from overbroad filter-list matches. It does not allow broad ad-hosting roots, and explicit user block rules still override it.
+- **AI Reels & Short-Drama Ads (Conservative):** disabled by default; 94 third-party advertising-domain rules for vertical-video and short-drama apps.
+- **YouTube / Facebook / TikTok Ads (Conservative):** disabled by default; 48 dedicated advertising and measurement rules for major social-video platforms and their ad partners.
+
+The two ad-blocking profiles intentionally exclude primary app API, authentication, payment, video, and CDN roots. Enable either source from **Ad Blocker Hub → Blocklists** and test one app at a time; disable it if playback, login, purchases, or rewards malfunction. If a specific domain still breaks, use **Activity → Allow** to add an immediate exception.
+
+These profiles can reduce dedicated third-party ad and tracking requests, but they cannot guarantee ad-free playback. First-party in-stream/feed ads are commonly multiplexed with content and cannot be removed reliably with DNS without risking broken videos, so AdShield Pro does not block those content domains.
+
+Domain and same-site checks use a bundled snapshot of the Mozilla Public Suffix List (including PRIVATE rules), so unrelated hosted sites such as different `github.io` projects are not grouped together. The generated snapshot and its MPL-2.0 license are in `app/src/main/java/com/adshield/pro/core/intel/PublicSuffixData.kt` and `licenses/public-suffix-list-MPL-2.0.txt`.
 
 ---
 
@@ -108,18 +125,21 @@ PROJECT/
 │       ├── main/
 │       │   ├── AndroidManifest.xml
 │       │   ├── assets/default_blocklist.txt
+│       │   ├── assets/video_playback_guard.txt
+│       │   ├── assets/ai_reels_ads.txt
+│       │   ├── assets/social_video_ads.txt
 │       │   └── java/com/adshield/pro/
 │       │       ├── AdShieldApplication.kt
 │       │       ├── MainActivity.kt
 │       │       ├── data/
 │       │       │   ├── local/db/ (Entities.kt, AdShieldDao.kt, AdShieldDatabase.kt)
 │       │       │   ├── local/preferences/UserPreferencesRepository.kt
-│       │       │   └── repository/AdShieldRepository.kt
+│       │       │   └── repository/ (AdShieldRepository.kt, BundledFilterCatalog.kt)
 │       │       ├── di/AppModule.kt
-│       │       ├── domain/model/ (ProtectionModels.kt, RuleAndVpnModels.kt, StatsAndBillingModels.kt)
+│       │       ├── domain/model/ (ProtectionModels.kt, ResolverConfigValidator.kt, RuleAndVpnModels.kt, StatsAndBillingModels.kt)
 │       │       ├── engine/
 │       │       │   ├── browser/BrowserContentBlocker.kt
-│       │       │   ├── dns/ (DnsPacketCodec.kt, IpPacketFraming.kt, UpstreamDnsResolver.kt)
+│       │       │   ├── dns/ (DnsPacketCodec.kt, IpPacketFraming.kt, UpstreamDnsResolver.kt, TcpDnsFlowTracker.kt, TcpDnsConnectionState.kt)
 │       │       │   └── filter/FilterRuleEngine.kt
 │       │       ├── service/ (AdShieldVpnService.kt, BootCompletedReceiver.kt)
 │       │       ├── ui/

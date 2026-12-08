@@ -21,18 +21,36 @@ OUT="${OUT:-/tmp/omnishield-standalone}"
 rm -rf "$OUT"
 mkdir -p "$OUT/classes"
 
-echo "[1/4] Compiling JUnit shim"
-"$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt"
+echo "[1/4] Compiling JUnit and serialization shims"
+"$KOTLINC" -nowarn -d "$OUT/classes" \
+  "$ROOT/tools/standalone/junit-shim/org/junit/JUnitShim.kt" \
+  "$ROOT/tools/standalone/serialization-stub/kotlinx/serialization/Serializable.kt" \
+  "$ROOT/tools/standalone/inject-stub/javax/inject/Inject.kt"
 
 echo "[2/4] Compiling intelligence core"
-"$KOTLINC" -nowarn -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core"
+"$KOTLINC" -nowarn -cp "$OUT/classes" -d "$OUT/classes" "$ROOT/app/src/main/java/com/adshield/pro/core"
 
-echo "[3/4] Compiling verification suite + runner"
+echo "[3/4] Compiling pure-JVM DNS/update verification suites + runner"
 "$KOTLINC" -nowarn -cp "$OUT/classes" -d "$OUT/classes" \
+  "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ProtectionModels.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/domain/model/RuleAndVpnModels.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ResolverConfigValidator.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/data/repository/BundledFilterCatalog.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/filter/FilterRuleEngine.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/DnsPacketCodec.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/IpPacketFraming.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/TcpDnsConnectionState.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/TcpDnsFlowTracker.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/CoreIntelligenceTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/engine/dns/DnsProtocolHardeningTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/AiReelsFilterProfileTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/SocialVideoFilterProfileTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/VideoPlaybackGuardTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/FilterRuleEnginePrecedenceTest.kt" \
   "$ROOT/tools/standalone/TestSuiteRunner.kt"
 
-echo "[4/4] Running verification suite"
+echo "[4/4] Running verification suites"
 # The Kotlin runtime ships with the compiler distribution; add it so the suite runs on a
 # bare JRE (no Gradle-provided stdlib).
 STDLIB="$(dirname "$(command -v "$KOTLINC")")/../lib/kotlin-stdlib.jar"

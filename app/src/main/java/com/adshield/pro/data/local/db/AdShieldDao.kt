@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.adshield.pro.domain.model.DomainBlockCount
 import com.adshield.pro.domain.model.SourceEffectiveness
@@ -100,6 +101,12 @@ interface AdShieldDao {
 
     @Query("DELETE FROM custom_rules")
     suspend fun clearAllCustomRules()
+
+    @Transaction
+    suspend fun replaceCustomRules(rules: List<CustomRuleEntity>) {
+        clearAllCustomRules()
+        insertCustomRules(rules)
+    }
 
     // --- Filter List Sources ---
     @Query("SELECT * FROM filter_sources ORDER BY is_built_in DESC, name ASC")

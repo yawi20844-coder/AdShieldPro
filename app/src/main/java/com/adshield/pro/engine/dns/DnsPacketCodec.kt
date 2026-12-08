@@ -29,7 +29,8 @@ object DnsPacketCodec {
         val qType: Int,
         val qClass: Int,
         val questionSectionEndOffset: Int,
-        val rawPayload: ByteArray
+        val rawPayload: ByteArray,
+        val receivedAtEpochMs: Long = System.currentTimeMillis()
     ) {
         val qTypeName: String
             get() = when (qType) {
@@ -58,12 +59,16 @@ object DnsPacketCodec {
         val txId = ((payload[offset].toInt() and 0xFF) shl 8) or (payload[offset + 1].toInt() and 0xFF)
         val flags = ((payload[offset + 2].toInt() and 0xFF) shl 8) or (payload[offset + 3].toInt() and 0xFF)
 
-        // QR bit (highest bit of flags) must be 0 for a query
+        // Only standard QR=0 queries are supported; responses and other opcodes are not
+        // synthesized into misleading A/AAAA answers.
         val isResponse = (flags and 0x8000) != 0
-        if (isResponse) return null
+        val opcode = (flags ushr 11) and 0x0F
+        if (isResponse || opcode != 0) return null
 
         val qdCount = ((payload[offset + 4].toInt() and 0xFF) shl 8) or (payload[offset + 5].toInt() and 0xFF)
-        if (qdCount <= 0 || qdCount > 64) return null
+        // AdShield synthesizes single-question responses. Reject multi-question queries instead
+        // of silently dropping every question after the first.
+        if (qdCount != 1) return null
 
         val limit = offset + length
         val nameResult = readDomainName(payload, offset, offset + 12, limit) ?: return null
@@ -148,8 +153,10 @@ object DnsPacketCodec {
                 }
                 for (i in 0 until labelLen) {
                     val ch = (packet[pos + 1 + i].toInt() and 0xFF).toChar()
-                    // Reject control characters
-                    if (ch.code < 0x20 || ch.code == 0x7F) return null
+                    // Hostnames on the wire are ASCII (international names use punycode).
+                    // Reject control bytes, non-ASCII bytes, and embedded dots so the parsed
+                    // name cannot be reinterpreted as a different domain by the filter engine.
+                    if (ch.code < 0x21 || ch.code > 0x7E || ch == '.') return null
                     sb.append(ch)
                 }
                 totalChars += labelLen
@@ -182,7 +189,9 @@ object DnsPacketCodec {
         val rdBit = query.flags and 0x0100 // Preserve Recursion Desired bit
 
         val canSinkholeIp = sinkholeZeroIp && (query.qType == TYPE_A || query.qType == TYPE_AAAA)
-        val rcode = if (sinkholeZeroIp) 0 else 3 // 0 = NOERROR, 3 = NXDOMAIN
+        // Only A/AAAA sinkholes are NOERROR/NODATA-style blocks. Other qtypes must remain
+        // NXDOMAIN so clients do not treat an empty HTTPS/SVCB/TXT answer as authoritative.
+        val rcode = if (canSinkholeIp) 0 else 3 // 0 = NOERROR, 3 = NXDOMAIN
         // QR = 1 (0x8000), AA = 0, RA = 1 (0x0080)
         val responseFlags = 0x8000 or rdBit or 0x0080 or rcode
 
@@ -196,16 +205,7 @@ object DnsPacketCodec {
         writeU16(out, 0) // NSCOUNT = 0
         writeU16(out, 0) // ARCOUNT = 0
 
-        // Copy original Question Section (from byte 12 to questionSectionEndOffset)
-        val qSectionLen = (query.questionSectionEndOffset - 12).coerceAtLeast(0)
-        if (qSectionLen > 0 && 12 + qSectionLen <= query.rawPayload.size) {
-            out.write(query.rawPayload, 12, qSectionLen)
-        } else {
-            // Fallback question encoding
-            writeDomainLabels(out, query.questionDomain)
-            writeU16(out, query.qType)
-            writeU16(out, query.qClass)
-        }
+        writeQuestionSection(out, query)
 
         if (canSinkholeIp) {
             // Name pointer to offset 12 (0xC00C)
@@ -240,10 +240,32 @@ object DnsPacketCodec {
         writeU16(out, 0)
         writeU16(out, 0)
 
-        val qSectionLen = (query.questionSectionEndOffset - 12).coerceAtLeast(0)
-        if (qSectionLen > 0 && 12 + qSectionLen <= query.rawPayload.size) {
-            out.write(query.rawPayload, 12, qSectionLen)
-        }
+        writeQuestionSection(out, query)
+        return out.toByteArray()
+    }
+
+    private fun writeQuestionSection(out: ByteArrayOutputStream, query: ParsedDnsQuery) {
+        // Re-encode canonically instead of copying a possibly compressed question pointer. A
+        // pointer that was valid in the query can be invalid after the response header changes.
+        writeDomainLabels(out, query.questionDomain)
+        writeU16(out, query.qType)
+        writeU16(out, query.qClass)
+    }
+
+    /**
+     * Builds a header/question-only response with TC=1 for a client that must retry over TCP.
+     * Used when a valid upstream answer cannot fit the VPN's UDP MTU without IP fragmentation.
+     */
+    fun buildTruncatedResponse(query: ParsedDnsQuery): ByteArray {
+        val out = ByteArrayOutputStream(64)
+        val flags = 0x8000 or (query.flags and 0x0100) or 0x0080 or 0x0200
+        writeU16(out, query.transactionId)
+        writeU16(out, flags)
+        writeU16(out, 1)
+        writeU16(out, 0)
+        writeU16(out, 0)
+        writeU16(out, 0)
+        writeQuestionSection(out, query)
         return out.toByteArray()
     }
 
@@ -267,6 +289,8 @@ object DnsPacketCodec {
         val rcode = flags and 0x000F
         if (rcode != 0) return 30 // Short cache for NXDOMAIN
 
+        val qdCount = ((dnsResponse[4].toInt() and 0xFF) shl 8) or (dnsResponse[5].toInt() and 0xFF)
+        if (qdCount != 1) return 60
         val anCount = ((dnsResponse[6].toInt() and 0xFF) shl 8) or (dnsResponse[7].toInt() and 0xFF)
         if (anCount <= 0) return 60
 
@@ -276,14 +300,19 @@ object DnsPacketCodec {
         val nameRead = readDomainName(dnsResponse, 0, firstAnswerOffset, dnsResponse.size) ?: return 120
         val ttlOffset = nameRead.nextOffset + 4 // skip TYPE(2) + CLASS(2)
         if (ttlOffset + 4 <= dnsResponse.size) {
-            val ttl = ByteBuffer.wrap(dnsResponse, ttlOffset, 4).int
-            return ttl.coerceIn(15, 1800)
+            val ttl = ByteBuffer.wrap(dnsResponse, ttlOffset, 4).int.toLong() and 0xFFFFFFFFL
+            return ttl.coerceIn(15L, 1800L).toInt()
         }
         return 120
     }
 
     private fun writeDomainLabels(out: ByteArrayOutputStream, domain: String) {
-        val labels = domain.trim('.').split('.')
+        val normalized = domain.trim('.')
+        if (normalized.isEmpty()) {
+            out.write(0)
+            return
+        }
+        val labels = normalized.split('.')
         for (label in labels) {
             val bytes = label.toByteArray(Charsets.US_ASCII)
             out.write(bytes.size and 0x3F)

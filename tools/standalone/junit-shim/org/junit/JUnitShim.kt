@@ -41,6 +41,21 @@ object Assert {
     fun assertNotEquals(unexpected: Any?, actual: Any?) = assertNotEquals(null, unexpected, actual)
 
     @JvmStatic
+    fun assertArrayEquals(expected: ByteArray?, actual: ByteArray?) =
+        assertArrayEquals(null, expected, actual)
+
+    @JvmStatic
+    fun assertArrayEquals(message: String?, expected: ByteArray?, actual: ByteArray?) {
+        if (expected == null || actual == null) {
+            if (expected !== actual) throw AssertionError(message ?: "expected <$expected> but was <$actual>")
+            return
+        }
+        if (!expected.contentEquals(actual)) {
+            throw AssertionError(message ?: "byte arrays differ: expected ${expected.size} bytes, got ${actual.size}")
+        }
+    }
+
+    @JvmStatic
     fun assertNull(value: Any?) = assertNull(null, value)
 
     @JvmStatic

@@ -8,6 +8,7 @@ enum class RuleCategory(val displayName: String, val badgeColorHex: Long) {
     TRACKERS("Tracking & Analytics", 0xFFF59E0B),
     MALWARE("Malware & Phishing", 0xFFEC4899),
     STRICT_TELEMETRY("Aggressive / Telemetry", 0xFF8B5CF6),
+    SAFETY("Playback Safety", 0xFF06B6D4),
     CUSTOM("User Custom", 0xFF10B981)
 }
 

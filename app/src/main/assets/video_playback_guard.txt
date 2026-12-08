@@ -1,0 +1,52 @@
+# AdShield Pro — Video Playback Guard
+# Format: Adblock DNS allow rules
+# License: AdShield Pro Open Baseline (GPLv3/MIT Compatible)
+#
+# PURPOSE
+# Protect known first-party video, API, login, and content-delivery hosts from
+# overbroad filter-list matches so enabling ad protection is less likely to break playback.
+#
+# SAFETY MODEL
+# - This asset contains ALLOW rules only; it never blocks a domain.
+# - Broad roots that also host ads (youtube.com, facebook.com, instagram.com,
+#   tiktok.com, doubleclick.net, googlesyndication.com) are intentionally NOT allowed.
+# - User custom block rules still take priority over this guard.
+# - Generic shared CDNs are intentionally excluded to avoid disabling ad blocking globally.
+
+# YouTube / Google video infrastructure
+@@||www.youtube.com^
+@@||m.youtube.com^
+@@||music.youtube.com^
+@@||youtu.be^
+@@||youtubei.googleapis.com^
+@@||youtube.googleapis.com^
+@@||youtube-nocookie.com^
+@@||googlevideo.com^
+@@||ytimg.com^
+@@||ggpht.com^
+@@||gvt1.com^
+@@||gvt2.com^
+
+# Facebook / Instagram content and API infrastructure
+@@||www.facebook.com^
+@@||m.facebook.com^
+@@||api.facebook.com^
+@@||graph.facebook.com^
+@@||connect.facebook.net^
+@@||lookaside.fbsbx.com^
+@@||fbcdn.net^
+@@||www.instagram.com^
+@@||i.instagram.com^
+@@||graph.instagram.com^
+@@||cdninstagram.com^
+
+# TikTok content, share, and API infrastructure
+@@||www.tiktok.com^
+@@||m.tiktok.com^
+@@||api.tiktok.com^
+@@||vm.tiktok.com^
+@@||vt.tiktok.com^
+@@||tiktokcdn.com^
+@@||tiktokcdn-us.com^
+@@||tiktokv.com^
+@@||musical.ly^

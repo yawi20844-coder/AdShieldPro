@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +93,8 @@ fun BrowserScreen(
     val isCurrentSiteAllowlisted = remember(currentHost, settings.browserSiteExceptions) {
         currentHost.isNotEmpty() && browserContentBlocker.isHostInExceptionSet(currentHost, settings.browserSiteExceptions)
     }
+    val latestHost = rememberUpdatedState(currentHost)
+    val latestSettings = rememberUpdatedState(settings)
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
 
@@ -257,10 +260,13 @@ fun BrowserScreen(
                             request: WebResourceRequest?
                         ): WebResourceResponse? {
                             val reqUrl = request?.url?.toString() ?: return null
+                            val pageHost = runCatching {
+                                Uri.parse(view?.url ?: latestHost.value).host
+                            }.getOrNull() ?: latestHost.value
                             val decision = browserContentBlocker.evaluateRequest(
                                 requestUrl = reqUrl,
-                                pageHost = currentHost,
-                                allowlistedSites = appSettings.browserSiteExceptions
+                                pageHost = pageHost,
+                                allowlistedSites = latestSettings.value.browserSiteExceptions
                             )
                             blockedSubresources = browserContentBlocker.getBlockedSubresourceCount()
                             return if (decision.shouldBlock) {
@@ -280,16 +286,22 @@ fun BrowserScreen(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            if (appSettings.browserCosmeticFilteringEnabled && view != null) {
+                            if (view != null) {
+                                val currentSettings = latestSettings.value
                                 val host = runCatching { Uri.parse(url).host }.getOrNull()
-                                val script = browserContentBlocker.buildCosmeticFilterScript(
-                                    pageHost = host,
-                                    allowlistedSites = appSettings.browserSiteExceptions,
-                                    customSelectors = appSettings.customCosmeticSelectors
-                                )
-                                if (script != null) {
-                                    view.evaluateJavascript(script, null)
+                                val script = if (currentSettings.browserCosmeticFilteringEnabled) {
+                                    browserContentBlocker.buildCosmeticFilterScript(
+                                        pageHost = host,
+                                        allowlistedSites = currentSettings.browserSiteExceptions,
+                                        customSelectors = currentSettings.customCosmeticSelectors
+                                    )
+                                } else {
+                                    browserContentBlocker.buildCosmeticDisableScript()
                                 }
+                                view.evaluateJavascript(
+                                    script ?: browserContentBlocker.buildCosmeticDisableScript(),
+                                    null
+                                )
                             }
                         }
                     }
@@ -305,7 +317,7 @@ fun BrowserScreen(
                             isUserGesture: Boolean,
                             resultMsg: Message?
                         ): Boolean {
-                            if (appSettings.browserPopupBlockingEnabled && !isUserGesture) {
+                            if (latestSettings.value.browserPopupBlockingEnabled && !isUserGesture) {
                                 browserContentBlocker.recordPopupBlocked()
                                 blockedPopups = browserContentBlocker.getBlockedPopupCount()
                                 return false
@@ -318,10 +330,24 @@ fun BrowserScreen(
                 }
             },
             update = { webView ->
-                webView.settings.javaScriptEnabled = appSettings.browserJavaScriptEnabled
+                val currentSettings = appSettings
+                webView.settings.javaScriptEnabled = currentSettings.browserJavaScriptEnabled
                 CookieManager.getInstance().setAcceptThirdPartyCookies(
                     webView,
-                    !appSettings.browserBlockThirdPartyCookies
+                    !currentSettings.browserBlockThirdPartyCookies
+                )
+                val cosmeticScript = if (currentSettings.browserCosmeticFilteringEnabled) {
+                    browserContentBlocker.buildCosmeticFilterScript(
+                        pageHost = currentHost,
+                        allowlistedSites = currentSettings.browserSiteExceptions,
+                        customSelectors = currentSettings.customCosmeticSelectors
+                    )
+                } else {
+                    browserContentBlocker.buildCosmeticDisableScript()
+                }
+                webView.evaluateJavascript(
+                    cosmeticScript ?: browserContentBlocker.buildCosmeticDisableScript(),
+                    null
                 )
             }
         )
@@ -451,10 +477,12 @@ fun BrowserScreen(
                         )
                         Button(
                             onClick = {
-                                if (customCssSelector.isNotBlank()) {
+                                if (BrowserContentBlocker.isSafeCosmeticSelector(customCssSelector)) {
                                     onAddCustomCosmeticSelector(customCssSelector)
                                     customCssSelector = ""
                                     webViewRef.value?.reload()
+                                } else {
+                                    onShowFeedback("Enter a simple selector without braces, semicolons, quotes, or url().")
                                 }
                             }
                         ) {

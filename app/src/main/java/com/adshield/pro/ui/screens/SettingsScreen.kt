@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ import com.adshield.pro.domain.model.AppExclusionInfo
 import com.adshield.pro.domain.model.DnsProtocol
 import com.adshield.pro.domain.model.DnsProviderPreset
 import com.adshield.pro.domain.model.DnsResolverConfig
+import com.adshield.pro.domain.model.ResolverConfigValidator
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldPrimary
 import com.adshield.pro.ui.theme.WarningAmber
@@ -96,8 +98,15 @@ fun SettingsScreen(
     var customIpv4Input by remember(settings.resolverConfig) {
         mutableStateOf(settings.resolverConfig.customPrimaryIpv4)
     }
+    var resolverError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val coroutineScope = rememberCoroutineScope()
+
+    fun validateResolver(candidate: DnsResolverConfig): Boolean {
+        val error = ResolverConfigValidator.validate(candidate)
+        resolverError = error
+        return error == null
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -143,7 +152,8 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    onUpdateResolverConfig(settings.resolverConfig.copy(protocol = protocol))
+                                    val candidate = settings.resolverConfig.copy(protocol = protocol)
+                                    if (validateResolver(candidate)) onUpdateResolverConfig(candidate)
                                 }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -151,7 +161,8 @@ fun SettingsScreen(
                             RadioButton(
                                 selected = selected,
                                 onClick = {
-                                    onUpdateResolverConfig(settings.resolverConfig.copy(protocol = protocol))
+                                    val candidate = settings.resolverConfig.copy(protocol = protocol)
+                                    if (validateResolver(candidate)) onUpdateResolverConfig(candidate)
                                 }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -188,6 +199,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    resolverError = null
                                     onUpdateResolverConfig(settings.resolverConfig.copy(preset = preset))
                                 }
                         ) {
@@ -225,38 +237,61 @@ fun SettingsScreen(
                     if (settings.resolverConfig.preset == DnsProviderPreset.CUSTOM) {
                         OutlinedTextField(
                             value = customDohInput,
-                            onValueChange = { customDohInput = it },
+                            onValueChange = {
+                                resolverError = null
+                                customDohInput = it
+                            },
                             label = { Text("Custom DoH Endpoint (https://...)") },
                             singleLine = true,
+                            isError = resolverError != null && settings.resolverConfig.protocol == DnsProtocol.DOH,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = customDotInput,
-                            onValueChange = { customDotInput = it },
+                            onValueChange = {
+                                resolverError = null
+                                customDotInput = it
+                            },
                             label = { Text("Custom DoT Hostname (Port 853)") },
                             singleLine = true,
+                            isError = resolverError != null && settings.resolverConfig.protocol == DnsProtocol.DOT,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = customIpv4Input,
-                            onValueChange = { customIpv4Input = it },
+                            onValueChange = {
+                                resolverError = null
+                                customIpv4Input = it
+                            },
                             label = { Text("Custom Primary IPv4 Address") },
                             singleLine = true,
+                            isError = resolverError != null && settings.resolverConfig.protocol != DnsProtocol.DOH,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        resolverError?.let { error ->
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                         Button(
                             onClick = {
-                                onUpdateResolverConfig(
-                                    settings.resolverConfig.copy(
-                                        customDohUrl = customDohInput,
-                                        customDotHost = customDotInput,
-                                        customPrimaryIpv4 = customIpv4Input
-                                    )
+                                val candidate = settings.resolverConfig.copy(
+                                    customDohUrl = customDohInput.trim(),
+                                    customDotHost = customDotInput.trim().trimEnd('.'),
+                                    customPrimaryIpv4 = customIpv4Input.trim()
                                 )
+                                if (validateResolver(candidate)) onUpdateResolverConfig(candidate)
                             }
                         ) {
                             Text("Save Custom Resolver")
                         }
+                        Text(
+                            text = "For DoH, the primary IPv4 server bootstraps custom DoH hostnames over protected DNS. DoT also uses this server; its hostname is used for TLS SNI and certificate verification.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Row(
@@ -316,7 +351,7 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Exclude specific banking, VoIP, or Android Auto applications if they require direct local LAN access. Also displays compatibility notes for streaming apps (YouTube, TikTok, Facebook).",
+                        text = "Exclude specific banking, VoIP, or Android Auto applications if they require direct local LAN access. Only launchable apps visible under Android package-visibility rules are listed; no all-packages permission is requested.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
