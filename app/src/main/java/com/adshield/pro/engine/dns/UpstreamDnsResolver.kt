@@ -1,5 +1,7 @@
 package com.adshield.pro.engine.dns
 
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.LruCache
 import com.adshield.pro.domain.model.DnsProtocol
 import com.adshield.pro.domain.model.DnsProviderPreset
@@ -7,6 +9,9 @@ import com.adshield.pro.domain.model.DnsResolverConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
@@ -281,14 +286,37 @@ class UpstreamDnsResolver @Inject constructor(
         // on every attempt, so anti-spoofing and large-answer support apply to failover attempts too.
         val (responseBytes, protocolUsed) = when (config.protocol) {
             DnsProtocol.DOH, DnsProtocol.DOH3, DnsProtocol.DOT -> {
-                val chain = encryptedFailoverChain(config.protocol)
-                var outcome: Pair<ByteArray, String>? = null
-                for ((index, protocol) in chain.withIndex()) {
-                    val attempt = tryEncryptedProtocol(protocol, config, wireQuery) ?: continue
-                    outcome = if (index == 0) attempt else attempt.first to "${attempt.second} (failover)"
-                    break
-                }
-                outcome ?: (DnsPacketCodec.buildServFailResponse(query) to
+                raceUpstreamCandidates(buildList<() -> Pair<ByteArray, String>?> {
+                    // 1) The configured provider, in its normal DoH -> DoT failover order.
+                    encryptedFailoverChain(config.protocol).forEachIndexed { index, protocol ->
+                        add {
+                            val attempt = tryEncryptedProtocol(protocol, config, wireQuery)
+                                ?: return@add null
+                            if (index == 0) attempt
+                            else attempt.first to "${attempt.second} (failover)"
+                        }
+                    }
+                    // 2) Other major encrypted providers. When the configured provider is
+                    //    unreachable from the network (blocked Cloudflare, captive portal,
+                    //    ISP filtering), the single-provider chain used to SERVFAIL every
+                    //    name on the device: "Server IP address not found" for ALL sites.
+                    if (config.preset != DnsProviderPreset.CUSTOM) {
+                        CROSS_PROVIDER_DOH.forEach { (label, dohUrl) ->
+                            add {
+                                val bytes = runCatching { queryDoh(wireQuery, dohUrl) }.getOrNull()
+                                    ?: return@add null
+                                bytes to "DoH ($label) (fallback)"
+                            }
+                        }
+                    }
+                    // 3) Last resort: the network's own resolvers over protected sockets —
+                    //    the same ones the device uses with protection off, so name
+                    //    resolution can never die completely while the VPN is up.
+                    add {
+                        val bytes = systemDnsFallback(wireQuery) ?: return@add null
+                        bytes to "System DNS fallback (plaintext)"
+                    }
+                }) ?: (DnsPacketCodec.buildServFailResponse(query) to
                     "SERVFAIL (${shortProtocolName(config.protocol)} unavailable)")
             }
             DnsProtocol.UDP_TCP -> {
@@ -296,7 +324,24 @@ class UpstreamDnsResolver @Inject constructor(
                 if (udpRes != null) {
                     udpRes to "UDP/53 (${config.activePrimaryIpv4})"
                 } else {
-                    DnsPacketCodec.buildServFailResponse(query) to "SERVFAIL"
+                    // Plain UDP failed: try the encrypted providers, then the network's own
+                    // resolvers, before giving up on the query.
+                    val rescued = raceUpstreamCandidates(buildList<() -> Pair<ByteArray, String>?> {
+                        if (config.preset != DnsProviderPreset.CUSTOM) {
+                            CROSS_PROVIDER_DOH.forEach { (label, dohUrl) ->
+                                add {
+                                    val bytes = runCatching { queryDoh(wireQuery, dohUrl) }.getOrNull()
+                                        ?: return@add null
+                                    bytes to "DoH ($label) (fallback)"
+                                }
+                            }
+                        }
+                        add {
+                            val bytes = systemDnsFallback(wireQuery) ?: return@add null
+                            bytes to "System DNS fallback (plaintext)"
+                        }
+                    })
+                    rescued ?: DnsPacketCodec.buildServFailResponse(query) to "SERVFAIL"
                 }
             }
         }
@@ -473,6 +518,86 @@ class UpstreamDnsResolver @Inject constructor(
         DnsProtocol.DOH3 -> "DoH3"
         DnsProtocol.DOT -> "DoT"
         DnsProtocol.UDP_TCP -> "UDP/TCP"
+    }
+
+    /**
+     * Runs every candidate upstream concurrently and returns the first usable answer.
+     * Returns null only when ALL candidates failed. A candidate that throws is treated as
+     * failed — never allowed to escape, because an exception out of [resolve] used to reach
+     * `serviceScope.launch` (SupervisorJob, no handler) and crash the whole VPN process.
+     */
+    private suspend fun raceUpstreamCandidates(
+        candidates: List<() -> Pair<ByteArray, String>?>
+    ): Pair<ByteArray, String>? {
+        if (candidates.isEmpty()) return null
+        return coroutineScope {
+            // Buffered so a finished candidate can never block on a cancelled receiver.
+            val results = Channel<Pair<ByteArray, String>?>(candidates.size)
+            val jobs = candidates.map { candidate ->
+                launch(Dispatchers.IO) {
+                    results.send(runCatching { candidate() }.getOrNull())
+                }
+            }
+            var outcome: Pair<ByteArray, String>? = null
+            var remaining = candidates.size
+            while (outcome == null && remaining > 0) {
+                val result = results.receive()
+                remaining--
+                if (result != null) outcome = result
+            }
+            jobs.forEach { it.cancel() }
+            outcome
+        }
+    }
+
+    /**
+     * The active non-VPN network's own DNS servers, queried over protected sockets.
+     * Only reached when every encrypted candidate failed: this is the same resolver the
+     * device uses with protection off, so name resolution cannot end up completely dead
+     * while the VPN is up — the failure mode behind "every website: address not found".
+     */
+    private fun systemDnsFallback(wireQuery: ByteArray): ByteArray? {
+        for (serverIp in systemDnsServerIps()) {
+            try {
+                val udpResponse = querySingleUdpServer(wireQuery, serverIp)
+                val flags = ((udpResponse[2].toInt() and 0xFF) shl 8) or (udpResponse[3].toInt() and 0xFF)
+                if ((flags and 0x0200) != 0) return querySingleTcpServer(wireQuery, serverIp)
+                return udpResponse
+            } catch (t: Throwable) {
+                // Try the next resolver in the list.
+            }
+        }
+        return null
+    }
+
+    /**
+     * IPv4/IPv6 literals of the underlying (non-VPN) network's resolvers. The VPN's own
+     * fake DNS addresses are filtered out so a fallback can never point back into the
+     * tunnel that is waiting on this very call.
+     */
+    private fun systemDnsServerIps(): List<String> {
+        return try {
+            val connectivityManager = appContext
+                .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return emptyList()
+            (connectivityManager.allNetworks ?: emptyArray<android.net.Network>())
+                .filter { network ->
+                    connectivityManager.getNetworkCapabilities(network)
+                        ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
+                }
+                .flatMap { network ->
+                    connectivityManager.getLinkProperties(network)?.dnsServers ?: emptyList()
+                }
+                .mapNotNull { address -> address.hostAddress?.substringBefore('%') }
+                .filter { ip ->
+                    ip.isNotBlank() &&
+                        ip != "10.215.173.2" &&                          // VPN fake DNS v4
+                        !ip.equals("fd00:ad5:1e1d::2", ignoreCase = true) // VPN fake DNS v6
+                }
+                .distinct()
+        } catch (t: Throwable) {
+            emptyList()
+        }
     }
 
     /**
@@ -720,5 +845,18 @@ class UpstreamDnsResolver @Inject constructor(
         private val DNS_MESSAGE_MEDIA_TYPE = "application/dns-message".toMediaType()
         /** Maximum size of a UDP datagram payload, so no legitimate answer can be cut by us. */
         private const val DATAGRAM_BUFFER_BYTES = 65535
+
+        /**
+         * Well-known encrypted providers tried IN ADDITION to the configured one when every
+         * attempt at the configured provider fails. Privacy-preserving by construction (still
+         * DoH), so a network that blocks one provider can no longer brick name resolution
+         * for the entire device — the v2.3.0 field failure where every site reported
+         * "Server IP address not found".
+         */
+        private val CROSS_PROVIDER_DOH = listOf(
+            "Google" to "https://dns.google/dns-query",
+            "Quad9" to "https://dns.quad9.net/dns-query",
+            "AdGuard" to "https://dns.adguard-dns.com/dns-query"
+        )
     }
 }

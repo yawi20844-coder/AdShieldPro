@@ -15,6 +15,7 @@ import android.net.VpnService
 import android.os.Process
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.adshield.pro.MainActivity
 import com.adshield.pro.R
@@ -305,6 +306,29 @@ class AdShieldVpnService : VpnService() {
         repository.updateVpnStatus(status = VpnStatus.ERROR, error = reason)
     }
 
+    /**
+     * Surfaces a failure inside the DNS request path. Called from the catch blocks that turn
+     * the failure into a SERVFAIL answer: serviceScope has no CoroutineExceptionHandler, so an
+     * escaped exception would kill the whole process — and an unanswered query is reported by
+     * every client as "Server IP address not found".
+     */
+    private suspend fun logDnsPathError(dnsQuery: DnsPacketCodec.ParsedDnsQuery, t: Throwable) {
+        Log.w("AdShieldVpn", "DNS path error for ${dnsQuery.questionDomain}; answering SERVFAIL: $t")
+        runCatching {
+            repository.recordDnsQueryEvent(
+                domain = dnsQuery.questionDomain,
+                queryType = dnsQuery.qTypeName,
+                isBlocked = false,
+                category = null,
+                matchedRule = null,
+                sourceList = "Resolver Error",
+                latencyMs = 0,
+                protocolUsed = "SERVFAIL (${t.javaClass.simpleName})",
+                fromCache = false
+            )
+        }
+    }
+
     private suspend fun handleUdpDnsPacket(
         udpPacket: IpPacketFraming.ParsedTransportPacket.UdpPacket,
         outputStream: FileOutputStream
@@ -354,6 +378,14 @@ class AdShieldVpnService : VpnService() {
                     }
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            // A failure in the request path must never escape: serviceScope has no exception
+            // handler, so an escaped exception kills the whole process (VPN included), and
+            // answering nothing is exactly what clients report as ERR_NAME_NOT_RESOLVED.
+            logDnsPathError(dnsQuery, t)
+            DnsPacketCodec.buildServFailResponse(dnsQuery)
         } finally {
             queryDispatcher.release(key)
         }
@@ -427,6 +459,12 @@ class AdShieldVpnService : VpnService() {
                                     }
                                 }
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            // Same contract as the UDP path: answer, never crash, never stay silent.
+                            logDnsPathError(dnsQuery, t)
+                            DnsPacketCodec.buildServFailResponse(dnsQuery)
                         } finally {
                             queryDispatcher.release(key)
                         }
