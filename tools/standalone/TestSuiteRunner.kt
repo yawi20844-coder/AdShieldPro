@@ -19,7 +19,55 @@ fun main(args: Array<String>) {
     var dumpPath: String? = null
     val classNames = args.filter { a ->
         if (a.startsWith("--dump=")) { dumpPath = a.removePrefix("--dump="); false } else true
-    }.ifEmpty { listOf("com.adshield.pro.core.CoreIntelligenceTest") }
+    }.ifEmpty {
+        listOf(
+            "com.adshield.pro.core.CoreIntelligenceTest",
+            "com.adshield.pro.core.DnsCachePolicyTest",
+            "com.adshield.pro.core.QnameCaseRestorationTest",
+            "com.adshield.pro.core.QueryDispatcherTest",
+            "com.adshield.pro.core.InFlightCoalescerTest",
+            "com.adshield.pro.core.TunnelLoopGuardTest",
+            "com.adshield.pro.core.UidAttributionCacheTest",
+            "com.adshield.pro.core.RestorePlannerTest",
+            "com.adshield.pro.core.SettingsMemoTest",
+            "com.adshield.pro.core.AppBlockTallyTest",
+            "com.adshield.pro.core.FilterRuleEngineTest",
+            "com.adshield.pro.core.CodeAuditorDowngradeRuleTest",
+            "com.adshield.pro.core.ExtendedRcodeTest",
+            "com.adshield.pro.core.DomainUtilsTest",
+            "com.adshield.pro.core.HomoglyphTest",
+            "com.adshield.pro.core.TyposquatEngineTest",
+            "com.adshield.pro.core.UrlInspectorTest",
+            "com.adshield.pro.core.DnsAnomalyDetectorTest",
+            "com.adshield.pro.core.ThreatEngineActionTest",
+            "com.adshield.pro.core.CnameAnalyzerTest",
+            "com.adshield.pro.core.AetherPlaybookTest",
+            "com.adshield.pro.core.DeterministicActionGateTest",
+            "com.adshield.pro.core.CanonicalJsonNumberTest",
+            "com.adshield.pro.core.EvidenceFreshnessTest",
+            "com.adshield.pro.core.SbomEngineTest",
+            "com.adshield.pro.core.CryptoInventoryTest",
+            "com.adshield.pro.core.ApkRiskAssessorTest",
+            "com.adshield.pro.core.BinaryXmlParserTest",
+            "com.adshield.pro.core.DetectionMetricsTest",
+            "com.adshield.pro.core.AdaptiveRuleEngineTest",
+            "com.adshield.pro.core.ListDeltaTest",
+            "com.adshield.pro.core.AppPrivacySummaryTest",
+            "com.adshield.pro.core.UpdateDriftDetectorTest",
+            "com.adshield.pro.core.UpdateFileStoreTest",
+            "com.adshield.pro.core.BypassVisibilityTest",
+            "com.adshield.pro.core.ThreatPackTest",
+            "com.adshield.pro.core.ShareGateTest",
+            "com.adshield.pro.core.RulesCiReplayTest",
+            "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
+            "com.adshield.pro.AiReelsFilterProfileTest",
+            "com.adshield.pro.SocialVideoFilterProfileTest",
+            "com.adshield.pro.VideoPlaybackGuardTest",
+            "com.adshield.pro.FilterRuleEnginePrecedenceTest",
+            "com.adshield.pro.data.repository.ConfigurationImportValidatorTest",
+            "com.adshield.pro.data.local.preferences.ConfigurationSettingsValidatorTest"
+        )
+    }
 
     var passed = 0
     val failures = ArrayList<String>()

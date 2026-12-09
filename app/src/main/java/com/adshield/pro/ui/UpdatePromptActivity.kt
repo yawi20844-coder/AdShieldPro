@@ -33,7 +33,9 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.adshield.pro.update.GitHubApkDownload
 import com.adshield.pro.update.GitHubRelease
+import com.adshield.pro.update.UpdateSecurity
 import com.adshield.pro.ui.theme.AdShieldProTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,6 +60,10 @@ class UpdatePromptActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         release = read(intent)
+        if (release == null) {
+            finish()
+            return
+        }
         render()
     }
     private fun render() {
@@ -102,6 +108,8 @@ class UpdatePromptActivity : ComponentActivity() {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 withContext(Dispatchers.Main) { startActivity(install); finish() }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 status = error.message ?: "Could not download the update. Please try again."
                 downloading = false
@@ -110,10 +118,27 @@ class UpdatePromptActivity : ComponentActivity() {
     }
     private fun read(intent: Intent?): GitHubRelease? {
         intent ?: return null
-        val tag = intent.getStringExtra(TAG) ?: return null
-        val name = intent.getStringExtra(NAME) ?: return null
+        val tag = intent.getStringExtra(TAG)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 80 } ?: return null
+        val name = intent.getStringExtra(NAME)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 120 } ?: return null
         val apk = intent.getStringExtra(APK) ?: return null
-        return GitHubRelease(tag, name, intent.getIntExtra(CODE, 0), apk, intent.getStringExtra(SHA), intent.getStringExtra(NOTES).orEmpty())
+        val digest = UpdateSecurity.normalizeSha256(intent.getStringExtra(SHA)) ?: return null
+        val version = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(tag) ?: return null
+        val major = version.groupValues[1].toIntOrNull() ?: return null
+        val minor = version.groupValues[2].toIntOrNull() ?: return null
+        val patch = version.groupValues[3].toIntOrNull() ?: return null
+        val expectedCode = major.toLong() * 10_000L + minor * 100L + patch
+        val code = intent.getIntExtra(CODE, 0)
+        if (minor > 99 || patch > 99 || expectedCode <= 0L || expectedCode > Int.MAX_VALUE.toLong() ||
+            code.toLong() != expectedCode || !UpdateSecurity.isTrustedApkUrl(apk)
+        ) return null
+        return GitHubRelease(
+            tag = tag,
+            name = name,
+            code = code,
+            apk = apk,
+            sha256 = digest,
+            notes = intent.getStringExtra(NOTES).orEmpty().take(1800)
+        )
     }
     companion object {
         const val TAG = "update_tag"

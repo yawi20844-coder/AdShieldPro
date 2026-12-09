@@ -1,0 +1,14 @@
+# EV-013 rules-CI corpus — queries that must NEVER be blocked by an ad/tracker ruleset.
+# Queries only. No user data. Kept in sync with RulesCiReplayTest (hermetic copy).
+www.google.com
+youtube.com
+www.facebook.com
+github.com
+en.wikipedia.org
+stackoverflow.com
+www.openstreetmap.org
+gcash.com
+www.gcash.com
+www.bpi.com.ph
+www.bdo.com.ph
+maya.ph

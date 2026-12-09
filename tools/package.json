@@ -1,0 +1,10 @@
+{
+  "name": "adshield-release-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Release signing helper deps for AdShield Pro (see tools/sign-apk.mjs)",
+  "type": "module",
+  "dependencies": {
+    "apk_sign_ts": "^1.0.1"
+  }
+}

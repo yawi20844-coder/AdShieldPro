@@ -54,14 +54,146 @@ object CodeAuditor {
     )
 
     /** Strips line and block comments so prose cannot satisfy or violate a rule. */
-    fun stripComments(source: String): String {
-        val noBlock = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL).replace(source, "")
-        return noBlock.lineSequence()
-            .map { line ->
-                val idx = line.indexOf("//")
-                if (idx >= 0 && (idx == 0 || line[idx - 1] != ':')) line.substring(0, idx) else line
+
+    /**
+     * True when a DoH or DoT branch reaches the plaintext UDP/TCP path.
+     *
+     * The previous rule was a proximity regex over 400 characters, which flagged any `when` that
+     * listed the three protocols — the one shape that actually *prevents* downgrades. This checks the
+     * branch structure instead:
+     *
+     *  - `DOH -> ... queryUdpOrTcp` / `DOT -> ... queryUdpOrTcp` on the same or following lines, or
+     *  - `if (... DOH ...) { ... queryUdpOrTcp ... }` and likewise for DOT.
+     *
+     * A `UDP_TCP -> queryUdpOrTcp` branch is correct and is never matched.
+     */
+    fun hasDohOrDotBranchReachingPlaintext(code: String): Boolean {
+        // A downgrade lives INSIDE a single `when` block: one branch serves DoH or DoT and also
+        // reaches the plaintext call. Checking braces properly matters - a proximity regex over the
+        // whole file both missed real fallbacks (the closing brace stopped the match) and flagged
+        // the correct protocol dispatch, which is precisely the shape that prevents downgrades.
+        for (w in whenBlockBodies(code)) {
+            if (anyEncryptedBranchReachesPlaintext(w)) return true
+        }
+        // if/else style: a DoH or DoT condition whose body calls the plaintext path.
+        return Regex(
+            "if\\s*\\([^)]*\\b(DOH|DOT)\\b[^)]*\\)[^{]{0,40}\\{[^}]{0,240}?(?:query(?:Single)?Udp|systemDnsFallback)"
+        ).containsMatchIn(code.replace(Regex("\\s+"), " "))
+    }
+
+    /** Bodies (including braces) of every `when { ... }` / `when (x) { ... }` in [code]. */
+    private fun whenBlockBodies(code: String): List<String> {
+        val out = ArrayList<String>()
+        var from = 0
+        while (true) {
+            val at = code.indexOf("when", from)
+            if (at < 0) break
+            val open = code.indexOf('{', at)
+            if (open < 0) break
+            var depth = 0
+            var i = open
+            while (i < code.length) {
+                when (code[i]) {
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) break
+                    }
+                }
+                i++
             }
-            .joinToString("\n")
+            if (depth == 0) out.add(code.substring(open, i + 1))
+            from = open + 1
+        }
+        return out
+    }
+
+    /**
+     * True when a branch introduced by a DOH or DOT head also calls the plaintext path before the
+     * next branch begins.
+     */
+    private fun anyEncryptedBranchReachesPlaintext(block: String): Boolean {
+        val flat = block.replace(Regex("\\s+"), " ")
+        val branchStarts = Regex("->").findAll(flat).map { it.range.first }.toList()
+        if (branchStarts.isEmpty()) return false
+        val encryptedHead = Regex("\\b(DOH|DOT)\\b")
+        val plaintextCall = Regex("query(?:Single)?Udp|systemDnsFallback")
+        branchStarts.forEachIndexed { index, start ->
+            val head = flat.substring(maxOf(0, start - 40), start)
+            if (!encryptedHead.containsMatchIn(head)) return@forEachIndexed
+            val end = if (index + 1 < branchStarts.size) branchStarts[index + 1] else flat.length
+            if (plaintextCall.containsMatchIn(flat.substring(start, end))) return true
+        }
+        return false
+    }
+
+    fun stripComments(source: String): String {
+        val out = StringBuilder(source.length)
+        var index = 0
+        var blockDepth = 0
+        while (index < source.length) {
+            val current = source[index]
+            val next = source.getOrNull(index + 1)
+            if (blockDepth > 0) {
+                if (current == '/' && next == '*') {
+                    blockDepth++
+                    index += 2
+                } else if (current == '*' && next == '/') {
+                    blockDepth--
+                    index += 2
+                } else {
+                    if (current == '\n') out.append(current)
+                    index++
+                }
+                continue
+            }
+            when {
+                current == '/' && next == '/' -> {
+                    index += 2
+                    while (index < source.length && source[index] != '\n') index++
+                }
+                current == '/' && next == '*' -> {
+                    blockDepth = 1
+                    index += 2
+                }
+                current == '"' && next == '"' && source.getOrNull(index + 2) == '"' -> {
+                    out.append("\"\"\"")
+                    index += 3
+                    while (index < source.length) {
+                        if (source[index] == '"' && source.getOrNull(index + 1) == '"' &&
+                            source.getOrNull(index + 2) == '"'
+                        ) {
+                            out.append("\"\"\"")
+                            index += 3
+                            break
+                        }
+                        out.append(source[index])
+                        index++
+                    }
+                }
+                current == '"' || current == '\'' -> {
+                    val quote = current
+                    out.append(quote)
+                    index++
+                    while (index < source.length) {
+                        val ch = source[index]
+                        out.append(ch)
+                        index++
+                        if (ch == '\\' && index < source.length) {
+                            out.append(source[index])
+                            index++
+                        } else if (ch == quote) {
+                            break
+                        }
+                    }
+                }
+                else -> {
+                    out.append(current)
+                    index++
+                }
+            }
+        }
+        return out.toString()
     }
 
     private fun readBounded(file: java.io.File): String? {
@@ -87,10 +219,13 @@ object CodeAuditor {
                     else {
                         val code = stripComments(resolver.second)
                         val hasServFail = code.contains("buildServFailResponse")
-                        val hasSilentDowngrade = Regex(
-                            "DOH[^;]{0,400}queryUdpOrTcp|DOT[^;]{0,400}queryUdpOrTcp",
-                            RegexOption.DOT_MATCHES_ALL
-                        ).containsMatchIn(code)
+                        // A genuine silent downgrade is a DOH/DOT *case* whose body reaches the
+                        // plaintext path. A `when (protocol)` dispatch -- `DOH -> ..., DOT -> ...,
+                        // UDP_TCP -> ...` -- mentions all three transports precisely so that it can
+                        // never mix them, and must not be flagged. Distinguish by requiring the
+                        // plaintext call to appear inside a DOH/DOT branch rather than on the
+                        // UDP_TCP branch.
+                        val hasSilentDowngrade = hasDohOrDotBranchReachingPlaintext(code)
                         val ok = hasServFail && !hasSilentDowngrade
                         ok to listOf(
                             if (hasServFail) "SERVFAIL synthesis present" else "SERVFAIL synthesis MISSING",

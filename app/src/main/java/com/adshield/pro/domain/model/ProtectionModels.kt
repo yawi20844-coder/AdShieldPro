@@ -8,6 +8,7 @@ enum class RuleCategory(val displayName: String, val badgeColorHex: Long) {
     TRACKERS("Tracking & Analytics", 0xFFF59E0B),
     MALWARE("Malware & Phishing", 0xFFEC4899),
     STRICT_TELEMETRY("Aggressive / Telemetry", 0xFF8B5CF6),
+    SAFETY("Playback Safety", 0xFF06B6D4),
     CUSTOM("User Custom", 0xFF10B981)
 }
 
@@ -64,6 +65,7 @@ enum class ProtectionMode(
 @Serializable
 enum class DnsProtocol(val label: String, val description: String) {
     DOH("DNS-over-HTTPS (DoH)", "RFC 8484 encrypted HTTPS POST queries on port 443"),
+    DOH3("DNS-over-HTTP/3 (DoH3)", "RFC 8484 over HTTP/3 (QUIC) on UDP port 443; uses HTTP/2 when the server has no HTTP/3"),
     DOT("DNS-over-TLS (DoT)", "RFC 7858 TLS-encrypted TCP stream on port 853"),
     UDP_TCP("Standard DNS (UDP/TCP)", "Protected low-latency UDP/TCP queries on port 53")
 }
@@ -129,6 +131,30 @@ enum class DnsProviderPreset(
         secondaryIpv6 = "2001:4860:4860::8844",
         dohUrl = "https://dns.google/dns-query",
         dotHostname = "dns.google"
+    ),
+    CONTROLD_ADS(
+        id = "controld_ads",
+        displayName = "Control D (Ads & Trackers)",
+        providerSummary = "Free Control D resolver that blocks malware, ads and trackers at the DNS level.",
+        privacyDisclosure = "Subject to Control D's privacy policy. Review it before relying on this resolver.",
+        primaryIpv4 = "76.76.2.2",
+        secondaryIpv4 = "76.76.10.2",
+        primaryIpv6 = "2606:1a40::2",
+        secondaryIpv6 = "2606:1a40:1::2",
+        dohUrl = "https://freedns.controld.com/p2",
+        dotHostname = "p2.freedns.controld.com"
+    ),
+    CONTROLD_UNFILTERED(
+        id = "controld_unfiltered",
+        displayName = "Control D (Unfiltered)",
+        providerSummary = "Free Control D resolver with no blocking, for plain encrypted resolution.",
+        privacyDisclosure = "Subject to Control D's privacy policy. Review it before relying on this resolver.",
+        primaryIpv4 = "76.76.2.0",
+        secondaryIpv4 = "76.76.10.0",
+        primaryIpv6 = "2606:1a40::",
+        secondaryIpv6 = "2606:1a40:1::",
+        dohUrl = "https://freedns.controld.com/p0",
+        dotHostname = "p0.freedns.controld.com"
     ),
     CUSTOM(
         id = "custom",

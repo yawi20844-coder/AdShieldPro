@@ -49,5 +49,5 @@ When a DNS query is allowed by your local filtering rules, it is resolved by you
 | Data Category | Collected Off-Device? | Shared with Third Parties? | Purpose |
 | :--- | :---: | :---: | :--- |
 | Web Browsing / DNS Queries | **No** (Processed locally; allowed queries sent to user-selected DNS resolver) | **No** | Core Local Ad & Tracker Blocking |
-| Installed App List (`QUERY_ALL_PACKAGES`) | **No** (Never leaves device) | **No** | Per-App VPN Split Tunneling Controls |
+| Launchable App Visibility (scoped `<queries>`, no `QUERY_ALL_PACKAGES`) | **No** (Never leaves device) | **No** | Per-App VPN Split Tunneling and Game Discovery |
 | Diagnostics / Crash Tracking SDKs | **None Included** | **No** | Zero third-party tracking SDKs |

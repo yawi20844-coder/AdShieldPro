@@ -1,6 +1,7 @@
 package com.adshield.pro.engine.browser
 
 import android.webkit.WebResourceResponse
+import com.adshield.pro.core.intel.DomainUtils
 import com.adshield.pro.engine.filter.FilterRuleEngine
 import java.io.ByteArrayInputStream
 import java.net.URI
@@ -59,8 +60,8 @@ class BrowserContentBlocker @Inject constructor(
             return InterceptionDecision(false, "Non-HTTP scheme")
         }
 
-        val requestHost = uri.host?.lowercase()?.removePrefix("www.") ?: return InterceptionDecision(false, "No host")
-        val normalizedPageHost = pageHost?.lowercase()?.removePrefix("www.")
+        val requestHost = normalizeHost(uri.host) ?: return InterceptionDecision(false, "No host")
+        val normalizedPageHost = normalizeHost(pageHost)
 
         // Check if current website is allowlisted by the user
         if (normalizedPageHost != null && isHostInExceptionSet(normalizedPageHost, allowlistedSites)) {
@@ -79,9 +80,7 @@ class BrowserContentBlocker @Inject constructor(
         }
 
         // Evaluate URL path heuristics for known ad/tracker scripts when third-party
-        val isThirdParty = normalizedPageHost != null &&
-            !requestHost.endsWith(normalizedPageHost) &&
-            !normalizedPageHost.endsWith(requestHost)
+        val isThirdParty = normalizedPageHost != null && !isSameSite(requestHost, normalizedPageHost)
 
         val lowerPath = (uri.rawPath ?: "").lowercase()
         if (isThirdParty && THIRD_PARTY_AD_PATH_PATTERNS.any { lowerPath.contains(it) }) {
@@ -158,50 +157,107 @@ class BrowserContentBlocker @Inject constructor(
         allowlistedSites: Set<String>,
         customSelectors: Set<String>
     ): String? {
-        val normalizedHost = pageHost?.lowercase()?.removePrefix("www.")
+        val normalizedHost = normalizeHost(pageHost)
         if (normalizedHost != null && isHostInExceptionSet(normalizedHost, allowlistedSites)) {
             return null
         }
 
         val combinedSelectors = (DEFAULT_COSMETIC_SELECTORS + customSelectors)
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.contains('<') && !it.contains('\'') && !it.contains('"') }
+            .filter { isSafeCosmeticSelector(it) }
             .distinct()
 
         val cssRuleString = combinedSelectors.joinToString(", ") +
             " { display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; pointer-events: none !important; }"
-
-        val escapedCss = cssRuleString.replace("\\", "\\\\").replace("`", "\\`")
+        val cssLiteral = javaScriptStringLiteral(cssRuleString)
 
         return """
             (function() {
-                if (window.__adshieldCosmeticApplied) return;
-                window.__adshieldCosmeticApplied = true;
                 const styleId = 'adshield-pro-cosmetic-style';
+                const cssRules = $cssLiteral;
                 function applyStyle() {
-                    if (!document.getElementById(styleId) && document.head) {
-                        const style = document.createElement('style');
+                    let style = document.getElementById(styleId);
+                    if (!style && document.head) {
+                        style = document.createElement('style');
                         style.id = styleId;
                         style.type = 'text/css';
-                        style.appendChild(document.createTextNode(`$escapedCss`));
                         document.head.appendChild(style);
                     }
+                    // Updating textContent makes live selector/settings changes effective without
+                    // reloading the page; reinjection remains idempotent.
+                    if (style) style.textContent = cssRules;
                 }
                 applyStyle();
-                document.addEventListener('DOMContentLoaded', applyStyle);
+                document.addEventListener('DOMContentLoaded', applyStyle, { once: true });
+                if (typeof MutationObserver !== 'undefined' && !window.__adshieldCosmeticObserver) {
+                    const observer = new MutationObserver(function() {
+                        if (!document.getElementById(styleId)) applyStyle();
+                    });
+                    observer.observe(document.documentElement || document, { childList: true, subtree: true });
+                    window.__adshieldCosmeticObserver = observer;
+                }
             })();
         """.trimIndent()
     }
 
+    /** Removes injected cosmetic state when the user disables the feature without reloading. */
+    fun buildCosmeticDisableScript(): String = """
+        (function() {
+            const style = document.getElementById('adshield-pro-cosmetic-style');
+            if (style) style.remove();
+            if (window.__adshieldCosmeticObserver) window.__adshieldCosmeticObserver.disconnect();
+            window.__adshieldCosmeticApplied = false;
+            window.__adshieldCosmeticObserver = null;
+        })();
+    """.trimIndent()
+
     fun isHostInExceptionSet(host: String, allowlistedSites: Set<String>): Boolean {
-        val clean = host.lowercase().removePrefix("www.")
+        val clean = normalizeHost(host) ?: return false
         return allowlistedSites.any { exc ->
-            val cleanExc = exc.lowercase().removePrefix("www.")
-            clean == cleanExc || clean.endsWith(".$cleanExc")
+            val cleanExc = normalizeHost(exc) ?: return@any false
+            clean == cleanExc || (!DomainUtils.isIpLiteral(cleanExc) && clean.endsWith(".$cleanExc"))
         }
     }
 
+    private fun isSameSite(firstHost: String, secondHost: String): Boolean {
+        if (firstHost == secondHost) return true
+        if (DomainUtils.isIpLiteral(firstHost) || DomainUtils.isIpLiteral(secondHost)) return false
+        return DomainUtils.registrableDomain(firstHost) == DomainUtils.registrableDomain(secondHost)
+    }
+
+    private fun normalizeHost(host: String?): String? {
+        var normalized = host?.trim()?.trimEnd('.')?.lowercase()?.removePrefix("www.") ?: return null
+        if (normalized.startsWith('[') && normalized.endsWith(']')) {
+            normalized = normalized.substring(1, normalized.length - 1)
+        }
+        return normalized.ifEmpty { null }
+    }
+
+    private fun javaScriptStringLiteral(value: String): String = buildString {
+        append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\u2028' -> append("\\u2028")
+                '\u2029' -> append("\\u2029")
+                else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
+            }
+        }
+        append('"')
+    }
+
     companion object {
+        fun isSafeCosmeticSelector(selector: String): Boolean {
+            val value = selector.trim()
+            return value.isNotEmpty() && value.length <= 512 &&
+                value.none { it == '<' || it == '\'' || it == '"' || it == '{' || it == '}' || it == ';' || it == '\\' || it.code < 0x20 } &&
+                !value.contains("url(", ignoreCase = true) && !value.contains("@", ignoreCase = false)
+        }
+
         private val TRACKING_QUERY_PARAMS = setOf(
             "fbclid",
             "gclid",

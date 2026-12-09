@@ -134,6 +134,12 @@ object TyposquatEngine {
         'z' to "asx"
     )
 
+    /**
+     * Shortest brand name eligible for the digit-forgery comparison. Below this, two-letter
+     * confussion distances are too easy to hit by accident and the accusation would be noise.
+     */
+    private const val MIN_DIGIT_FORGERY_BRAND_LENGTH = 4
+
     private val LURE_WORDS = setOf(
         "secure", "login", "signin", "verify", "verification", "account", "update",
         "support", "help", "service", "official", "online", "app", "auth", "wallet",
@@ -151,13 +157,18 @@ object TyposquatEngine {
         val normalized = DomainUtils.normalize(host)
         if (normalized.isEmpty() || DomainUtils.isIpLiteral(normalized)) return emptyList()
         val reg = DomainUtils.registrableDomain(normalized)
-        val unicodeHost = Homoglyph.decodeIdnLabel(normalized)
-        val regUnicode = DomainUtils.registrableDomain(Homoglyph.decodeIdnLabel(reg))
+        // DomainUtils deliberately returns the ASCII/Punycode registrable form for stable
+        // same-site comparisons. Decode that exact form here so confusable folding sees the
+        // Unicode label instead of accidentally feeding it back through IDN.toASCII().
+        val regUnicode = Homoglyph.decodeIdnLabel(reg)
         val regName = regUnicode.substringBefore('.')
         val tld = regUnicode.substringAfterLast('.')
         // Text skeleton (digits preserved) for typo distance; full skeleton for homoglyphs.
         val skeletonName = Homoglyph.skeletonText(regName)
-        val regSkeleton = Homoglyph.skeleton(regUnicode)
+        // Skeleton of the registrable NAME only. Skeletonning the whole registrable domain
+        // ("g00gle.com") yields "google.com", which can never equal a brand name - which is
+        // exactly why this value was computed and then never used.
+        val regSkeleton = Homoglyph.skeleton(regName)
         val results = ArrayList<LookalikeResult>()
 
         for (brand in PROTECTED_BRANDS) {
@@ -193,6 +204,29 @@ object TyposquatEngine {
                 continue
             }
 
+            // 3. Separator insertion: "pay-pal", "pay_pal".
+            //
+            // This runs BEFORE the generic edit-distance check on purpose. Inserting one '-'
+            // into "paypal" is also a single-character insertion, so the edit-distance branch
+            // claimed every such name first and reported it as a typo. That left HYPHENATION
+            // as a technique that no input could ever reach - a category in the UI that was
+            // documented, tested for existence elsewhere, and impossible. The specific
+            // explanation is the honest one: an inserted separator is hyphenation.
+            //
+            // A DOUBLED separator is not hyphenation. "pay--pal.com" repeats the brand's own
+            // character (the 'p'); "pay-pal.com" inserts a separator into a name that had none.
+            // The first is a forgery, the second is frequently a brand's own defensive
+            // registration. Reporting both as HYPHENATION collapsed a forgery and a
+            // plausible-looking registration into one category.
+            val hasSeparator = regName.any { it == '-' || it == '_' }
+            val dehyphenated = regName.replace("-", "").replace("_", "")
+            if (hasSeparator && (dehyphenated == brand.name || Homoglyph.skeleton(dehyphenated) == brand.name)) {
+                val doubledSeparator = Regex("[-_]{2,}").containsMatchIn(regName)
+                val technique = if (doubledSeparator) Technique.TYPO_REPETITION else Technique.HYPHENATION
+                results.add(LookalikeResult(brand, technique, reg, 0.75, reg))
+                continue
+            }
+
             // 3. Direct typo distance 1 on the registrable name (pure-ASCII brands only).
             if (skeletonName != brand.name && brand.name.all { it in 'a'..'z' }) {
                 val distance = editDistanceAtMost(skeletonName, brand.name, 1)
@@ -202,12 +236,25 @@ object TyposquatEngine {
                 }
             }
 
-            // 4. Hyphenation: pay-pal, pay_pal, pay.pal. Requires an actual separator, so a
-            // single-character substitution such as "paypa1" is never reported as hyphenation.
-            val hasSeparator = regName.any { it == '-' || it == '_' }
-            val dehyphenated = regName.replace("-", "").replace("_", "").replace(".", "")
-            if (hasSeparator && (dehyphenated == brand.name || Homoglyph.skeleton(dehyphenated) == brand.name)) {
-                results.add(LookalikeResult(brand, Technique.HYPHENATION, reg, 0.75, reg))
+            // 3b. Digit-forged brand name: "g00gle", "app1e", "micros0ft", "faceb00k".
+            //
+            // `regSkeleton` (the full confusable skeleton, digits folded) was computed above and
+            // then never read, so this whole class of forgery was invisible: the only path that
+            // folded digits before comparison was the non-ASCII homoglyph branch, and these names
+            // are pure ASCII. The skeleton is built from the registrable name only, so a lure word
+            // elsewhere in the host cannot make an unrelated domain match.
+            //
+            // Against short brands an accidental collision is possible ("1xbet" skeletons to
+            // "lxbet"), so a minimum brand length applies. Brands that legitimately contain digits
+            // ("1password") are excluded outright: their skeleton renames them, and comparing
+            // against the renamed form would accuse the brand's own customers.
+            val brandIsAlphabetic = brand.name.all { it in 'a'..'z' }
+            if (brandIsAlphabetic && brand.name.length >= MIN_DIGIT_FORGERY_BRAND_LENGTH &&
+                regSkeleton == brand.name && regName != brand.name
+            ) {
+                val digitForged = regName.any { it.isDigit() }
+                val technique = if (digitForged) Technique.HOMOGLYPH else Technique.TYPO_SUBSTITUTION
+                results.add(LookalikeResult(brand, technique, reg, 0.8, reg))
                 continue
             }
 
@@ -226,8 +273,21 @@ object TyposquatEngine {
             }
 
             // 6. Brand hidden as a subdomain of a third-party registrable name.
+            //
+            // Only an EXACT brand label used to match, so "paypa1.othershop.com" - the shape
+            // every free-hosting phishing page uses - was reported as clean, because "paypa1" is
+            // not "paypal". Typosquat, homoglyph and one-edit variants of the brand are now
+            // recognized in a subdomain position too. The label is compared on its own skeleton,
+            // never the whole host, so a lure word elsewhere cannot make an unrelated domain match.
             val subLabels = DomainUtils.subdomainLabels(normalized)
-            if (subLabels.any { it == brand.name || it.replace("-", "") == brand.name }) {
+            val squattedLabel = subLabels.any { label ->
+                val plain = label.replace("-", "").replace("_", "")
+                plain == brand.name ||
+                    Homoglyph.skeleton(plain) == brand.name ||
+                    (brand.name.all { it in 'a'..'z' } &&
+                        editDistanceAtMost(Homoglyph.skeletonText(plain), brand.name, 1) == 1)
+            }
+            if (squattedLabel) {
                 results.add(LookalikeResult(brand, Technique.SUBDOMAIN_SQUAT, normalized, 0.6, reg))
                 continue
             }

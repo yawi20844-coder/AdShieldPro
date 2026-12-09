@@ -30,12 +30,13 @@ class FilterRuleEngine @Inject constructor() {
 
     data class WildcardEntry(
         val rawPattern: String,
-        val regex: Regex,
         val ruleType: RuleType,
         val category: RuleCategory,
         val sourceName: String,
         val priority: Int
-    )
+    ) {
+        fun matches(domain: String): Boolean = matchesWildcard(rawPattern, domain)
+    }
 
     data class FilterSnapshot(
         val protectionMode: ProtectionMode = ProtectionMode.STANDARD,
@@ -97,11 +98,10 @@ class FilterRuleEngine @Inject constructor() {
                     else blockSubdomain[norm] = rule
                 }
                 RuleMatchType.WILDCARD -> {
-                    compileWildcardRegex(rule.normalizedPattern)?.let { regex ->
+                    if (isValidWildcardPattern(rule.normalizedPattern)) {
                         wildcards.add(
                             WildcardEntry(
                                 rawPattern = rule.normalizedPattern,
-                                regex = regex,
                                 ruleType = rule.ruleType,
                                 category = rule.category,
                                 sourceName = "User Custom Rule",
@@ -136,14 +136,14 @@ class FilterRuleEngine @Inject constructor() {
         allowSubdomains: Set<String> = DEFAULT_SAFE_ALLOWLIST
     ): FilterSnapshot {
         val previous = snapshotRef.get()
-        snapshotRef.set(
-            previous.copy(
+        snapshotRef.updateAndGet { current ->
+            current.copy(
                 builtInAllowSubdomains = DEFAULT_SAFE_ALLOWLIST + allowSubdomains,
                 filterListSubdomains = subdomainRules,
                 filterListExact = exactRules,
                 filterListWildcards = wildcardRules
             )
-        )
+        }
         return previous
     }
 
@@ -189,11 +189,16 @@ class FilterRuleEngine @Inject constructor() {
             }
         }
 
-        // 3. User Custom Wildcards (Allow first, then Block by priority)
+        // 3. User Custom Wildcards. Allows always win, even if a restored/imported rule
+        // carries an anomalous priority; blocks are then considered in priority order.
         for (wc in snap.customWildcards) {
-            if (wc.regex.matches(domain)) {
-                val blocked = wc.ruleType == RuleType.BLOCK
-                return buildResult(domain, blocked, wc.rawPattern, wc.category, RuleMatchType.WILDCARD, wc.sourceName, wc.priority, startNs)
+            if (wc.ruleType == RuleType.ALLOW && wc.matches(domain)) {
+                return buildResult(domain, false, wc.rawPattern, wc.category, RuleMatchType.WILDCARD, wc.sourceName, wc.priority, startNs)
+            }
+        }
+        for (wc in snap.customWildcards) {
+            if (wc.ruleType == RuleType.BLOCK && wc.matches(domain)) {
+                return buildResult(domain, true, wc.rawPattern, wc.category, RuleMatchType.WILDCARD, wc.sourceName, wc.priority, startNs)
             }
         }
 
@@ -235,7 +240,7 @@ class FilterRuleEngine @Inject constructor() {
 
         // 9. Filter List Wildcard Rules
         for (wc in snap.filterListWildcards) {
-            if (activeCategories.contains(wc.category) && wc.regex.matches(domain)) {
+            if (activeCategories.contains(wc.category) && wc.matches(domain)) {
                 return buildResult(domain, true, wc.rawPattern, wc.category, RuleMatchType.WILDCARD, wc.sourceName, wc.priority, startNs)
             }
         }
@@ -280,8 +285,9 @@ class FilterRuleEngine @Inject constructor() {
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalArgumentException("Rule pattern cannot be empty."))
         }
-        if (trimmed.length > 253) {
-            return Result.failure(IllegalArgumentException("Domain pattern exceeds maximum length of 253 characters."))
+        // Raw input may include @@, ||, ^ and |...| wrappers; the normalized domain is checked against 253 below.
+        if (trimmed.length > 300) {
+            return Result.failure(IllegalArgumentException("Rule exceeds maximum length of 300 characters."))
         }
         if (trimmed.any { it.isWhitespace() || it in setOf('<', '>', '"', '\'', ';', '(', ')', '{', '}') }) {
             return Result.failure(IllegalArgumentException("Rule contains illegal or unsafe characters."))
@@ -295,6 +301,14 @@ class FilterRuleEngine @Inject constructor() {
         if (working.startsWith("@@")) {
             detectedRuleType = explicitType ?: RuleType.ALLOW
             working = working.removePrefix("@@")
+        }
+
+        // Detect exact-match |domain| syntax (written by rule export so EXACT rules survive a round trip)
+        if (working.length >= 3 && working.startsWith("|") && !working.startsWith("||") && working.endsWith("|")) {
+            working = working.substring(1, working.length - 1)
+            if (detectedMatchType == null) {
+                detectedMatchType = RuleMatchType.EXACT
+            }
         }
 
         // Detect Adblock ||domain^ syntax
@@ -336,7 +350,7 @@ class FilterRuleEngine @Inject constructor() {
             if (!isValidDomainStructure(cleaned, allowSingleLabel = true)) {
                 return Result.failure(IllegalArgumentException("Malformed wildcard domain pattern: '$trimmed'"))
             }
-            if (compileWildcardRegex(working) == null) {
+            if (!isValidWildcardPattern(working)) {
                 return Result.failure(IllegalArgumentException("Unable to compile wildcard pattern: '$trimmed'"))
             }
         } else {
@@ -355,7 +369,7 @@ class FilterRuleEngine @Inject constructor() {
                 category = RuleCategory.CUSTOM,
                 priority = priority,
                 isEnabled = true,
-                comment = comment.trim()
+                comment = comment.trim().take(2_000)
             )
         )
     }
@@ -389,13 +403,20 @@ class FilterRuleEngine @Inject constructor() {
         val subdomainMap = HashMap<String, FilterListEntry>()
         val exactMap = HashMap<String, FilterListEntry>()
         val wildcardList = ArrayList<WildcardEntry>()
+        val wildcardSet = HashSet<String>()
         val allowSet = HashSet<String>()
         var duplicates = 0
         var activeCategory = defaultCategory
 
-        content.lineSequence().forEach { rawLine ->
+        for (rawLine in content.lineSequence()) {
             val line = rawLine.trim()
-            if (line.isEmpty()) return@forEach
+            if (subdomainMap.size + exactMap.size + wildcardList.size + allowSet.size > MAX_RULES_PER_LIST) {
+                return Result.failure(IllegalArgumentException("Filter list exceeds the $MAX_RULES_PER_LIST-rule safety limit."))
+            }
+            if (wildcardList.size > MAX_WILDCARD_RULES_PER_LIST) {
+                return Result.failure(IllegalArgumentException("Filter list exceeds the $MAX_WILDCARD_RULES_PER_LIST-wildcard safety limit."))
+            }
+            if (line.isEmpty()) continue
 
             // Check category directive comment in our bundled list
             if (line.startsWith("#") || line.startsWith("!")) {
@@ -405,16 +426,16 @@ class FilterRuleEngine @Inject constructor() {
                     line.contains("[CATEGORY:STRICT_TELEMETRY]", ignoreCase = true) -> activeCategory = RuleCategory.STRICT_TELEMETRY
                     line.contains("[CATEGORY:ADS]", ignoreCase = true) -> activeCategory = RuleCategory.ADS
                 }
-                return@forEach
+                continue
             }
 
             // Strip inline comments
             val withoutComment = line.substringBefore(" #").substringBefore("\t#").trim()
-            if (withoutComment.isEmpty()) return@forEach
+            if (withoutComment.isEmpty()) continue
 
             // Ignore cosmetic HTML rules (e.g., example.com##.ad) in DNS filter parser
             if (withoutComment.contains("##") || withoutComment.contains("#@#") || withoutComment.contains("#?#")) {
-                return@forEach
+                continue
             }
 
             // Case 1: Hosts file format (0.0.0.0 domain.com or 127.0.0.1 domain.com)
@@ -435,7 +456,7 @@ class FilterRuleEngine @Inject constructor() {
                         if (prev != null) duplicates++
                     }
                 }
-                return@forEach
+                continue
             }
 
             // Case 2: Exception rule @@||domain.com^
@@ -446,7 +467,7 @@ class FilterRuleEngine @Inject constructor() {
                 if (isValidDomainStructure(clean, false)) {
                     if (!allowSet.add(clean)) duplicates++
                 }
-                return@forEach
+                continue
             }
 
             // Case 3: Adblock ||domain.com^
@@ -455,10 +476,12 @@ class FilterRuleEngine @Inject constructor() {
                     withoutComment.removePrefix("||").substringBefore('^').substringBefore('$')
                 )
                 if (clean.contains('*')) {
-                    compileWildcardRegex(clean)?.let { regex ->
-                        wildcardList.add(
-                            WildcardEntry(clean, regex, RuleType.BLOCK, activeCategory, sourceName, 50)
-                        )
+                    if (isValidWildcardPattern(clean)) {
+                        if (wildcardSet.add(clean)) {
+                            wildcardList.add(WildcardEntry(clean, RuleType.BLOCK, activeCategory, sourceName, 50))
+                        } else {
+                            duplicates++
+                        }
                     }
                 } else if (isValidDomainStructure(clean, false)) {
                     val prev = subdomainMap.putIfAbsent(
@@ -467,16 +490,18 @@ class FilterRuleEngine @Inject constructor() {
                     )
                     if (prev != null) duplicates++
                 }
-                return@forEach
+                continue
             }
 
             // Case 4: Wildcard or plain domain
             val clean = normalizeDomain(withoutComment.substringBefore('^').substringBefore('$'))
             if (clean.contains('*')) {
-                compileWildcardRegex(clean)?.let { regex ->
-                    wildcardList.add(
-                        WildcardEntry(clean, regex, RuleType.BLOCK, activeCategory, sourceName, 50)
-                    )
+                if (isValidWildcardPattern(clean)) {
+                    if (wildcardSet.add(clean)) {
+                        wildcardList.add(WildcardEntry(clean, RuleType.BLOCK, activeCategory, sourceName, 50))
+                    } else {
+                        duplicates++
+                    }
                 }
             } else if (isValidDomainStructure(clean, false)) {
                 val prev = subdomainMap.putIfAbsent(
@@ -487,6 +512,12 @@ class FilterRuleEngine @Inject constructor() {
             }
         }
 
+        if (subdomainMap.size + exactMap.size + wildcardList.size + allowSet.size > MAX_RULES_PER_LIST) {
+            return Result.failure(IllegalArgumentException("Filter list exceeds the $MAX_RULES_PER_LIST-rule safety limit."))
+        }
+        if (wildcardList.size > MAX_WILDCARD_RULES_PER_LIST) {
+            return Result.failure(IllegalArgumentException("Filter list exceeds the $MAX_WILDCARD_RULES_PER_LIST-wildcard safety limit."))
+        }
         val totalValid = subdomainMap.size + exactMap.size + wildcardList.size + allowSet.size
         return Result.success(
             ParsedFilterBatch(
@@ -601,6 +632,8 @@ class FilterRuleEngine @Inject constructor() {
 
     companion object {
         private val WHITESPACE_REGEX = Regex("\\s+")
+        private const val MAX_RULES_PER_LIST = 300_000
+        private const val MAX_WILDCARD_RULES_PER_LIST = 1_000
         private val IPV4_LITERAL_REGEX = Regex("^(\\d{1,3}\\.){3}\\d{1,3}$")
         private val DOMAIN_LABEL_REGEX = Regex("^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
 
@@ -659,21 +692,42 @@ class FilterRuleEngine @Inject constructor() {
             }
         }
 
-        fun compileWildcardRegex(wildcardPattern: String): Regex? {
-            return runCatching {
-                val sb = StringBuilder("^")
-                for (ch in wildcardPattern.lowercase()) {
-                    when (ch) {
-                        '*' -> sb.append("[a-z0-9._-]*")
-                        '.' -> sb.append("\\.")
-                        '-', '_' -> sb.append(ch)
-                        in 'a'..'z', in '0'..'9' -> sb.append(ch)
-                        else -> return null
-                    }
-                }
-                sb.append("$")
-                Regex(sb.toString())
-            }.getOrNull()
+        fun isValidWildcardPattern(wildcardPattern: String): Boolean {
+            val pattern = wildcardPattern.lowercase()
+            if (pattern.isEmpty() || pattern.length > 253 || pattern.all { it == '*' || it == '.' }) {
+                return false
+            }
+            if (pattern.any { it !in "abcdefghijklmnopqrstuvwxyz0123456789._-*" }) return false
+            return isValidDomainStructure(pattern.replace('*', 'a'), allowSingleLabel = true)
+        }
+
+        /**
+         * Bounded glob matching for the restricted DNS wildcard syntax. Using a backtracking
+         * Regex here would let a crafted rule such as `*a*a*a*a*b` consume excessive CPU on the
+         * packet path; literal-segment search avoids exponential backtracking.
+         */
+        fun matchesWildcard(wildcardPattern: String, domain: String): Boolean {
+            val pattern = wildcardPattern.lowercase()
+            val value = domain.lowercase()
+            if (pattern.indexOf('*') < 0) return pattern == value
+            val parts = pattern.split('*')
+            var position = 0
+            val first = parts.first()
+            if (first.isNotEmpty()) {
+                if (!value.startsWith(first)) return false
+                position = first.length
+            }
+            for (index in 1 until parts.lastIndex) {
+                val literal = parts[index]
+                if (literal.isEmpty()) continue
+                val found = value.indexOf(literal, position)
+                if (found < 0) return false
+                position = found + literal.length
+            }
+            val last = parts.last()
+            if (last.isEmpty()) return true
+            val lastStart = value.length - last.length
+            return lastStart >= position && value.endsWith(last)
         }
     }
 }

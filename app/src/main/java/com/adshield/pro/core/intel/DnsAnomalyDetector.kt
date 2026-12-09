@@ -1,5 +1,7 @@
 package com.adshield.pro.core.intel
 
+import com.adshield.pro.core.util.NumFormat.fixed
+
 import com.adshield.pro.core.evidence.EvidenceKind
 import com.adshield.pro.core.evidence.EvidencePolarity
 import com.adshield.pro.core.evidence.EvidenceRecord
@@ -32,8 +34,12 @@ object DnsAnomalyDetector {
         val qType: String = "A",
         val rcode: Int? = null,
         val answerAddresses: List<String> = emptyList(),
-        /** CIDR-ish free-form names of CDN/known infrastructure, matched by suffix. */
-        val appPackage: String? = null
+        /** Optional app attribution for local correlation; never sent off-device. */
+        val appPackage: String? = null,
+        /** Optional stable client identifier used by D6 when attribution is available. */
+        val clientId: String? = null,
+        /** Domain age in days when supplied by a threat-intel source; null means unknown. */
+        val domainAgeDays: Double? = null
     )
 
     data class DetectorConfig(
@@ -43,7 +49,10 @@ object DnsAnomalyDetector {
         val longLabelThreshold: Int = 37,
         val tunnelingRatePerMinute: Double = 20.0,
         val nxdomainThreshold: Double = 0.6,
-        val volumeSpikeFactor: Double = 4.0
+        val volumeSpikeFactor: Double = 4.0,
+        val youngDomainBurstMinimumQueries: Int = 20,
+        val youngDomainBurstWindowMs: Long = 60_000L,
+        val youngDomainMaximumAgeDays: Double = 30.0
     )
 
     data class AnomalyReport(
@@ -82,10 +91,25 @@ object DnsAnomalyDetector {
         if (events.isEmpty()) return emptyList()
         val reports = ArrayList<AnomalyReport>()
 
-        fun isInfrastructure(host: String): Boolean =
-            cdnSuffixes.any { host.endsWith(it) }
+        // Suffix matching must respect a LABEL BOUNDARY. A bare endsWith() means the attacker
+        // chooses whether their domain is analysed: "evilcloudfront.net" and "notcloudflare.com"
+        // are ordinary registrations that merely END with a CDN's registrable name, and each one
+        // silenced every detector for itself. Measured before this fix: a perfect 60-second
+        // beacon to "evilcloudfront.net" produced zero anomaly reports.
+        //
+        // A host is infrastructure when it IS the CDN's registrable domain or a true subdomain
+        // of it ("x.cloudfront.net"), never when it happens to end with those characters.
+        fun isInfrastructure(host: String): Boolean {
+            val h = DomainUtils.normalize(host)
+            if (h.isEmpty()) return false
+            return cdnSuffixes.any { suffix ->
+                val s = DomainUtils.normalize(suffix)
+                s.isNotEmpty() && (h == s || h.endsWith(".$s"))
+            }
+        }
 
         val bySite: Map<String, List<DnsEvent>> = events.groupBy { DomainUtils.registrableDomain(it.host) }
+        val byHost: Map<String, List<DnsEvent>> = events.groupBy { it.host }
 
         for ((site, siteEvents) in bySite) {
             if (site.isEmpty() || DomainUtils.isIpLiteral(site) || isInfrastructure(site)) continue
@@ -113,7 +137,7 @@ object DnsAnomalyDetector {
                                             EvidenceSource.DNS_OBSERVATION,
                                             "Regular-interval queries (beaconing pattern)",
                                             "$host was queried ${hostEvents.size} times with mean interval " +
-                                                "${mean.toLong()} ms and jitter ${"%.1f".format(jitter * 100)}% " +
+                                                "${mean.toLong()} ms and jitter ${fixed(jitter * 100, 1)}% " +
                                                 "(threshold ${(config.jitterThreshold * 100).toInt()}%). " +
                                                 "Periodic check-ins are used by both legitimate telemetry and malware C2; " +
                                                 "this is a lead, not proof of compromise.",
@@ -126,7 +150,7 @@ object DnsAnomalyDetector {
                                     metrics = mapOf(
                                         "samples" to hostEvents.size.toString(),
                                         "meanIntervalMs" to mean.toLong().toString(),
-                                        "jitterPct" to "%.1f".format(jitter * 100)
+                                        "jitterPct" to fixed(jitter * 100, 1)
                                     )
                                 )
                             )
@@ -145,11 +169,28 @@ object DnsAnomalyDetector {
                 .coerceAtLeast(1.0)
             val rate = siteEvents.size / windowMinutes
             if (longLabels >= 3 || (entropyHosts.size >= 3 && txtRate > 0) || rate >= config.tunnelingRatePerMinute) {
+                // Each reason must restate a condition that actually holds. The old code listed
+                // "high-entropy subdomains" whenever ANY existed - even when the report fired for
+                // a different reason - and listed TXT traffic whenever a single TXT query was seen,
+                // even though the TXT condition also requires three distinct high-entropy names.
+                // The user reads these lines as the evidence for the verdict; a list that includes
+                // a condition the data does not satisfy is a fabricated finding.
                 val reasons = ArrayList<String>()
                 if (longLabels >= 3) reasons.add("$longLabels queries with labels ≥ ${config.longLabelThreshold} chars")
-                if (entropyHosts.isNotEmpty()) reasons.add("high-entropy subdomains (e.g. '${entropyHosts.first()}')")
-                if (txtRate > 0) reasons.add("$txtRate TXT/NULL/CNAME queries")
-                if (rate >= config.tunnelingRatePerMinute) reasons.add("rate ${"%.1f".format(rate)} queries/min to one site")
+                val entropyAndTxt = entropyHosts.size >= 3 && txtRate > 0
+                if (entropyHosts.isNotEmpty()) {
+                    reasons.add(
+                        "high-entropy subdomains (e.g. '${entropyHosts.first()}')" +
+                            (if (entropyAndTxt) "" else " [corroborating signal, below the 3-name threshold]")
+                    )
+                }
+                if (txtRate > 0) {
+                    reasons.add(
+                        "$txtRate TXT/NULL/CNAME queries" +
+                            (if (entropyAndTxt) "" else " [observed, not itself a trigger at this entropy]")
+                    )
+                }
+                if (rate >= config.tunnelingRatePerMinute) reasons.add("rate ${fixed(rate, 1)} queries/min to one site")
                 reports.add(
                     AnomalyReport(
                         detector = "D2-TUNNELING-INDICATORS",
@@ -170,8 +211,8 @@ object DnsAnomalyDetector {
                         ),
                         metrics = mapOf(
                             "queries" to siteEvents.size.toString(),
-                            "ratePerMinute" to "%.1f".format(rate),
-                            "maxEntropy" to "%.2f".format(entropyHosts.maxOfOrNull { shannonEntropy(it) } ?: 0.0)
+                            "ratePerMinute" to fixed(rate, 1),
+                            "maxEntropy" to fixed(entropyHosts.maxOfOrNull { shannonEntropy(it) } ?: 0.0, 1)
                         )
                     )
                 )
@@ -201,7 +242,7 @@ object DnsAnomalyDetector {
                                     subject = site
                                 )
                             ),
-                            metrics = mapOf("nxdomainRatio" to "%.2f".format(ratio))
+                            metrics = mapOf("nxdomainRatio" to fixed(ratio, 1))
                         )
                     )
                 }
@@ -239,6 +280,69 @@ object DnsAnomalyDetector {
             }
         }
 
+            // D6 Burst to a young domain. Domain age must be supplied by a threat-intel
+            // source; without it the detector refuses to call a domain "young".
+            for ((host, hostEvents) in byHost) {
+                val youngestAgeDays = hostEvents.mapNotNull { it.domainAgeDays }
+                    .filter { it.isFinite() && it >= 0.0 }
+                    .minOrNull() ?: continue
+                if (youngestAgeDays > config.youngDomainMaximumAgeDays) continue
+
+                val sorted = hostEvents.sortedBy { it.timestampMs }
+                val windowMs = config.youngDomainBurstWindowMs.coerceAtLeast(1L)
+                var left = 0
+                var bestCount = 0
+                var bestLeft = 0
+                var bestRight = -1
+                for (right in sorted.indices) {
+                    while (sorted[right].timestampMs - sorted[left].timestampMs > windowMs) left++
+                    val count = right - left + 1
+                    if (count > bestCount) {
+                        bestCount = count
+                        bestLeft = left
+                        bestRight = right
+                    }
+                }
+                val minimumQueries = config.youngDomainBurstMinimumQueries.coerceAtLeast(1)
+                if (bestCount < minimumQueries) continue
+
+                val burstEvents = sorted.subList(bestLeft, bestRight + 1)
+                val clientCount = burstEvents.mapNotNull { it.clientId?.takeIf(String::isNotBlank) }
+                    .distinct().size
+                val clientDetail = if (clientCount > 0) {
+                    "$clientCount distinct client identifier(s)"
+                } else {
+                    "client attribution unavailable"
+                }
+                reports.add(
+                    AnomalyReport(
+                        detector = "D6-YOUNG-DOMAIN-BURST",
+                        subject = host,
+                        evidence = listOf(
+                            EvidenceRecord(
+                                EvidenceKind.DERIVED,
+                                EvidenceSource.DNS_OBSERVATION,
+                                "Burst of queries to a young domain",
+                                "$bestCount queries to '$host' arrived within ${windowMs} ms; " +
+                                    "reported domain age is ${"%.1f".format(youngestAgeDays)} day(s), with " +
+                                    "$clientDetail. New domains are also registered for legitimate launches, " +
+                                    "so this is a lead that requires corroboration.",
+                                EvidencePolarity.SUPPORTS,
+                                weight = 0.45,
+                                observedAtMs = nowMs,
+                                subject = host
+                            )
+                        ),
+                        metrics = mapOf(
+                            "queries" to bestCount.toString(),
+                            "clients" to clientCount.toString(),
+                            "domainAgeDays" to "%.1f".format(youngestAgeDays),
+                            "windowMs" to windowMs.toString()
+                        )
+                    )
+                )
+            }
+
         // D4 Volume spike vs baseline is computed by the caller with a rolling window.
         return reports
     }
@@ -266,7 +370,7 @@ object DnsAnomalyDetector {
                     EvidenceSource.HISTORICAL_PATTERN,
                     "Query volume spike",
                     "'$site' produced $currentWindowCount queries this window vs a baseline of " +
-                        "${"%.1f".format(baselinePerWindow)} (${"%.1f".format(ratio)}×). " +
+                        "${fixed(baselinePerWindow, 1)} (${fixed(ratio, 1)}×). " +
                         "Spikes can be updates, retries after an outage, or abuse.",
                     EvidencePolarity.SUPPORTS,
                     weight = 0.4,
@@ -274,7 +378,7 @@ object DnsAnomalyDetector {
                     subject = site
                 )
             ),
-            metrics = mapOf("ratio" to "%.2f".format(ratio))
+            metrics = mapOf("ratio" to fixed(ratio, 1))
         )
     }
 

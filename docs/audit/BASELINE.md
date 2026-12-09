@@ -72,8 +72,9 @@ bundled advisory snapshot at the versions declared.
 ## 5. Android compatibility (baseline)
 
 `minSdk 29` (Android 10) → `targetSdk 36`. Foreground service type `specialUse` declared.
-`QUERY_ALL_PACKAGES` declared (Play policy risk; justified by per-app exclusion UI but should be
-reviewed). `REQUEST_INSTALL_PACKAGES` declared for the update flow. No `usesCleartextTraffic`.
+At baseline, `QUERY_ALL_PACKAGES` was declared (Play policy risk). The hardening pass removed it
+and added launcher-scoped `<queries>` visibility for per-app exclusions and game discovery.
+`REQUEST_INSTALL_PACKAGES` remains for the verified update flow. Cleartext traffic is disabled.
 Backup disabled. VPN `SUPPORTS_ALWAYS_ON` metadata present.
 
 ## 6. Performance characteristics (static assessment only — **not measured**)

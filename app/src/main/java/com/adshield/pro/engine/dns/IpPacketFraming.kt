@@ -1,6 +1,7 @@
 package com.adshield.pro.engine.dns
 
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * IPv4 and IPv6 packet parser and response builder for the Android VpnService TUN interface.
@@ -68,12 +69,13 @@ object IpPacketFraming {
         if (ihl < 5 || length < ipHeaderLen) return null
 
         val totalLen = ((raw[2].toInt() and 0xFF) shl 8) or (raw[3].toInt() and 0xFF)
-        val effectiveLen = minOf(length, totalLen)
-        if (effectiveLen < ipHeaderLen) return null
+        if (totalLen < ipHeaderLen || totalLen > length) return null
+        val effectiveLen = totalLen
 
-        // Check IPv4 fragmentation: ignore non-first fragments
+        // This DNS-only tunnel does not reassemble IP fragments. Reject both non-first
+        // fragments and first fragments with MF=1 instead of parsing partial transport data.
         val flagsAndFragOffset = ((raw[6].toInt() and 0xFF) shl 8) or (raw[7].toInt() and 0xFF)
-        if ((flagsAndFragOffset and 0x1FFF) != 0) return null
+        if ((flagsAndFragOffset and 0x3FFF) != 0) return null
 
         val protocol = raw[9].toInt() and 0xFF
         val srcIp = raw.copyOfRange(12, 16)
@@ -93,8 +95,9 @@ object IpPacketFraming {
     private fun parseIpv6Packet(raw: ByteArray, length: Int): ParsedTransportPacket? {
         if (length < 40) return null
         val payloadLen = ((raw[4].toInt() and 0xFF) shl 8) or (raw[5].toInt() and 0xFF)
-        val effectiveLen = minOf(length, 40 + payloadLen)
-        if (effectiveLen < 40) return null
+        // Jumbograms are not emitted by this DNS-only tunnel and require separate parsing.
+        if (payloadLen == 0 || 40 + payloadLen > length) return null
+        val effectiveLen = 40 + payloadLen
 
         var nextHeader = raw[6].toInt() and 0xFF
         val srcIp = raw.copyOfRange(8, 24)
@@ -108,7 +111,15 @@ object IpPacketFraming {
             if (offset + 8 > effectiveLen) return null
             val hdrNext = raw[offset].toInt() and 0xFF
             val extLen = if (nextHeader == 44) {
-                8 // Fragment header is fixed 8 bytes
+                // Fragment header: reject non-atomic fragments because this layer does not
+                // reassemble them. Offset bits are 0xFFF8; the More Fragments bit is 0x0001.
+                val fragmentField = ((raw[offset + 2].toInt() and 0xFF) shl 8) or
+                    (raw[offset + 3].toInt() and 0xFF)
+                if (fragmentField != 0) return null
+                8
+            } else if (nextHeader == 51) {
+                // Authentication Header length is in 32-bit words, minus two (RFC 4302).
+                ((raw[offset + 1].toInt() and 0xFF) + 2) * 4
             } else {
                 ((raw[offset + 1].toInt() and 0xFF) + 1) * 8
             }
@@ -146,8 +157,8 @@ object IpPacketFraming {
                     (raw[transportOffset + 3].toInt() and 0xFF)
                 val udpLen = ((raw[transportOffset + 4].toInt() and 0xFF) shl 8) or
                     (raw[transportOffset + 5].toInt() and 0xFF)
-                if (udpLen < 8) return null
-                val payloadEnd = minOf(limit, transportOffset + udpLen)
+                if (udpLen < 8 || transportOffset + udpLen > limit) return null
+                val payloadEnd = transportOffset + udpLen
                 val payloadStart = transportOffset + 8
                 if (payloadStart > payloadEnd) return null
                 ParsedTransportPacket.UdpPacket(
@@ -199,6 +210,8 @@ object IpPacketFraming {
         dnsResponsePayload: ByteArray
     ): ByteArray {
         val udpLen = 8 + dnsResponsePayload.size
+        require(udpLen in 8..65535) { "UDP payload exceeds DNS transport limits" }
+        require((if (request.ipVersion == 4) 20 else 40) + udpLen <= 65535) { "UDP response exceeds IP packet limits" }
         val udpSegment = ByteArray(udpLen)
         // Swap source and destination ports
         writeU16(udpSegment, 0, request.destinationPort)
@@ -236,6 +249,10 @@ object IpPacketFraming {
         tcpPayload: ByteArray = ByteArray(0)
     ): ByteArray {
         val tcpHeaderLen = 20
+        require(tcpPayload.size <= 65535 - tcpHeaderLen) { "TCP segment payload exceeds transport limits" }
+        require((if (request.ipVersion == 4) 20 else 40) + tcpHeaderLen + tcpPayload.size <= 65535) {
+            "TCP response exceeds IP packet limits"
+        }
         val tcpSegment = ByteArray(tcpHeaderLen + tcpPayload.size)
         writeU16(tcpSegment, 0, request.destinationPort)
         writeU16(tcpSegment, 2, request.sourcePort)
@@ -281,7 +298,7 @@ object IpPacketFraming {
             packet[0] = 0x45.toByte() // Version 4, IHL 5 (20 bytes)
             packet[1] = 0x00.toByte() // DSCP/ECN
             writeU16(packet, 2, totalLen)
-            writeU16(packet, 4, 0x1337) // Identification
+            writeU16(packet, 4, IPV4_IDENTIFICATION.getAndIncrement() and 0xFFFF)
             writeU16(packet, 6, 0x4000) // Flags: Don't Fragment
             packet[8] = 64.toByte() // TTL
             packet[9] = protocol.toByte()
@@ -358,7 +375,8 @@ object IpPacketFraming {
         return computeOnesComplementChecksum(buf, 0, buf.size)
     }
 
-    private val IPV6_EXTENSION_HEADERS = setOf(0, 43, 44, 60)
+    private val IPV6_EXTENSION_HEADERS = setOf(0, 43, 44, 51, 60)
+    private val IPV4_IDENTIFICATION = AtomicInteger(0x1337)
 
     private fun writeU16(arr: ByteArray, offset: Int, value: Int) {
         arr[offset] = ((value ushr 8) and 0xFF).toByte()

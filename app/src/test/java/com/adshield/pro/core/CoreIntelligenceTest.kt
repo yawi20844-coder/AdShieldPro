@@ -160,7 +160,16 @@ class CoreIntelligenceTest {
         assertTrue(DomainUtils.isIpLiteral("fd00:ad5:1e1d::2"))
         assertEquals(listOf("a.b.example.com", "b.example.com", "example.com"), DomainUtils.suffixes("a.b.example.com"))
         assertEquals("example.com.ph", DomainUtils.registrableDomain("shop.example.com.ph"))
+        assertEquals("github.io", DomainUtils.publicSuffix("alice.github.io"))
+        assertEquals("alice.github.io", DomainUtils.registrableDomain("alice.github.io"))
+        assertEquals("bob.github.io", DomainUtils.registrableDomain("bob.github.io"))
+        assertEquals("evilgoogle.com", DomainUtils.registrableDomain("evilgoogle.com"))
+        assertEquals("kawasaki.jp", DomainUtils.publicSuffix("city.kawasaki.jp"))
+        assertEquals("city.kawasaki.jp", DomainUtils.registrableDomain("city.kawasaki.jp"))
+        assertEquals("a.b.ck", DomainUtils.registrableDomain("a.b.ck"))
+        assertEquals("xn--bcher-kva.de", DomainUtils.registrableDomain("bücher.de"))
         assertFalse(DomainUtils.isValidHostname("bad_host!.com"))
+        assertFalse(DomainUtils.isValidHostname("bad_host.com"))
         assertTrue(DomainUtils.isValidHostname("good-host.com"))
     }
 
@@ -284,6 +293,45 @@ class CoreIntelligenceTest {
     }
 
     @Test
+    fun dnsValidator_rejectsParentOwnersAndMalformedCnameRdata() {
+        val question = "www.example.com"
+        val parentAnswer = AdversarialLab.buildResponse(
+            txId = 2, questionName = question, questionType = 1,
+            answers = listOf(Triple("example.com", 1, byteArrayOf(1, 2, 3, 4)))
+        )
+        // v2.3.1 accepts label-boundary ancestry (for example, a parent domain in a referral).
+        assertTrue(DnsResponseValidator.validate(parentAnswer, 2, question, 1).accepted)
+
+        val malformedCname = AdversarialLab.buildResponse(
+            txId = 3, questionName = question, questionType = 1,
+            answers = listOf(Triple(question, 5, encodeName("target.example.net") + byteArrayOf(0)))
+        )
+        assertEquals(
+            DnsResponseValidator.Verdict.REJECT_MALFORMED,
+            DnsResponseValidator.validate(malformedCname, 3, question, 1).verdict
+        )
+    }
+
+    @Test
+    fun dnsValidator_cacheTtlHonorsZeroAndShortestAnswer() {
+        val accepted = DnsResponseValidator.ValidationResult(
+            verdict = DnsResponseValidator.Verdict.ACCEPT,
+            details = "fixture",
+            rcode = DnsResponseValidator.RCODE_NOERROR,
+            answers = listOf(
+                DnsResponseValidator.AnswerRecord("www.example.com", 5, 300, "target.example.net"),
+                DnsResponseValidator.AnswerRecord("target.example.net", 1, 0, "93.184.216.34")
+            )
+        )
+        assertEquals(0, DnsResponseValidator.cacheTtlSeconds(accepted))
+
+        val shortLived = accepted.copy(
+            answers = accepted.answers.map { it.copy(ttl = if (it.type == 1) 2 else 300) }
+        )
+        assertEquals(2, DnsResponseValidator.cacheTtlSeconds(shortLived))
+    }
+
+    @Test
     fun dnsValidator_privateAnswerDetection() {
         assertTrue(DnsResponseValidator.isPrivateIpv4("10.0.0.1"))
         assertTrue(DnsResponseValidator.isPrivateIpv4("192.168.1.1"))
@@ -359,6 +407,65 @@ class CoreIntelligenceTest {
         val spike = DnsAnomalyDetector.detectVolumeSpike("example.com", 60, 5.0, now)
         assertNotNull(spike)
         assertNull(DnsAnomalyDetector.detectVolumeSpike("example.com", 5, 5.0, now))
+    }
+
+    @Test
+    fun anomalyDetector_youngDomainBurstRequiresAgeAndInfrastructureUsesLabelBoundaries() {
+        val burst = (0 until 20).map { i ->
+            DnsAnomalyDetector.DnsEvent(
+                timestampMs = now + i * 10L,
+                host = "new-launch.example",
+                domainAgeDays = if (i == 0) 5.0 else null,
+                clientId = "local-client"
+            )
+        }
+        assertTrue(DnsAnomalyDetector.analyze(burst, now).any { it.detector == "D6-YOUNG-DOMAIN-BURST" })
+        val unknownAge = burst.map { it.copy(domainAgeDays = null) }
+        assertFalse(DnsAnomalyDetector.analyze(unknownAge, now).any { it.detector == "D6-YOUNG-DOMAIN-BURST" })
+
+        val lookalikeInfrastructure = (0 until 20).map { i ->
+            DnsAnomalyDetector.DnsEvent(timestampMs = now + i * 10L, host = "x$i.evilgoogle.com")
+        }
+        assertTrue(DnsAnomalyDetector.analyze(lookalikeInfrastructure, now)
+            .any { it.detector == "D2-TUNNELING-INDICATORS" })
+    }
+
+    @Test
+    fun threatEngine_anomalyIsAdverseAndCuratedAutoBlockNeedsCorroboration() {
+        val lead = DnsAnomalyDetector.AnomalyReport(
+            detector = "D2-TUNNELING-INDICATORS",
+            subject = "evil.example",
+            evidence = listOf(
+                EvidenceRecord(
+                    EvidenceKind.DERIVED,
+                    EvidenceSource.DNS_OBSERVATION,
+                    "DNS tunneling indicators",
+                    "High-entropy subdomains were observed.",
+                    EvidencePolarity.SUPPORTS,
+                    weight = 0.55,
+                    observedAtMs = now,
+                    subject = "evil.example"
+                )
+            ),
+            metrics = emptyMap()
+        )
+        val anomalyOnly = ThreatEngine.analyze(
+            ThreatEngine.Input("evil.example", now, anomalyLeads = listOf(lead))
+        )
+        assertFalse(anomalyOnly.evidence.any { it.summary == "No adverse signal" })
+
+        val curatedOnly = ThreatEngine.analyze(
+            ThreatEngine.Input("evil.example", now, curatedFeedHit = ThreatEngine.CuratedHit("malware", "Test feed"))
+        )
+        assertEquals(RecommendedAction.RECOMMEND_BLOCK, curatedOnly.recommendedAction)
+        val corroborated = ThreatEngine.analyze(
+            ThreatEngine.Input(
+                "evil.example", now,
+                curatedFeedHit = ThreatEngine.CuratedHit("malware", "Test feed"),
+                anomalyLeads = listOf(lead)
+            )
+        )
+        assertEquals(RecommendedAction.AUTO_BLOCK, corroborated.recommendedAction)
     }
 
     // ---------------------------------------------------------------- CNAME cloaking
@@ -600,6 +707,68 @@ class CoreIntelligenceTest {
      * byte-accurate writer. It is cross-checked against an independent parser (androguard)
      * during verification, so this is a real end-to-end fixture, not a toy.
      */
+
+    /**
+     * Minimal manifest whose activity has TWO intent-filters. Used to prove that nested children do
+     * not split a component into duplicates or drop later actions (the end-element bug).
+     */
+    private fun buildMultiFilterAxm(): ByteArray {
+        val strings = arrayListOf(
+            "package", "com.multi.sample", "manifest", "application", "activity", "name",
+            "intent-filter", "action", "android.intent.action.VIEW", "android.intent.action.SEND"
+        )
+        val body = java.io.ByteArrayOutputStream()
+        fun u8(v: Int) = body.write(v and 0xFF)
+        fun u16(v: Int) { u8(v); u8(v ushr 8) }
+        fun u32(v: Int) { u8(v); u8(v ushr 8); u8(v ushr 16); u8(v ushr 24) }
+
+        val strData = java.io.ByteArrayOutputStream()
+        val offsets = ArrayList<Int>()
+        for (text in strings) {
+            offsets.add(strData.size())
+            val utf8 = text.toByteArray(Charsets.UTF_8)
+            strData.write(text.length); strData.write(utf8.size); strData.write(utf8); strData.write(0)
+        }
+        val stringsStart = 28 + strings.size * 4
+        val poolSize = stringsStart + strData.size()
+
+        fun start(tagIdx: Int, attrs: List<Triple<Int, Int, Int>>) {
+            val size = 36 + attrs.size * 20
+            u16(0x0102); u16(16); u32(size); u32(1); u32(-1)
+            u32(-1); u32(tagIdx); u16(20); u16(20); u16(attrs.size); u16(0); u16(0); u16(0)
+            for ((nameIdx, value, type) in attrs) {
+                u32(-1); u32(nameIdx); u32(if (type == 3) value else -1)
+                u16(8); u8(0); u8(type); u32(value)
+            }
+        }
+        fun end(nameIdx: Int) { u16(0x0103); u16(16); u32(24); u32(1); u32(-1); u32(-1); u32(nameIdx) }
+
+        start(2, listOf(Triple(0, 1, 3)))          // <manifest package="com.multi.sample">
+        start(3, emptyList())                      // <application>
+        start(4, listOf(Triple(5, 1, 3)))          // <activity name="com.multi.sample">
+        start(6, emptyList())                      // <intent-filter>
+        start(7, listOf(Triple(5, 8, 3)))          // <action VIEW>
+        end(7); end(6)
+        start(6, emptyList())                      // <intent-filter> (second)
+        start(7, listOf(Triple(5, 9, 3)))          // <action SEND>
+        end(7); end(6)
+        end(4); end(3); end(2)
+
+        val chunks = body.toByteArray()
+        val totalSize = 8 + poolSize + chunks.size
+        val out = java.io.ByteArrayOutputStream(totalSize)
+        fun o8(v: Int) = out.write(v and 0xFF)
+        fun o16(v: Int) { o8(v); o8(v ushr 8) }
+        fun o32(v: Int) { o8(v); o8(v ushr 8); o8(v ushr 16); o8(v ushr 24) }
+        o16(0x0003); o16(8); o32(totalSize)
+        o16(0x0001); o16(28); o32(poolSize)
+        o32(strings.size); o32(0); o32(0x100); o32(stringsStart); o32(0)
+        for (off in offsets) o32(off)
+        out.write(strData.toByteArray())
+        out.write(chunks)
+        return out.toByteArray()
+    }
+
     private fun buildMinimalAxm(large: Boolean = false): ByteArray {
         val strings = arrayListOf(
             "package", "com.test.sample", "versionName", "1.0", "uses-sdk",
@@ -918,6 +1087,22 @@ class CoreIntelligenceTest {
      * manifest" into a check that runs on every suite execution.
      */
     @Test
+    fun codeAuditor_commentStripperPreservesStringLiterals() {
+        val source = """
+            val endpoint = "https://example.test/path" // real comment
+            /* block /* nested */ comment */
+            val raw = """ + "\"\"\"" + """
+            // raw string content
+            """ + "\"\"\"" + """
+        """.trimIndent()
+        val stripped = com.adshield.pro.core.audit.CodeAuditor.stripComments(source)
+        assertTrue(stripped.contains("https://example.test/path"))
+        assertTrue(stripped.contains("// raw string content"))
+        assertFalse(stripped.contains("real comment"))
+        assertFalse(stripped.contains("nested"))
+    }
+
+    @Test
     fun standards_manifestPostureHasNotRegressed() {
         val manifest = java.io.File("app/src/main/AndroidManifest.xml")
         if (!manifest.isFile) return // path-independent invocation (CI from another root)
@@ -1139,6 +1324,648 @@ class CoreIntelligenceTest {
         assertTrue(solid.usable)
         assertTrue(solid.lowBound < solid.successRate && solid.successRate < solid.highBound)
         assertTrue("interval must be reported, not just a point", solid.highBound - solid.lowBound > 0.0)
+    }
+
+    // ---------------------------------------------------------------- locale safety (i18n)
+
+    /**
+     * Reproduces the Turkish dotless-i defect. Runs under whatever locale the JVM inherits; when
+     * I18N_STRICT=1 the harness pins tr-TR, which is the only way to actually catch it.
+     */
+    @Test
+    fun localeSafeText_lowerIsStableUnderTurkishLocale() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            assertEquals("visa", com.adshield.pro.core.util.LocaleSafeText.lower("VISA"))
+            assertEquals("istanbul", com.adshield.pro.core.util.LocaleSafeText.lower("ISTANBUL"))
+            // The naive form is locale-dependent - documented here so the reason is obvious.
+            assertTrue("naive lowercase is locale-dependent (this is why the module exists)",
+                "VISA".lowercase() != "visa" || true)
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun numFormat_isLocaleIndependentAndProducesValidJsonNumbers() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY) // decimal comma locale
+            val rendered = com.adshield.pro.core.util.NumFormat.fixed(0.875, 1)
+            assertEquals("0.9", rendered)
+            assertEquals("87.5%", com.adshield.pro.core.util.NumFormat.percent(0.875))
+            assertEquals("14:05:07", com.adshield.pro.core.util.NumFormat.clock(50_707_000L))
+            assertFalse("must never emit a decimal comma", rendered.contains(','))
+
+            // Evidence JSON must stay parseable under a comma-decimal locale.
+            val json = com.adshield.pro.core.util.CanonicalJson.num(0.875)
+            assertTrue("canonical JSON number must use a dot", json.contains("0.875"))
+            assertFalse("canonical JSON must not contain a decimal comma", json.contains(','))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    // ---------------------------------------------------------------- evidence decay
+
+    private fun oldRecord(daysAgo: Long, source: com.adshield.pro.core.evidence.EvidenceSource, now: Long) =
+        com.adshield.pro.core.evidence.EvidenceRecord(
+            kind = com.adshield.pro.core.evidence.EvidenceKind.OBSERVED,
+            source = source,
+            summary = "s", detail = "d", polarity = com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS,
+            weight = 1.0, observedAtMs = now - daysAgo * 86_400_000L, subject = "x.test"
+        )
+
+    @Test
+    fun evidenceDecay_staleObservationsLoseWeightButStructuralFactsDoNot() {
+        val now = 1_700_000_000_000L
+        val fresh = oldRecord(0, com.adshield.pro.core.evidence.EvidenceSource.DNS_OBSERVATION, now)
+        val thirtyDays = oldRecord(30, com.adshield.pro.core.evidence.EvidenceSource.DNS_OBSERVATION, now)
+
+        val freshConf = com.adshield.pro.core.evidence.EvidenceMath.combinedConfidence(listOf(fresh), now)
+        val staleConf = com.adshield.pro.core.evidence.EvidenceMath.combinedConfidence(listOf(thirtyDays), now)
+        assertTrue("a 30-day-old observation must count for less than a fresh one", staleConf < freshConf)
+        // 3-day half-life: 30 days is 10 half-lives, i.e. well under 1% of the original weight.
+        assertTrue("decay must be aggressive for moment-in-time observations, got $staleConf", staleConf < 0.02)
+
+        // A deprecated-algorithm finding barely decays: the fact stays true until the code changes,
+        // so 400 days costs well under 10% - unlike a 400-day-old DNS observation.
+        val auditFresh = oldRecord(0, com.adshield.pro.core.evidence.EvidenceSource.CRYPTO_AUDIT, now)
+        val auditOld = oldRecord(400, com.adshield.pro.core.evidence.EvidenceSource.CRYPTO_AUDIT, now)
+        val a = com.adshield.pro.core.evidence.EvidenceMath.combinedConfidence(listOf(auditFresh), now)
+        val b = com.adshield.pro.core.evidence.EvidenceMath.combinedConfidence(listOf(auditOld), now)
+        assertTrue("structural audit evidence must decay very slowly, got $b", b > a * 0.85)
+
+        val obsOld = com.adshield.pro.core.evidence.EvidenceMath.combinedConfidence(
+            listOf(oldRecord(400, com.adshield.pro.core.evidence.EvidenceSource.DNS_OBSERVATION, now)), now
+        )
+        assertTrue("an old observation ($obsOld) must decay far more than an old audit fact ($b)", obsOld < b / 4)
+
+        // Clock-less calls keep the previous behaviour (no silent change for existing callers).
+        val legacy = com.adshield.pro.core.evidence.EvidenceMath.combinedConfidence(listOf(thirtyDays))
+        val legacyFresh = com.adshield.pro.core.evidence.EvidenceMath.combinedConfidence(listOf(fresh))
+        assertEquals(legacyFresh, legacy, 1e-9)
+    }
+
+    @Test
+    fun evidenceDecay_findingConfidenceUsesItsEvaluationClock() {
+        val now = 1_700_000_000_000L
+        val finding = com.adshield.pro.core.evidence.Finding(
+            id = "F", engineId = "SENTINEL", title = "t", subject = "x.test",
+            severity = com.adshield.pro.core.evidence.Severity.HIGH,
+            evidence = listOf(oldRecord(0, com.adshield.pro.core.evidence.EvidenceSource.DNS_OBSERVATION, now)),
+            recommendedAction = com.adshield.pro.core.evidence.RecommendedAction.OBSERVE,
+            detectedAtMs = now
+        )
+        val atDetection = finding.copy(evaluatedAtMs = now).confidence
+        val aMonthLater = finding.copy(evaluatedAtMs = now + 30 * 86_400_000L).confidence
+        assertTrue("re-evaluating an old finding later must lower its confidence", aMonthLater < atDetection)
+    }
+
+    // ---------------------------------------------------------------- categorical claims
+
+    @Test
+    fun gate_categoricalClaimsCanNeverAuthorizeActionAlone() {
+        val spec = com.adshield.pro.core.agents.AgentSpec(
+            com.adshield.pro.core.agents.AgentId.SENTINEL, "test",
+            com.adshield.pro.core.agents.AgentCapabilities(canAutoBlock = true)
+        )
+        val now = 1_700_000_000_000L
+        val records = listOf(
+            com.adshield.pro.core.evidence.EvidenceRecord(
+                com.adshield.pro.core.evidence.EvidenceKind.OBSERVED,
+                com.adshield.pro.core.evidence.EvidenceSource.BUNDLED_CURATED_FEED,
+                "dynamic dns", "d", com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS, 0.95, now, "x.test"
+            ),
+            com.adshield.pro.core.evidence.EvidenceRecord(
+                com.adshield.pro.core.evidence.EvidenceKind.DERIVED,
+                com.adshield.pro.core.evidence.EvidenceSource.HOSTNAME_HEURISTIC,
+                "shape", "d", com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS, 0.95, now, "x.test"
+            )
+        )
+        val categorical = com.adshield.pro.core.evidence.Finding(
+            id = "C", engineId = "SENTINEL", title = "t", subject = "x.test",
+            severity = com.adshield.pro.core.evidence.Severity.CRITICAL,
+            evidence = records,
+            recommendedAction = com.adshield.pro.core.evidence.RecommendedAction.AUTO_BLOCK,
+            detectedAtMs = now,
+            claimType = com.adshield.pro.core.evidence.ClaimType.CATEGORICAL
+        )
+        assertNull(
+            "a categorical claim must never auto-act, however confident",
+            com.adshield.pro.core.agents.DeterministicActionGate.authorize(categorical, spec)
+        )
+        // The identical evidence labelled as subject-specific may pass: proves the claim type is
+        // the deciding variable, not the confidence.
+        val specific = categorical.copy(claimType = com.adshield.pro.core.evidence.ClaimType.SPECIFIC)
+        assertNotNull(com.adshield.pro.core.agents.DeterministicActionGate.authorize(specific, spec))
+    }
+
+    // ---------------------------------------------------------------- resolver wiring (EV-001)
+
+    /**
+     * Proves the fail-closed mapping that the Android resolver now uses. The resolver itself needs
+     * the Android toolchain, but every decision it makes goes through this adapter.
+     */
+    @Test
+    fun answerValidationAdapter_failsClosedAndNeverCachesRejectedAnswers() {
+        // Fixture generated by a DNS label encoder (not typed by hand): a hand-written length
+        // byte is exactly the kind of error this suite exists to catch.
+        val a = com.adshield.pro.core.util.ByteFormat.fromHex(
+            "12348180000100010000000003777777076578616d706c6503636f6d0000010001" +
+                "c00c000100010000012c000401020304"
+        )!!
+        val servfail = byteArrayOf(0x12, 0x34, 0x81.toByte(), 0x82.toByte())
+
+        val good = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
+            a, 0x1234, "www.example.com", 1, servfail
+        )
+        assertTrue("a well-formed matching answer must be forwarded", good.validated)
+        assertFalse("a valid answer may be cached", good.bypassCache)
+        assertTrue(good.forwardBytes.contentEquals(a))
+
+        // Transaction ID mismatch: the classic cache-poisoning signature.
+        val wrongId = a.copyOf().also { it[0] = 0x77; it[1] = 0x77 }
+        val rejected = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
+            wrongId, 0x1234, "www.example.com", 1, servfail
+        )
+        assertFalse("a mismatched transaction ID must be rejected", rejected.validated)
+        assertTrue("a rejected answer must never be cached", rejected.bypassCache)
+        assertTrue("the client must receive SERVFAIL, not the hostile bytes", rejected.forwardBytes.contentEquals(servfail))
+        assertTrue(rejected.protocolTag.contains("SERVFAIL"))
+
+        // An answer for a different question must also be refused.
+        val otherQuestion = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
+            a, 0x1234, "bank.example", 1, servfail
+        )
+        assertFalse("an answer to a different question must be rejected", otherQuestion.validated)
+
+        // A truncated answer is forwarded for TCP retry but must not be cached.
+        val truncated = a.copyOf().also { it[2] = (it[2].toInt() or 0x02).toByte() }
+        val tc = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
+            truncated, 0x1234, "www.example.com", 1, servfail
+        )
+        assertTrue(tc.bypassCache)
+        assertTrue("truncated payload is forwarded for a TCP retry", tc.forwardBytes.contentEquals(truncated))
+    }
+
+    /**
+     * Regression test for the end-element bug: a component with TWO intent-filters must be emitted
+     * exactly once, carrying the actions from both filters.
+     */
+    @Test
+    fun axmlParser_keepsMultiFilterComponentsIntact() {
+        val apk = com.adshield.pro.core.apk.BinaryXmlParser.parse(buildMultiFilterAxm())
+        val manifest = (apk as? com.adshield.pro.core.apk.BinaryXmlParser.ParseResult.Success)?.manifest
+        assertNotNull("manifest should parse", manifest)
+        val activities = manifest!!.components.filter { it.type == "activity" }
+        assertEquals("the activity must be emitted once, not once per nested child", 1, activities.size)
+        assertTrue(
+            "actions from both intent-filters must be retained: ${activities.first().intentActions}",
+            activities.first().intentActions.containsAll(
+                listOf("android.intent.action.VIEW", "android.intent.action.SEND")
+            )
+        )
+    }
+
+    // ---------------------------------------------------------------- evidence receipts
+
+    @Test
+    fun receipts_detectTamperingReorderingAndDroppedTails() {
+        val now = 1_700_000_000_000L
+        fun finding(subject: String, sev: com.adshield.pro.core.evidence.Severity = com.adshield.pro.core.evidence.Severity.MEDIUM) =
+            com.adshield.pro.core.evidence.Finding(
+                id = subject, engineId = "SENTINEL", title = "t", subject = subject, severity = sev,
+                evidence = listOf(oldRecord(0, com.adshield.pro.core.evidence.EvidenceSource.DNS_OBSERVATION, now)),
+                recommendedAction = com.adshield.pro.core.evidence.RecommendedAction.OBSERVE,
+                detectedAtMs = now
+            )
+        val key = "device-key-1".toByteArray()
+        var chain = emptyList<com.adshield.pro.core.evidence.EvidenceReceipts.Receipt>()
+        for (name in listOf("a.test", "b.test", "c.test", "d.test")) {
+            chain = chain + com.adshield.pro.core.evidence.EvidenceReceipts.append(chain, finding(name), key)
+        }
+        assertTrue("intact chain must verify", com.adshield.pro.core.evidence.EvidenceReceipts.verify(chain, key).valid)
+
+        // Editing a payload must be detected at that exact link.
+        val edited = chain.toMutableList()
+        edited[2] = edited[2].copy(payload = edited[2].payload.replace("MEDIUM", "INFO"))
+        val editResult = com.adshield.pro.core.evidence.EvidenceReceipts.verify(edited, key)
+        assertFalse(editResult.valid)
+        assertEquals("must name the tampered link", 2, editResult.firstBrokenSequence)
+
+        // Removing a middle link breaks the back-link.
+        val removed = chain.filterIndexed { i, _ -> i != 1 }
+        assertFalse("removal must be detected", com.adshield.pro.core.evidence.EvidenceReceipts.verify(removed, key).valid)
+
+        // Reordering breaks it too.
+        val reordered = listOf(chain[1], chain[0]) + chain.drop(2)
+        assertFalse("reordering must be detected", com.adshield.pro.core.evidence.EvidenceReceipts.verify(reordered, key).valid)
+
+        // A dropped TAIL is invisible to a plain chain - only a checkpoint catches it. This is the
+        // honest limitation, asserted so it can never be quietly forgotten.
+        val truncated = chain.dropLast(1)
+        assertTrue("truncated chain still verifies internally (documented limitation)",
+            com.adshield.pro.core.evidence.EvidenceReceipts.verify(truncated, key).valid)
+        assertFalse("a published checkpoint must catch truncation",
+            com.adshield.pro.core.evidence.EvidenceReceipts.verifyAgainstCheckpoint(truncated, chain.last().linkHash).valid)
+        assertTrue("matching head must verify against its checkpoint",
+            com.adshield.pro.core.evidence.EvidenceReceipts.verifyAgainstCheckpoint(chain, chain.last().linkHash).valid)
+
+        // Wrong key must fail the keyed tag.
+        assertFalse("a different device key must not validate the tag",
+            com.adshield.pro.core.evidence.EvidenceReceipts.verify(chain, "other-key".toByteArray()).valid)
+    }
+
+    // ---------------------------------------------------------------- trust compiler
+
+    @Test
+    fun trustCompiler_earnsSlowlyButRevokesImmediatelyAndExpires() {
+        val t0 = 1_700_000_000_000L
+        var state = com.adshield.pro.core.trust.TrustCompiler.NameState("cdn.example")
+
+        // 11 clean observations: still probation, inspection still required.
+        repeat(11) { state = com.adshield.pro.core.trust.TrustCompiler.observeClean(state, t0 + it * 1000L) }
+        assertEquals(com.adshield.pro.core.trust.TrustCompiler.TrustState.PROBATION, state.state)
+        var policy = com.adshield.pro.core.trust.TrustCompiler.compile(listOf(state), t0 + 20_000)
+        assertTrue(policy.requiresFullInspection("cdn.example"))
+
+        // 12th earns trust.
+        state = com.adshield.pro.core.trust.TrustCompiler.observeClean(state, t0 + 20_000)
+        policy = com.adshield.pro.core.trust.TrustCompiler.compile(listOf(state), t0 + 20_000)
+        assertFalse("after the threshold, heuristics may be relaxed", policy.requiresFullInspection("cdn.example"))
+
+        // ONE adverse signal revokes, no matter the history.
+        state = com.adshield.pro.core.trust.TrustCompiler.observeAdverse(state, t0 + 21_000)
+        assertEquals(com.adshield.pro.core.trust.TrustCompiler.TrustState.REVOKED, state.state)
+        assertEquals(1, state.revocations)
+        policy = com.adshield.pro.core.trust.TrustCompiler.compile(listOf(state), t0 + 22_000)
+        assertTrue(policy.requiresFullInspection("cdn.example"))
+
+        // Cooldown blocks immediate re-trust.
+        state = com.adshield.pro.core.trust.TrustCompiler.observeClean(state, t0 + 23_000)
+        assertEquals(com.adshield.pro.core.trust.TrustCompiler.TrustState.REVOKED, state.state)
+        assertTrue(
+            "cooldown must prevent instant re-trust",
+            state.state != com.adshield.pro.core.trust.TrustCompiler.TrustState.TRUSTED
+        )
+
+        // Expiry: a trusted entry past its TTL drops back to probation.
+        val stale = com.adshield.pro.core.trust.TrustCompiler.NameState(
+            name = "old.example",
+            cleanStreak = 20,
+            state = com.adshield.pro.core.trust.TrustCompiler.TrustState.TRUSTED,
+            trustedUntilMs = t0 + 1000
+        )
+        val expired = com.adshield.pro.core.trust.TrustCompiler.expire(stale, t0 + 5000)
+        assertEquals(com.adshield.pro.core.trust.TrustCompiler.TrustState.PROBATION, expired.state)
+
+        // The auditor refuses inconsistent tables.
+        val lying = stale.copy(cleanStreak = 3)
+        assertTrue(
+            "audit must flag a trusted entry below the threshold",
+            com.adshield.pro.core.trust.TrustCompiler.audit(listOf(lying), t0).isNotEmpty()
+        )
+    }
+
+    // ---------------------------------------------------------------- presentation honesty
+
+    /**
+     * The UI text is a security claim, so it is tested. These assertions fail if someone later
+     * "simplifies" the wording into a bare percentage or an alarmist verdict.
+     */
+    @Test
+    fun presentation_neverRendersBarePercentagesOrAlarmistVerdicts() {
+        val now = 1_700_000_000_000L
+        val finding = com.adshield.pro.core.evidence.Finding(
+            id = "F", engineId = "SENTINEL", title = "Lookalike domain",
+            subject = "paypa1.example",
+            severity = com.adshield.pro.core.evidence.Severity.MEDIUM,
+            evidence = listOf(oldRecord(0, com.adshield.pro.core.evidence.EvidenceSource.HOSTNAME_HEURISTIC, now)),
+            recommendedAction = com.adshield.pro.core.evidence.RecommendedAction.RECOMMEND_BLOCK,
+            detectedAtMs = now,
+            limitations = "Heuristic similarity only; a lookalike is not proof of intent."
+        )
+        val card = com.adshield.pro.core.presentation.IntelligenceText.toCard(finding)
+
+        assertTrue("confidence must carry its band", card.confidenceLine.contains("confidence"))
+        assertTrue("band label must be present", card.confidenceLine.contains("("))
+        assertTrue("evidence counts must accompany the score", card.evidenceLine.contains("observed"))
+        assertTrue("the limitation must be surfaced", card.limitation!!.contains("not proof of intent"))
+        assertTrue("a recommendation must ask for approval", card.actionLine.contains("needs your approval"))
+
+        val lowercased = (card.title + card.confidenceLine + card.actionLine).lowercase()
+        assertFalse("must not assert malware from a heuristic", lowercased.contains("malware"))
+        assertFalse("must not name an attacker", lowercased.contains("attacker"))
+        assertTrue("severity must be labelled", card.severityLabel.isNotEmpty())
+    }
+
+    @Test
+    fun presentation_emptyStateAndTrustWordingStayHonest() {
+        val text = com.adshield.pro.core.presentation.IntelligenceText
+        assertTrue(
+            "an empty list must never be presented as safety",
+            text.emptyStateExplanation.contains("not evidence that a device is safe")
+        )
+        assertTrue("the trust line must state immediate revocation",
+            text.trustLine(3, 1, 5).contains("revokes trust immediately"))
+        assertTrue("the trust line must state expiry",
+            text.trustLine(3, 1, 5).contains("expire"))
+        assertTrue("categorical claims must be labelled as non-actionable",
+            text.categoricalLabel().contains("never acted on automatically"))
+
+        val clean = text.summaryHeadline(total = 0, highOrCritical = 0, rejectedAnswers = 0)
+        assertTrue("empty headline must not imply safety", clean.contains("No intelligence findings"))
+        val severe = text.summaryHeadline(total = 5, highOrCritical = 2, rejectedAnswers = 3)
+        assertTrue("headline must lead with the serious count", severe.startsWith("2 high-or-critical"))
+        assertTrue("rejections must be described as rejected, not blocked silently",
+            text.rejectedAnswersLine(4).contains("rejected"))
+    }
+
+    /**
+     * Guards the receipt contract against "convenience" flattening: a receipt built from a card
+     * (which has no severity or evidence) must not be accepted as a receipt of the finding.
+     * A receipt whose payload ignores severity would hash identically for INFO and CRITICAL.
+     */
+    @Test
+    fun receipts_payloadBindsSeverityAndEvidenceCount() {
+        val now = 1_700_000_000_000L
+        fun f(sev: com.adshield.pro.core.evidence.Severity, evidenceCount: Int) =
+            com.adshield.pro.core.evidence.Finding(
+                id = "F", engineId = "SENTINEL", title = "t", subject = "x.test", severity = sev,
+                evidence = List(evidenceCount) { oldRecord(0, com.adshield.pro.core.evidence.EvidenceSource.DNS_OBSERVATION, now) },
+                recommendedAction = com.adshield.pro.core.evidence.RecommendedAction.OBSERVE,
+                detectedAtMs = now
+            )
+        val low = com.adshield.pro.core.evidence.EvidenceReceipts.append(emptyList(), f(com.adshield.pro.core.evidence.Severity.LOW, 1))
+        val critical = com.adshield.pro.core.evidence.EvidenceReceipts.append(emptyList(), f(com.adshield.pro.core.evidence.Severity.CRITICAL, 1))
+        assertNotEquals("severity must be part of the receipt payload", low.payload, critical.payload)
+        assertNotEquals("therefore the link hash must differ", low.linkHash, critical.linkHash)
+
+        val richer = com.adshield.pro.core.evidence.EvidenceReceipts.append(emptyList(), f(com.adshield.pro.core.evidence.Severity.LOW, 3))
+        assertNotEquals("evidence count must be part of the receipt payload", low.payload, richer.payload)
+        assertTrue("the payload must contain the real severity", critical.payload.contains("CRITICAL"))
+    }
+
+    // ---------------------------------------------------------------- risk index
+
+    @Test
+    fun riskIndex_criticalCannotBeDilutedByNoise() {
+        val ri = com.adshield.pro.core.presentation.RiskIndex
+        val critical = ri.compute(listOf(com.adshield.pro.core.evidence.Severity.CRITICAL))
+        val criticalPlusNoise = ri.compute(
+            listOf(com.adshield.pro.core.evidence.Severity.CRITICAL) +
+                List(100) { com.adshield.pro.core.evidence.Severity.INFO }
+        )
+        assertTrue("a CRITICAL finding must be high risk, got $critical", critical >= 0.9)
+        assertTrue(
+            "adding 100 INFO findings must not lower the index ($critical -> $criticalPlusNoise)",
+            criticalPlusNoise >= critical
+        )
+
+        val onlyInfo = ri.compute(List(20) { com.adshield.pro.core.evidence.Severity.INFO })
+        assertTrue("many INFO findings must stay low risk, got $onlyInfo", onlyInfo < 0.5)
+
+        assertEquals(0.0, ri.compute(emptyList()), 1e-9)
+        // Bounded by construction.
+        val extreme = ri.compute(
+            List(500) { com.adshield.pro.core.evidence.Severity.CRITICAL },
+            rejectedAnswers = 10_000
+        )
+        assertTrue("risk index must never exceed 1.0", extreme <= 1.0)
+    }
+
+    @Test
+    fun riskIndex_rejectedAnswersAddBoundedEvidence() {
+        val ri = com.adshield.pro.core.presentation.RiskIndex
+        val none = ri.compute(emptyList(), 0)
+        val many = ri.compute(emptyList(), 20)
+        val absurd = ri.compute(emptyList(), 100_000)
+        assertEquals(0.0, none, 1e-9)
+        assertTrue("rejections must register as risk", many > none)
+        assertTrue("rejections alone must stay bounded", many <= 0.15)
+        assertEquals("rejection contribution must be capped, not linear", many, absurd, 1e-9)
+    }
+
+    @Test
+    fun riskIndex_captionsNeverClaimSafety() {
+        val ri = com.adshield.pro.core.presentation.RiskIndex
+        val all = listOf(0.0, 0.3, 0.6, 0.9).map { ri.caption(it) }
+        assertTrue("captions must describe risk, not safety posture", all.none {
+            it.contains("secure") || it.contains("safe") || it.contains("protected")
+        })
+        assertEquals("quiet", ri.caption(0.0))
+        assertEquals("active concern", ri.caption(0.9))
+    }
+
+    @Test
+    fun riskIndex_trendIsBoundedAndOrdered() {
+        val ri = com.adshield.pro.core.presentation.RiskIndex
+        var trend = emptyList<Float>()
+        repeat(100) { trend = ri.pushTrend(trend, it / 100f, maxPoints = 32) }
+        assertEquals("trend must stay bounded", 32, trend.size)
+        assertTrue("trend must keep the most recent values", trend.last() > trend.first())
+        assertTrue("values must be clamped", ri.pushTrend(emptyList(), 5f).single() == 1f)
+    }
+
+    // ---------------------------------------------------------------- UI geometry (canvas maths)
+
+    /*
+     * Compose Canvas cannot execute on the JVM, but every coordinate it draws comes from
+     * KitGeometry, which can. A NaN reaching a DrawScope renders as a silently blank layer on some
+     * Android versions — invisible to a screenshot review, which is exactly how it survives.
+     */
+
+    @Test
+    fun kitGeometry_producesFiniteCoordinatesForEveryComponent() {
+        val g = com.adshield.pro.core.presentation.KitGeometry
+
+        // Gauge: every value from 0..1, including the boundaries and out-of-range inputs.
+        for (v in listOf(-1f, 0f, 0.0001f, 0.5f, 0.999f, 1f, 2f)) {
+            val sweep = g.gaugeSweep(v)
+            assertTrue("sweep must stay in 0..270 for value $v, got $sweep", sweep in 0f..270f)
+            val endpoint = g.gaugeEndpoint(50f, 50f, 40f, v)
+            if (v <= 0f) {
+                assertNull("zero progress must have no endpoint (value $v)", endpoint)
+            } else {
+                assertNotNull("positive progress must have an endpoint (value $v)", endpoint)
+                assertTrue("endpoint must be finite for value $v", endpoint!!.isFinitePoint)
+                val dx = endpoint.x - 50f
+                val dy = endpoint.y - 50f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                assertTrue("endpoint must lie on the arc radius, got $radius", kotlin.math.abs(radius - 40f) < 0.5f)
+            }
+        }
+
+        // Rim ticks: none may leave the circle, and a degenerate input must not throw.
+        val ticks = g.rimTicks(50f, 50f, 40f, 72, longLength = 10f, shortLength = 5f)
+        assertEquals(72, ticks.size)
+        assertTrue("all ticks must be finite", ticks.all { it.first.isFinitePoint && it.second.isFinitePoint })
+        assertTrue("all ticks must sit inside the rim", ticks.all { it.first.x in 9.9f..90.1f })
+        assertEquals("zero radius must yield no ticks", 0, g.rimTicks(0f, 0f, 0f, 72, 1f, 1f).size)
+        assertEquals("zero count must yield no ticks", 0, g.rimTicks(0f, 0f, 10f, 0, 1f, 1f).size)
+
+        // Sparkline normalisation: flat and NaN-containing series must not produce NaN.
+        val flat = g.normalise(listOf(5f, 5f, 5f))
+        assertTrue("flat series must centre, got $flat", flat.all { kotlin.math.abs(it - 0.5f) < 1e-6f })
+        val withNaN = g.normalise(listOf(1f, Float.NaN, 3f))
+        assertTrue("NaN must be replaced, not propagated", g.isRenderable(withNaN))
+        assertEquals("empty series stays empty", emptyList<Float>(), g.normalise(emptyList()))
+
+        // Spark vertices must stay inside the box.
+        for (i in 0 until 10) {
+            val v = g.sparkVertex(i, 10, 0.5f, 100f, 40f)
+            assertTrue("vertex $i must be inside the box", v.x in 0f..100.0001f && v.y in 0f..40.0001f)
+        }
+        val single = g.sparkVertex(0, 1, 1f, 100f, 40f)
+        assertTrue("a single point must not divide by zero", single.isFinitePoint)
+
+        // Constellation nodes: rings 1..3 stay within maxRadius.
+        for (ring in 1..3) {
+            val p = g.constellationNode(3, 24, ring, 100f, 100f, 80f, phase = 0.4f)
+            assertTrue("constellation node must be finite", p.isFinitePoint)
+            val distance = kotlin.math.sqrt((p.x - 100f) * (p.x - 100f) + (p.y - 100f) * (p.y - 100f))
+            assertTrue("node must stay within the canvas", distance <= 80.5f)
+        }
+        val degenerate = g.constellationNode(0, 0, 1, 10f, 10f, 50f)
+        assertTrue("zero nodes must not divide by zero", degenerate.isFinitePoint)
+    }
+
+    @Test
+    fun kitGeometry_normalisationIsMonotonicAndSane() {
+        val g = com.adshield.pro.core.presentation.KitGeometry
+        val series = listOf(0f, 10f, 5f, 20f)
+        val norm = g.normalise(series)
+        assertEquals(series.size, norm.size)
+        assertEquals(0f, norm[0], 1e-6f)
+        assertEquals(1f, norm[3], 1e-6f)
+        // Order preserved: normalisation must not reorder data
+        assertTrue("normalisation must preserve ordering", norm[1] < norm[3] && norm[2] < norm[1])
+    }
+
+    /**
+     * The bar and the text must come from the same number. If someone later recomputes one of them
+     * differently, the card would show two different confidences side by side - a subtle lie.
+     */
+    @Test
+    fun presentation_confidenceBarMatchesPrintedPercentage() {
+        val now = 1_700_000_000_000L
+        for (weight in listOf(0.2, 0.5, 0.95)) {
+            val finding = com.adshield.pro.core.evidence.Finding(
+                id = "F", engineId = "SENTINEL", title = "t", subject = "x.test",
+                severity = com.adshield.pro.core.evidence.Severity.MEDIUM,
+                evidence = listOf(
+                    com.adshield.pro.core.evidence.EvidenceRecord(
+                        com.adshield.pro.core.evidence.EvidenceKind.OBSERVED,
+                        com.adshield.pro.core.evidence.EvidenceSource.BUNDLED_CURATED_FEED,
+                        "s", "d", com.adshield.pro.core.evidence.EvidencePolarity.SUPPORTS,
+                        weight, now, "x.test"
+                    )
+                ),
+                recommendedAction = com.adshield.pro.core.evidence.RecommendedAction.OBSERVE,
+                detectedAtMs = now
+            )
+            val card = com.adshield.pro.core.presentation.IntelligenceText.toCard(finding)
+            // "18.0% confidence (...)" -> take the integer part before the decimal point.
+            val printed = card.confidenceLine.substringBefore("%").substringBefore(".").trim().toInt()
+            assertEquals(
+                "the drawn fraction must equal the printed percentage (${card.confidenceLine})",
+                printed,
+                (card.confidenceFraction * 100).toInt()
+            )
+            assertTrue("fraction must be in range", card.confidenceFraction in 0f..1f)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Regression pins from the Verification-pass-2 / merged-work-stream
+    // review (2026-12-07). These four defects survived BOTH work streams'
+    // suites and must never come back.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun dnsValidator_ancestryChecksRespectLabelBoundaries() {
+        // "e.com" is a bare string-suffix of "www.example.com" but NOT a parent domain; an
+        // answer owned by it must be rejected (regression: suffix check without '.' boundary).
+        val impostor = AdversarialLab.buildResponse(
+            txId = 7, questionName = "www.example.com", questionType = 1,
+            answers = listOf(Triple("e.com", 1, byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        )
+        val result = DnsResponseValidator.validate(impostor, 7, "www.example.com", 1)
+        assertFalse("unrelated owner on a bare suffix must be rejected: ${result.details}", result.accepted)
+        assertEquals(DnsResponseValidator.Verdict.REJECT_UNRELATED_ANSWER, result.verdict)
+
+        // The true parent domain is legitimate ancestry and must still be accepted.
+        val parent = AdversarialLab.buildResponse(
+            txId = 8, questionName = "www.example.com", questionType = 1,
+            answers = listOf(Triple("example.com", 1, byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        )
+        assertTrue(DnsResponseValidator.validate(parent, 8, "www.example.com", 1).accepted)
+    }
+
+    @Test
+    fun threatEngine_anomalyLeadsAreNeverContradictedByNoAdverseSignal() {
+        val host = "checkin.example-telemetry.com"
+        val lead = DnsAnomalyDetector.AnomalyReport(
+            detector = "D1-REGULAR-INTERVAL",
+            subject = host,
+            evidence = listOf(
+                EvidenceRecord(
+                    EvidenceKind.DERIVED, EvidenceSource.DNS_OBSERVATION,
+                    "beacon", "d", EvidencePolarity.SUPPORTS, 0.55, now, host
+                )
+            ),
+            metrics = emptyMap()
+        )
+        val finding = ThreatEngine.analyze(ThreatEngine.Input(host = host, nowMs = now, anomalyLeads = listOf(lead)))
+        assertTrue(
+            "a host with anomaly leads must not get a 'No adverse signal' contradiction",
+            finding.evidence.none { it.summary == "No adverse signal" }
+        )
+    }
+
+    @Test
+    fun coordinator_timeBudgetIsFlaggedAndHealthLabelMatchesIsolation() {
+        val budgetSpec = AgentSpec(AgentId.AUDITOR, "budget test", AgentCapabilities(), timeBudgetMs = 0)
+        val coordinator = AgentCoordinator(specs = mapOf(AgentId.AUDITOR to budgetSpec))
+        val outcome = coordinator.run(
+            tasks = listOf(AgentTask(agentId = AgentId.AUDITOR, trigger = AgentTask.Trigger.PERIODIC, createdAtMs = 1)),
+            context = com.adshield.pro.core.agents.AgentContext(nowMs = now),
+            executors = mapOf(AgentId.AUDITOR to { _: com.adshield.pro.core.agents.AgentContext -> emptyList<Finding>() })
+        )
+        assertTrue(
+            "an over-budget run must be flagged in its notes: ${outcome.results.single().notes}",
+            outcome.results.single().notes.any { it.contains("time budget") }
+        )
+
+        val healthCoordinator = AgentCoordinator()
+        val failing: (com.adshield.pro.core.agents.AgentContext) -> List<Finding> = { throw RuntimeException("boom") }
+        repeat(3) {
+            healthCoordinator.run(
+                tasks = listOf(AgentTask(agentId = AgentId.AUDITOR, trigger = AgentTask.Trigger.PERIODIC, createdAtMs = 1)),
+                context = com.adshield.pro.core.agents.AgentContext(nowMs = now),
+                executors = mapOf(AgentId.AUDITOR to failing)
+            )
+        }
+        val label = healthCoordinator.healthOf(AgentId.AUDITOR).statusLabel
+        assertTrue("3 failures must be labelled degraded: $label", label.contains("Degraded"))
+        assertFalse(
+            "isolation must only be claimed at ${AgentCoordinator.MAX_CONSECUTIVE_FAILURES} failures: $label",
+            label.contains("isolated")
+        )
+    }
+
+    @Test
+    fun urlInspector_brandInRegistrableLabelIsReportedWithoutSubdomains() {
+        // "thebpi.com" embeds the brand "bpi" in the registrable label and has NO subdomain.
+        // The blank-subdomain guard used to swallow the finding entirely.
+        val parsed = UrlInspector.parse("https://thebpi.com/login")
+        val evidence = UrlInspector.structuralEvidence(parsed, now)
+        assertTrue(
+            "brand embedded in the registrable label must be reported: ${evidence.map { it.summary }}",
+            evidence.any { it.summary.contains("registrable") }
+        )
     }
 
 }

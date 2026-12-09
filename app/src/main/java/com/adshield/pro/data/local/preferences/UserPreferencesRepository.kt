@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -18,6 +19,9 @@ import com.adshield.pro.domain.model.DnsResolverConfig
 import com.adshield.pro.domain.model.GameSessionRecord
 import com.adshield.pro.domain.model.GamingProfile
 import com.adshield.pro.domain.model.ProtectionMode
+import com.adshield.pro.domain.model.ResolverConfigValidator
+import com.adshield.pro.data.local.preferences.ConfigurationSettingsValidator
+import com.adshield.pro.engine.browser.BrowserContentBlocker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -26,6 +30,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 private val Context.adShieldDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "adshield_pro_preferences"
@@ -37,6 +45,10 @@ data class AppSettingsState(
     val darkThemeMode: DarkThemePreference = DarkThemePreference.DARK,
     val protectionMode: ProtectionMode = ProtectionMode.STANDARD,
     val resolverConfig: DnsResolverConfig = DnsResolverConfig(),
+    /** User switch for hostile upstream-answer rejection. Persisted; survives process death. */
+    val answerValidationEnabled: Boolean = true,
+    /** User switch for DNS-0x20 QNAME case randomisation. Persisted; survives process death. */
+    val qnameCaseRandomisationEnabled: Boolean = true,
     val detailedDnsLoggingEnabled: Boolean = true,
     val logRetentionDays: Int = 7,
     val autoUpdateFiltersEnabled: Boolean = true,
@@ -61,7 +73,11 @@ data class AppSettingsState(
     val gameBoosterTempWarningCelsius: Int = 41,
     val gameSessionRecords: List<GameSessionRecord> = emptyList(),
     val batteryMode: BatteryMode = BatteryMode.SMART_AUTOMATIC,
-    val lastSmartBoostEpochMs: Long = 0L
+    val lastSmartBoostEpochMs: Long = 0L,
+    // --- EV-006 / EV-010: adaptive rules and honest coverage (default OFF for the
+    // one that blocks anything; the others are visibility-only and default ON) ---
+    val adaptiveRulesEnabled: Boolean = false,
+    val bypassVisibilityEnabled: Boolean = true
 )
 
 enum class DarkThemePreference(val label: String) {
@@ -91,6 +107,8 @@ class UserPreferencesRepository @Inject constructor(
         val CUSTOM_IPV4_PRIMARY = stringPreferencesKey("custom_ipv4_primary")
         val CUSTOM_IPV4_SECONDARY = stringPreferencesKey("custom_ipv4_secondary")
         val ENABLE_IPV6 = booleanPreferencesKey("enable_ipv6")
+        val ANSWER_VALIDATION = booleanPreferencesKey("upstream_answer_validation")
+        val QNAME_0X20 = booleanPreferencesKey("qname_case_randomisation")
         val DETAILED_LOGGING = booleanPreferencesKey("detailed_dns_logging_enabled")
         val LOG_RETENTION_DAYS = intPreferencesKey("log_retention_days")
         val AUTO_UPDATE_FILTERS = booleanPreferencesKey("auto_update_filters")
@@ -103,6 +121,8 @@ class UserPreferencesRepository @Inject constructor(
         val BROWSER_BLOCK_3P_COOKIES = booleanPreferencesKey("browser_block_3p_cookies")
         val BROWSER_JS_ENABLED = booleanPreferencesKey("browser_js_enabled")
         val CUSTOM_COSMETIC_SELECTORS = stringSetPreferencesKey("custom_cosmetic_selectors")
+        val ADAPTIVE_RULES_ENABLED = booleanPreferencesKey("adaptive_rules_enabled")
+        val BYPASS_VISIBILITY_ENABLED = booleanPreferencesKey("bypass_visibility_enabled")
 
         // Optimizer & Smart Boost keys
         val SMART_AUTO_OPTIMIZE = booleanPreferencesKey("smart_auto_optimize_enabled")
@@ -166,6 +186,11 @@ class UserPreferencesRepository @Inject constructor(
                 customSecondaryIpv4 = prefs[Keys.CUSTOM_IPV4_SECONDARY] ?: "1.0.0.1",
                 enableIpv6 = prefs[Keys.ENABLE_IPV6] ?: true
             ),
+            // Hostile-answer validation and 0x20 QNAME randomisation are security switches the user
+            // can turn off. They MUST survive process death: a switch that silently flips back to ON
+            // after a restart tells the user something untrue about their own device.
+            answerValidationEnabled = prefs[Keys.ANSWER_VALIDATION] ?: true,
+            qnameCaseRandomisationEnabled = prefs[Keys.QNAME_0X20] ?: true,
             detailedDnsLoggingEnabled = prefs[Keys.DETAILED_LOGGING] ?: true,
             logRetentionDays = prefs[Keys.LOG_RETENTION_DAYS] ?: 7,
             autoUpdateFiltersEnabled = prefs[Keys.AUTO_UPDATE_FILTERS] ?: true,
@@ -178,6 +203,8 @@ class UserPreferencesRepository @Inject constructor(
             browserBlockThirdPartyCookies = prefs[Keys.BROWSER_BLOCK_3P_COOKIES] ?: true,
             browserJavaScriptEnabled = prefs[Keys.BROWSER_JS_ENABLED] ?: true,
             customCosmeticSelectors = prefs[Keys.CUSTOM_COSMETIC_SELECTORS] ?: emptySet(),
+            adaptiveRulesEnabled = prefs[Keys.ADAPTIVE_RULES_ENABLED] ?: false,
+            bypassVisibilityEnabled = prefs[Keys.BYPASS_VISIBILITY_ENABLED] ?: true,
             smartAutoOptimizeEnabled = prefs[Keys.SMART_AUTO_OPTIMIZE] ?: true,
             autoJunkCleanIntervalHours = prefs[Keys.AUTO_JUNK_CLEAN_HOURS] ?: 24,
             excludedJunkPaths = prefs[Keys.EXCLUDED_JUNK_PATHS] ?: emptySet(),
@@ -193,70 +220,190 @@ class UserPreferencesRepository @Inject constructor(
         )
     }
 
+    /**
+     * Hot-path settings memo, shared by the VPN service.
+     *
+     * Reading settings costs a DataStore emit plus a decode of every preference; the DNS service
+     * needs the protection mode for every query. The memo is invalidated by [writeAndInvalidate],
+     * which every setter below funnels through.
+     */
+    val hotPathSettings = com.adshield.pro.core.dns.SettingsMemo<AppSettingsState>(ttlMs = 2_000L)
+
+    private suspend fun editSettings(block: suspend (MutablePreferences) -> Unit) {
+        hotPathSettings.invalidate()
+        context.adShieldDataStore.edit(block)
+        hotPathSettings.invalidate()
+    }
+
+    /** A settings snapshot suitable for the per-query path. */
+    suspend fun getHotSettings(): AppSettingsState =
+        hotPathSettings.getOrLoad(System.currentTimeMillis()) { getSettingsSnapshot() }
+
     suspend fun getSettingsSnapshot(): AppSettingsState = settingsFlow.first()
 
+    init {
+        // Automatic invalidation. Rather than hunting 26 DataStore write sites (and forgetting the
+        // 27th), the memo listens to the preference flow itself: every emit means the underlying
+        // values changed, so the cached snapshot can no longer be trusted.
+        //
+        // The subscription is deliberately process-lifetime and unbounded-free: DataStore emits on
+        // IO, and this collector does one assignment per change. It is cancelled with the process,
+        // which is exactly the lifetime the memo has.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            settingsFlow.collect { hotPathSettings.invalidate() }
+        }
+    }
+
     suspend fun setVpnShouldRemainActive(active: Boolean) {
-        context.adShieldDataStore.edit { it[Keys.VPN_ACTIVE] = active }
+        editSettings { it[Keys.VPN_ACTIVE] = active }
     }
 
     suspend fun setAutoStartOnBoot(enabled: Boolean) {
-        context.adShieldDataStore.edit { it[Keys.AUTO_START_BOOT] = enabled }
+        editSettings { it[Keys.AUTO_START_BOOT] = enabled }
     }
 
     suspend fun setDarkThemePreference(pref: DarkThemePreference) {
-        context.adShieldDataStore.edit { it[Keys.DARK_THEME] = pref.name }
+        editSettings { it[Keys.DARK_THEME] = pref.name }
     }
 
     suspend fun setProtectionMode(mode: ProtectionMode) {
-        context.adShieldDataStore.edit { it[Keys.PROTECTION_MODE] = mode.name }
+        editSettings { it[Keys.PROTECTION_MODE] = mode.name }
     }
 
     suspend fun updateResolverConfig(config: DnsResolverConfig) {
-        context.adShieldDataStore.edit { prefs ->
-            prefs[Keys.DNS_PRESET] = config.preset.name
-            prefs[Keys.DNS_PROTOCOL] = config.protocol.name
-            prefs[Keys.CUSTOM_DOH_URL] = config.customDohUrl.trim()
-            prefs[Keys.CUSTOM_DOT_HOST] = config.customDotHost.trim()
-            prefs[Keys.CUSTOM_IPV4_PRIMARY] = config.customPrimaryIpv4.trim()
-            prefs[Keys.CUSTOM_IPV4_SECONDARY] = config.customSecondaryIpv4.trim()
-            prefs[Keys.ENABLE_IPV6] = config.enableIpv6
+        require(ResolverConfigValidator.validate(config) == null) { "Invalid DNS resolver configuration" }
+        editSettings { prefs -> writeResolverConfig(prefs, config) }
+    }
+
+    private fun writeResolverConfig(prefs: MutablePreferences, config: DnsResolverConfig) {
+        prefs[Keys.DNS_PRESET] = config.preset.name
+        prefs[Keys.DNS_PROTOCOL] = config.protocol.name
+        prefs[Keys.CUSTOM_DOH_URL] = config.customDohUrl.trim()
+        prefs[Keys.CUSTOM_DOT_HOST] = config.customDotHost.trim()
+        prefs[Keys.CUSTOM_IPV4_PRIMARY] = config.customPrimaryIpv4.trim()
+        prefs[Keys.CUSTOM_IPV4_SECONDARY] = config.customSecondaryIpv4.trim()
+        prefs[Keys.ENABLE_IPV6] = config.enableIpv6
+    }
+
+    /** Persists the answer-validation switch so the UI never misreports it after a restart. */
+    suspend fun setAnswerValidationEnabled(enabled: Boolean) {
+        editSettings { prefs -> prefs[Keys.ANSWER_VALIDATION] = enabled }
+    }
+
+    /** Persists the 0x20 QNAME randomisation switch. */
+    suspend fun setQnameCaseRandomisationEnabled(enabled: Boolean) {
+        editSettings { prefs -> prefs[Keys.QNAME_0X20] = enabled }
+    }
+
+    /** EV-006 master switch. OFF means no adaptive rule can ever block (the rollback). */
+    suspend fun setAdaptiveRulesEnabled(enabled: Boolean) {
+        editSettings { prefs -> prefs[Keys.ADAPTIVE_RULES_ENABLED] = enabled }
+    }
+
+    /** EV-010 visibility switch (labels only; never changes filtering). */
+    suspend fun setBypassVisibilityEnabled(enabled: Boolean) {
+        editSettings { prefs -> prefs[Keys.BYPASS_VISIBILITY_ENABLED] = enabled }
+    }
+
+    /** EV-010: how the device's Private DNS is configured — read-only, local, no network. */
+    fun readPrivateDnsState(): com.adshield.pro.core.dns.BypassVisibility.PrivateDnsState {
+        val raw = runCatching {
+            android.provider.Settings.Global.getString(
+                context.contentResolver,
+                "private_dns_mode"
+            )
+        }.getOrNull()
+        return com.adshield.pro.core.dns.BypassVisibility.parsePrivateDnsSetting(raw)
+    }
+
+    /**
+     * Atomically restores the portable portion of a configuration backup. A null resolver is
+     * used by version 1/2 backups, which predate resolver export, and preserves current DNS
+     * settings instead of silently replacing them with defaults.
+     */
+    suspend fun restoreConfigurationSettings(
+        protectionMode: ProtectionMode,
+        resolverConfig: DnsResolverConfig?,
+        browserSiteExceptions: Set<String>,
+        excludedAppPackages: Set<String>
+    ) {
+        val portable = ConfigurationSettingsValidator.validate(
+            resolverConfig = resolverConfig,
+            browserSiteExceptions = browserSiteExceptions,
+            excludedAppPackages = excludedAppPackages
+        ).getOrThrow()
+
+        editSettings { prefs ->
+            prefs[Keys.PROTECTION_MODE] = protectionMode.name
+            if (portable.resolverConfig != null) writeResolverConfig(prefs, portable.resolverConfig)
+            prefs[Keys.BROWSER_EXCEPTIONS] = portable.browserSiteExceptions
+            prefs[Keys.EXCLUDED_PACKAGES] = portable.excludedAppPackages
         }
     }
 
     suspend fun setDetailedDnsLogging(enabled: Boolean) {
-        context.adShieldDataStore.edit { it[Keys.DETAILED_LOGGING] = enabled }
+        editSettings { it[Keys.DETAILED_LOGGING] = enabled }
     }
 
     suspend fun setLogRetentionDays(days: Int) {
-        context.adShieldDataStore.edit { it[Keys.LOG_RETENTION_DAYS] = days.coerceIn(1, 90) }
+        editSettings { it[Keys.LOG_RETENTION_DAYS] = days.coerceIn(1, 90) }
     }
 
     suspend fun setAutoUpdateFilters(enabled: Boolean, intervalHours: Int) {
-        context.adShieldDataStore.edit {
+        editSettings {
             it[Keys.AUTO_UPDATE_FILTERS] = enabled
             it[Keys.UPDATE_INTERVAL_HOURS] = intervalHours.coerceIn(6, 168)
         }
     }
 
     suspend fun recordFilterUpdateTimestamp(epochMs: Long) {
-        context.adShieldDataStore.edit { it[Keys.LAST_FILTER_UPDATE_MS] = epochMs }
+        editSettings { it[Keys.LAST_FILTER_UPDATE_MS] = epochMs }
     }
 
     suspend fun toggleExcludedAppPackage(packageName: String, excluded: Boolean) {
-        context.adShieldDataStore.edit { prefs ->
+        val normalized = ConfigurationSettingsValidator.normalizePackageName(packageName) ?: return
+        editSettings { prefs ->
             val current = prefs[Keys.EXCLUDED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
-            if (excluded) current.add(packageName) else current.remove(packageName)
+            if (excluded) {
+                if (current.size < ConfigurationSettingsValidator.MAX_EXCLUDED_PACKAGES) current.add(normalized)
+            } else {
+                current.remove(normalized)
+            }
             prefs[Keys.EXCLUDED_PACKAGES] = current
         }
     }
 
     suspend fun toggleBrowserSiteException(host: String, allowlisted: Boolean) {
-        val normalized = host.trim().lowercase().removePrefix("www.")
-        if (normalized.isBlank()) return
-        context.adShieldDataStore.edit { prefs ->
+        val normalized = ConfigurationSettingsValidator.normalizeBrowserException(host) ?: return
+        editSettings { prefs ->
             val current = prefs[Keys.BROWSER_EXCEPTIONS]?.toMutableSet() ?: mutableSetOf()
-            if (allowlisted) current.add(normalized) else current.remove(normalized)
+            if (allowlisted) {
+                if (current.size < ConfigurationSettingsValidator.MAX_BROWSER_EXCEPTIONS) current.add(normalized)
+            } else {
+                current.remove(normalized)
+            }
             prefs[Keys.BROWSER_EXCEPTIONS] = current
+        }
+    }
+
+    /**
+     * Replaces both exception sets atomically (one DataStore write).
+     *
+     * A restore must reproduce the file's state. Calling the per-item toggles could only ever ADD,
+     * so exceptions granted after the backup was taken survived the restore - the user was left
+     * with a state their file never described.
+     */
+    suspend fun replaceExceptionSets(browserSiteExceptions: Set<String>, excludedAppPackages: Set<String>) {
+        val portable = ConfigurationSettingsValidator.validate(
+            resolverConfig = null,
+            browserSiteExceptions = browserSiteExceptions,
+            excludedAppPackages = excludedAppPackages
+        ).getOrThrow()
+        val normalizedSites = portable.browserSiteExceptions
+        val normalizedPackages = portable.excludedAppPackages
+        editSettings { prefs ->
+            prefs[Keys.BROWSER_EXCEPTIONS] = normalizedSites
+            prefs[Keys.EXCLUDED_PACKAGES] = normalizedPackages
         }
     }
 
@@ -266,7 +413,7 @@ class UserPreferencesRepository @Inject constructor(
         blockThirdPartyCookies: Boolean,
         javaScriptEnabled: Boolean
     ) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             prefs[Keys.BROWSER_COSMETIC] = cosmeticFiltering
             prefs[Keys.BROWSER_POPUP_BLOCK] = popupBlocking
             prefs[Keys.BROWSER_BLOCK_3P_COOKIES] = blockThirdPartyCookies
@@ -276,16 +423,16 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun addCustomCosmeticSelector(selector: String) {
         val trimmed = selector.trim()
-        if (trimmed.isBlank()) return
-        context.adShieldDataStore.edit { prefs ->
+        if (!BrowserContentBlocker.isSafeCosmeticSelector(trimmed)) return
+        editSettings { prefs ->
             val current = prefs[Keys.CUSTOM_COSMETIC_SELECTORS]?.toMutableSet() ?: mutableSetOf()
-            current.add(trimmed)
+            if (current.size < MAX_CUSTOM_COSMETIC_SELECTORS) current.add(trimmed)
             prefs[Keys.CUSTOM_COSMETIC_SELECTORS] = current
         }
     }
 
     suspend fun removeCustomCosmeticSelector(selector: String) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             val current = prefs[Keys.CUSTOM_COSMETIC_SELECTORS]?.toMutableSet() ?: mutableSetOf()
             current.remove(selector)
             prefs[Keys.CUSTOM_COSMETIC_SELECTORS] = current
@@ -295,7 +442,7 @@ class UserPreferencesRepository @Inject constructor(
     // --- Optimizer Persistence Methods ---
 
     suspend fun setSmartAutoOptimizeSchedule(enabled: Boolean, intervalHours: Int) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             prefs[Keys.SMART_AUTO_OPTIMIZE] = enabled
             prefs[Keys.AUTO_JUNK_CLEAN_HOURS] = intervalHours.coerceIn(6, 168)
         }
@@ -304,7 +451,7 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun addExcludedJunkPath(pathPattern: String) {
         val trimmed = pathPattern.trim()
         if (trimmed.isBlank()) return
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             val current = prefs[Keys.EXCLUDED_JUNK_PATHS]?.toMutableSet() ?: mutableSetOf()
             current.add(trimmed)
             prefs[Keys.EXCLUDED_JUNK_PATHS] = current
@@ -312,7 +459,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun removeExcludedJunkPath(pathPattern: String) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             val current = prefs[Keys.EXCLUDED_JUNK_PATHS]?.toMutableSet() ?: mutableSetOf()
             current.remove(pathPattern)
             prefs[Keys.EXCLUDED_JUNK_PATHS] = current
@@ -320,7 +467,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun recordCleanHistory(record: CleanHistoryRecord) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             val prevTotal = prefs[Keys.TOTAL_RECOVERED_BYTES_EVER] ?: 0L
             prefs[Keys.TOTAL_RECOVERED_BYTES_EVER] = prevTotal + record.bytesRecovered.coerceAtLeast(0L)
 
@@ -333,13 +480,13 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun recordSmartBoostTimestamp(epochMs: Long) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             prefs[Keys.LAST_SMART_BOOST_MS] = epochMs
         }
     }
 
     suspend fun toggleFavoriteGame(packageName: String, isFavorite: Boolean) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             val current = prefs[Keys.FAVORITE_GAME_PACKAGES]?.toMutableSet() ?: mutableSetOf()
             if (isFavorite) current.add(packageName) else current.remove(packageName)
             prefs[Keys.FAVORITE_GAME_PACKAGES] = current
@@ -351,7 +498,7 @@ class UserPreferencesRepository @Inject constructor(
         suppressNotifications: Boolean,
         tempWarningCelsius: Int
     ) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             prefs[Keys.GAMING_PROFILE] = profile.name
             prefs[Keys.GAME_SUPPRESS_NOTIF] = suppressNotifications
             prefs[Keys.GAME_TEMP_WARNING_C] = tempWarningCelsius.coerceIn(36, 50)
@@ -359,7 +506,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun recordGameSession(session: GameSessionRecord) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             val existing = prefs[Keys.GAME_SESSIONS_JSON]?.let { raw ->
                 runCatching { json.decodeFromString<List<GameSessionRecord>>(raw) }.getOrDefault(emptyList())
             } ?: emptyList()
@@ -369,8 +516,11 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setBatteryMode(mode: BatteryMode) {
-        context.adShieldDataStore.edit { prefs ->
+        editSettings { prefs ->
             prefs[Keys.BATTERY_MODE] = mode.name
         }
+    }
+    private companion object {
+        const val MAX_CUSTOM_COSMETIC_SELECTORS = 500
     }
 }

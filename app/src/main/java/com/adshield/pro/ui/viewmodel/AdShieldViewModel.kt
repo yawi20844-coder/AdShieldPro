@@ -17,6 +17,7 @@ import com.adshield.pro.domain.model.BatteryThermalSnapshot
 import com.adshield.pro.domain.model.CustomRule
 import com.adshield.pro.domain.model.DeviceHealthAssessment
 import com.adshield.pro.domain.model.DnsActivityRecord
+import com.adshield.pro.domain.model.DnsProviderPreset
 import com.adshield.pro.domain.model.DnsResolverConfig
 import com.adshield.pro.domain.model.DomainBlockCount
 import com.adshield.pro.domain.model.FilterEvaluationResult
@@ -32,6 +33,7 @@ import com.adshield.pro.domain.model.RuleCategory
 import com.adshield.pro.domain.model.RuleConflictReport
 import com.adshield.pro.domain.model.RuleMatchType
 import com.adshield.pro.domain.model.RuleType
+import com.adshield.pro.domain.model.ResolverConfigValidator
 import com.adshield.pro.domain.model.SmartBoostResult
 import com.adshield.pro.domain.model.SourceEffectiveness
 import com.adshield.pro.domain.model.StorageMetrics
@@ -51,6 +53,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import com.adshield.pro.core.presentation.IntelligenceText
+import com.adshield.pro.core.trust.TrustCompiler
+import com.adshield.pro.ui.screens.IntelligenceUiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -76,7 +81,8 @@ class AdShieldViewModel @Inject constructor(
     private val filterRuleEngine: FilterRuleEngine,
     private val upstreamDnsResolver: UpstreamDnsResolver,
     val browserContentBlocker: BrowserContentBlocker,
-    private val optimizerEngine: SystemOptimizerEngine
+    private val optimizerEngine: SystemOptimizerEngine,
+    private val adaptiveRulesCoordinator: com.adshield.pro.data.repository.AdaptiveRulesCoordinator
 ) : ViewModel() {
 
     val vpnState: StateFlow<VpnRuntimeState> = repository.vpnRuntimeState
@@ -134,6 +140,19 @@ class AdShieldViewModel @Inject constructor(
     private val _isCheckingForUpdates = MutableStateFlow(false)
     val isCheckingForUpdates: StateFlow<Boolean> = _isCheckingForUpdates.asStateFlow()
 
+    /** EV-006: learned rules (proposals + probation/promoted + full revert history). */
+    val adaptiveRules: StateFlow<List<com.adshield.pro.core.rules.AdaptiveRule>> = adaptiveRulesCoordinator.rules
+
+    /** EV-008: per-app privacy summary (memory-only window, 7-day retention in core). */
+    private val _appPrivacySummaries =
+        MutableStateFlow<List<com.adshield.pro.core.stats.AppSummary>>(emptyList())
+    val appPrivacySummaries: StateFlow<List<com.adshield.pro.core.stats.AppSummary>> =
+        _appPrivacySummaries.asStateFlow()
+
+    /** EV-010: the honest coverage line — never claims to filter the whole device. */
+    private val _bypassStatus = MutableStateFlow<String>("")
+    val bypassStatus: StateFlow<String> = _bypassStatus.asStateFlow()
+
     private val _sandboxTestResult = MutableStateFlow<FilterEvaluationResult?>(null)
     val sandboxTestResult: StateFlow<FilterEvaluationResult?> = _sandboxTestResult.asStateFlow()
 
@@ -178,7 +197,297 @@ class AdShieldViewModel @Inject constructor(
     private val _isDndPolicyGranted = MutableStateFlow(optimizerEngine.isDoNotDisturbAccessGranted())
     val isDndPolicyGranted: StateFlow<Boolean> = _isDndPolicyGranted.asStateFlow()
 
+    // ---------------------------------------------------------------------------------------
+    // OMNISHIELD X intelligence surface.
+    //
+    // Additive by design: nothing above this block was modified, and the intelligence state is a
+    // separate flow so a failure inside it cannot disturb DNS state, statistics or settings.
+    // ---------------------------------------------------------------------------------------
+    private val _intelligenceState = MutableStateFlow(IntelligenceUiState())
+    val intelligenceState: StateFlow<IntelligenceUiState> = _intelligenceState.asStateFlow()
+
+    /**
+     * The findings behind the cards. Cards are for rendering; receipts must be built from the
+     * original objects, because a receipt that reconstructs a finding with guessed severity and
+     * empty evidence proves nothing about what was actually detected.
+     */
+    private var lastFindings: List<com.adshield.pro.core.evidence.Finding> = emptyList()
+
+    /** Local trust table. In-memory for now; persistence is EV-006 and needs a Room migration. */
+    private val trustStates = java.util.concurrent.ConcurrentHashMap<String, TrustCompiler.NameState>()
+
+    private fun refreshIntelligenceState() {
+        val current = _intelligenceState.value
+        val now = System.currentTimeMillis()
+        val policy = TrustCompiler.compile(trustStates.values, now)
+        // Same snapshot the scan uses, recomputed here so the card is populated even before the
+        // first full analysis pass (the user should not have to press "Analyse" to see that a
+        // beacon is happening). Pure function over the log flow: no extra I/O.
+        val anomalySnapshot = runCatching {
+            com.adshield.pro.core.intel.DnsAnomalyDetector.analyze(
+                recentLogs.value
+                    .filter { it.timestampEpochMs >= now - 30L * 60_000L }
+                    .map { log ->
+                        com.adshield.pro.core.intel.DnsAnomalyDetector.DnsEvent(
+                            timestampMs = log.timestampEpochMs,
+                            host = log.domain,
+                            qType = log.queryType
+                        )
+                    },
+                now
+            )
+        }.getOrDefault(emptyList())
+        _intelligenceState.value = current.copy(
+            anomalyLeads = anomalySnapshot.size,
+            lastAnomalyLead = anomalySnapshot.firstOrNull()?.let { "${it.detector}: ${it.subject}" },
+            trustedNames = policy.trustedNames.size,
+            revokedNames = policy.revokedNames.size,
+            trustCandidates = trustStates.size - policy.trustedNames.size - policy.revokedNames.size,
+            acceptedAnswers = upstreamDnsResolver.acceptedAnswerCount(),
+            rejectedAnswers = upstreamDnsResolver.rejectedAnswerCount(),
+            validationActive = upstreamDnsResolver.validateUpstreamAnswers,
+            qnameCaseRandomisationActive = upstreamDnsResolver.useQnameCaseRandomisation,
+            cloakingObservations = upstreamDnsResolver.cloakingObservationCount(),
+            dnssecBearingAnswers = upstreamDnsResolver.dnssecBearingAnswerCount(),
+            edns0Active = upstreamDnsResolver.useEdns0,
+            upstreamRejectedEdns = upstreamDnsResolver.lastUpstreamRejectedEdns,
+            lastCloakingChain = upstreamDnsResolver.lastCloakingObservation?.let { obs ->
+                obs.chain.joinToString(" -> ")
+            }
+        )
+    }
+
+    /**
+     * User-visible switch for hostile-answer rejection. The choice is persisted so it survives a
+     * restart; the UI must never show "Active" for a setting the resolver no longer honours.
+     */
+    /** EV-006 master switch: OFF is an immediate rollback (nothing learned can block). */
+    fun setAdaptiveRulesEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAdaptiveRulesEnabled(enabled) }
+        showFeedback(
+            if (enabled) "Adaptive rules ON. Learned rules run in probation and auto-revert if anything breaks."
+            else "Adaptive rules OFF. Nothing learned will block; curated rules are unaffected."
+        )
+    }
+
+    /** EV-010 visibility switch (labels only — filtering behaviour never changes). */
+    fun setBypassVisibilityEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setBypassVisibilityEnabled(enabled) }
+    }
+
+    /** EV-006 consent: on = activate (probation), off = revert with an honest reason. */
+    fun setAdaptiveRuleConsent(ruleId: String, consent: Boolean) {
+        adaptiveRulesCoordinator.setConsent(ruleId, consent, System.currentTimeMillis())
+        showFeedback(
+            if (consent) "Rule $ruleId consented — it now runs in probation."
+            else "Rule $ruleId reverted — consent withdrawn."
+        )
+    }
+
+    /** EV-006: "it broke something" — immediate auto-revert, kept in the audit trail. */
+    fun reportAdaptiveRuleBreakage(ruleId: String) {
+        adaptiveRulesCoordinator.reportBreakage(ruleId, System.currentTimeMillis())
+        showFeedback("Rule $ruleId reverted after your breakage report. The revert is recorded.")
+    }
+
+    fun setAnswerValidationEnabled(enabled: Boolean) {
+        upstreamDnsResolver.validateUpstreamAnswers = enabled
+        viewModelScope.launch { preferencesRepository.setAnswerValidationEnabled(enabled) }
+        refreshIntelligenceState()
+        showFeedback(
+            if (enabled) "Hostile answer rejection enabled"
+            else "Hostile answer rejection disabled - forged answers will not be rejected"
+        )
+    }
+
+    /** User-visible switch for DNS-0x20 QNAME case randomisation. Persisted like validation. */
+    fun setQnameCaseRandomisationEnabled(enabled: Boolean) {
+        upstreamDnsResolver.useQnameCaseRandomisation = enabled
+        viewModelScope.launch { preferencesRepository.setQnameCaseRandomisationEnabled(enabled) }
+        showFeedback(
+            if (enabled) "QNAME case randomisation enabled"
+            else "QNAME case randomisation disabled - spoofing detection weakened"
+        )
+    }
+
+    /**
+     * Runs the on-device analysis pass. Deliberately scoped to data the app already owns
+     * (recent DNS logs, custom rules, bundled brand corpus) so nothing leaves the device and the
+     * pass cannot block the DNS pipeline.
+     */
+    fun runIntelligenceAnalysis() {
+        val current = _intelligenceState.value
+        if (current.isAnalysing) return
+        _intelligenceState.value = current.copy(isAnalysing = true)
+        viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
+            val findings = ArrayList<com.adshield.pro.core.evidence.Finding>()
+            val now = System.currentTimeMillis()
+
+            // 0. Behavioural analysis of the session's query stream.
+            //
+            // DnsAnomalyDetector (beaconing, tunnelling, NXDOMAIN bursts, rebinding) was fully
+            // implemented and unit-tested but had NO caller in the running app: the findings it
+            // can produce never reached a user. Reconstructing the events here from the log the
+            // resolver already writes keeps the detector's contract intact - it is pure and works
+            // on a snapshot - and makes the detectors live.
+            //
+            // rcode is deliberately left null. Blocked names never reach an upstream, so their
+            // RCODE is unknown, and the block decision itself is already reported by the rule
+            // engine. Passing a fabricated 3 here would invent NXDOMAINs.
+            val recentWindowMs = 30L * 60_000L
+            val anomalyWindow = recentLogs.value.filter { it.timestampEpochMs >= now - recentWindowMs }
+            val anomalyEvents = anomalyWindow.map { log ->
+                com.adshield.pro.core.intel.DnsAnomalyDetector.DnsEvent(
+                    timestampMs = log.timestampEpochMs,
+                    host = log.domain,
+                    qType = log.queryType,
+                    rcode = null,
+                    answerAddresses = emptyList()
+                )
+            }
+            val anomalyReports = com.adshield.pro.core.intel.DnsAnomalyDetector.analyze(anomalyEvents, now)
+
+            // EV-006: strong behavioural leads about endpoints not in any list become
+            // PROPOSED learned rules. Proposals block nothing until the user consents,
+            // and duplicates are refused inside the engine.
+            if (settingsState.value.adaptiveRulesEnabled) {
+                for (report in anomalyReports) {
+                    if (report.evidence.any { it.weight >= 0.45 }) {
+                        val vendor = com.adshield.pro.core.intel.AetherPlaybook.classify(report.subject)?.vendor
+                            ?: "Behavioural (beacon pattern)"
+                        adaptiveRulesCoordinator.proposeFromEvidence(
+                            vendor = vendor,
+                            domain = report.subject,
+                            provenance = "DnsAnomalyDetector ${report.detector}",
+                            nowMs = now
+                        )
+                    }
+                }
+            }
+            val leadsBySite = anomalyReports.groupBy { report ->
+                com.adshield.pro.core.intel.DomainUtils.registrableDomain(report.subject)
+            }
+
+            // 1. Structural analysis of names the user actually resolved this session.
+            // Uses the already-exposed StateFlow instead of reaching into the DAO: no new
+            // repository API, no database read on this path.
+            val domains = recentLogs.value
+                .map { it.domain }
+                .distinct()
+                .take(200)
+            for (domain in domains) {
+                val site = com.adshield.pro.core.intel.DomainUtils.registrableDomain(domain)
+                val assessment = com.adshield.pro.core.intel.ThreatEngine.analyze(
+                    com.adshield.pro.core.intel.ThreatEngine.Input(
+                        host = domain,
+                        nowMs = now,
+                        anomalyLeads = leadsBySite[site].orEmpty()
+                    )
+                )
+                if (assessment.severity.rank >= com.adshield.pro.core.evidence.Severity.LOW.rank) {
+                    findings.add(assessment)
+                }
+                val state = trustStates[domain] ?: TrustCompiler.NameState(domain)
+                trustStates[domain] = if (TrustCompiler.classify(assessment)) {
+                    TrustCompiler.observeClean(state, now)
+                } else {
+                    TrustCompiler.observeAdverse(state, now)
+                }
+            }
+
+            // 2. Surface the compiled trust table's own safety audit if it ever disagrees.
+            val auditViolations = TrustCompiler.audit(trustStates.values, now)
+
+            // EV-008: per-app privacy summary over the bounded in-memory window.
+            _appPrivacySummaries.value = com.adshield.pro.core.stats.AppPrivacySummary.summarize(
+                records = repository.perAppDomainSnapshot,
+                nowMs = now
+            )
+
+            // EV-010: honest coverage line. Counts only what reached the filter, and names
+            // the bypass signals it has actually seen (in-app DoH / Private DNS).
+            _bypassStatus.value = if (settingsState.value.bypassVisibilityEnabled) {
+                val resolverSignals = recentLogs.value.count {
+                    com.adshield.pro.core.dns.BypassVisibility.isKnownResolverEndpoint(it.domain)
+                }
+                val privateDnsSignals = when (preferencesRepository.readPrivateDnsState()) {
+                    com.adshield.pro.core.dns.BypassVisibility.PrivateDnsState.PROVIDER,
+                    com.adshield.pro.core.dns.BypassVisibility.PrivateDnsState.OPPORTUNISTIC -> 1
+                    else -> 0
+                }
+                com.adshield.pro.core.dns.BypassVisibility.coverageLabel(
+                    filteredQueries = allTimeTotalQueries.value,
+                    bypassSignals = resolverSignals + privateDnsSignals
+                )
+            } else {
+                "Bypass visibility is off — coverage is not being reported."
+            }
+
+            val elapsed = System.currentTimeMillis() - startedAt
+            lastFindings = findings
+                .sortedByDescending { it.severity.rank * 1000.0 + it.confidence }
+            val risk = com.adshield.pro.core.presentation.RiskIndex.compute(
+                findings = findings.map { it.severity },
+                rejectedAnswers = upstreamDnsResolver.rejectedAnswerCount()
+            ).toFloat()
+            val constellation = findings
+                .take(24)
+                .mapIndexed { index, finding ->
+                    com.adshield.pro.ui.components.ConstellationNode(
+                        label = finding.subject,
+                        ring = 1 + (index % 3),
+                        severity = (finding.severity.rank / 4f).coerceIn(0f, 1f),
+                        confidence = finding.confidence.toFloat()
+                    )
+                }
+            _intelligenceState.value = _intelligenceState.value.copy(
+                findings = findings
+                    .sortedByDescending { it.severity.rank * 1000.0 + it.confidence }
+                    .map { IntelligenceText.toCard(it) },
+                highOrCritical = findings.count {
+                    it.severity.rank >= com.adshield.pro.core.evidence.Severity.HIGH.rank
+                },
+                riskTrend = com.adshield.pro.core.presentation.RiskIndex.pushTrend(
+                    _intelligenceState.value.riskTrend, risk
+                ),
+                constellation = constellation,
+                isAnalysing = false,
+                lastRunLabel = if (elapsed < 1000) "${elapsed}ms ago" else "${elapsed / 1000}s ago",
+                auditTrail = auditViolations.mapIndexed { index, violation ->
+                    IntelligenceUiState.AuditRow(
+                        id = "trust-$index",
+                        agent = "TRUST COMPILER",
+                        outcome = "invariant violated",
+                        detail = violation
+                    )
+                }
+            )
+            refreshIntelligenceState()
+        }
+    }
+
+    /** Exports the hash-chained receipt of current findings as JSON for offline verification. */
+    fun exportEvidenceReceipts(onReady: (String) -> Unit) {
+        var chain = emptyList<com.adshield.pro.core.evidence.EvidenceReceipts.Receipt>()
+        // Receipts are built from the original findings, preserving severity, confidence, claim
+        // type and evidence count. Anything less would be a receipt for a different claim.
+        for (finding in lastFindings) {
+            chain = chain + com.adshield.pro.core.evidence.EvidenceReceipts.append(chain, finding)
+        }
+        onReady(com.adshield.pro.core.evidence.EvidenceReceipts.export(chain))
+    }
+
     init {
+        // Apply the persisted DNS security switches to the live resolver. Without this the resolver
+        // always started with validation ON, so a user who had turned it OFF was silently given a
+        // different configuration on every restart while the UI reported their (stale) choice.
+        viewModelScope.launch {
+            val persisted = preferencesRepository.getSettingsSnapshot()
+            upstreamDnsResolver.validateUpstreamAnswers = persisted.answerValidationEnabled
+            upstreamDnsResolver.useQnameCaseRandomisation = persisted.qnameCaseRandomisationEnabled
+            refreshIntelligenceState()
+        }
         viewModelScope.launch {
             customRules.collect {
                 refreshRuleConflicts()
@@ -190,6 +499,7 @@ class AdShieldViewModel @Inject constructor(
             loadInstalledGames()
             while (isActive) {
                 refreshSystemTelemetry()
+                refreshIntelligenceState()
                 delay(5000L)
             }
         }
@@ -412,21 +722,22 @@ class AdShieldViewModel @Inject constructor(
         val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
             action = AdShieldVpnService.ACTION_STOP_VPN
         }
-        appContext.startService(intent)
+        ContextCompat.startForegroundService(appContext, intent)
     }
 
     fun pauseVpnService() {
         val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
             action = AdShieldVpnService.ACTION_PAUSE_VPN
         }
-        appContext.startService(intent)
+        ContextCompat.startForegroundService(appContext, intent)
     }
 
     fun resumeVpnService() {
         val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
             action = AdShieldVpnService.ACTION_RESUME_VPN
         }
-        appContext.startService(intent)
+        // Resume may need to start the tunnel, so it must use the foreground-service path.
+        ContextCompat.startForegroundService(appContext, intent)
     }
 
     // --- Protection Modes ---
@@ -442,12 +753,20 @@ class AdShieldViewModel @Inject constructor(
     // --- DNS Resolver Settings ---
 
     fun updateDnsResolverConfig(config: DnsResolverConfig) {
+        val validationError = ResolverConfigValidator.validate(config)
+        if (validationError != null) {
+            showFeedback(validationError)
+            return
+        }
         viewModelScope.launch {
-            val prevIpv6 = settingsState.value.resolverConfig.enableIpv6
+            val previousSettings = preferencesRepository.getSettingsSnapshot()
             preferencesRepository.updateResolverConfig(config)
             upstreamDnsResolver.clearCache()
-            repository.syncRuntimeModeAndResolver(settingsState.value.protectionMode, settingsState.value.copy(resolverConfig = config))
-            if (prevIpv6 != config.enableIpv6) {
+            repository.syncRuntimeModeAndResolver(
+                previousSettings.protectionMode,
+                previousSettings.copy(resolverConfig = config)
+            )
+            if (previousSettings.resolverConfig.enableIpv6 != config.enableIpv6) {
                 reloadTunnelIfConnected()
             }
             showFeedback("DNS Resolver updated to ${config.preset.displayName} (${config.protocol.label})")
@@ -587,16 +906,28 @@ class AdShieldViewModel @Inject constructor(
         }
     }
 
-    fun importRulesText(text: String) {
-        viewModelScope.launch {
-            val count = repository.importRulesFromText(text)
+    suspend fun importRulesText(text: String): Result<Int> = try {
+        val result = repository.importRulesFromText(text)
+        result.onSuccess { count ->
             upstreamDnsResolver.clearCache()
             refreshRuleConflicts()
             showFeedback("Imported $count valid domain rule(s).")
+        }.onFailure { error ->
+            showFeedback("Import failed: ${error.message ?: "Invalid rule data"}")
         }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
-    suspend fun exportRulesText(): String = repository.exportRulesAsText()
+    suspend fun exportRulesText(): Result<String> = try {
+        Result.success(repository.exportRulesAsText())
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
 
     fun testDomainInSandbox(domainInput: String) {
         _sandboxTestResult.value = filterRuleEngine.evaluate(domainInput)
@@ -695,6 +1026,10 @@ class AdShieldViewModel @Inject constructor(
     }
 
     fun addCustomCosmeticSelector(selector: String) {
+        if (!BrowserContentBlocker.isSafeCosmeticSelector(selector)) {
+            showFeedback("Invalid selector. Use a simple CSS selector without braces, semicolons, quotes, or url().")
+            return
+        }
         viewModelScope.launch {
             preferencesRepository.addCustomCosmeticSelector(selector)
             showFeedback("Added custom CSS element-hiding selector: $selector")
@@ -713,12 +1048,26 @@ class AdShieldViewModel @Inject constructor(
 
     fun restoreFullBackupJson(rawJson: String) {
         viewModelScope.launch {
+            val previousSettings = preferencesRepository.getSettingsSnapshot()
             val res = repository.restoreConfigurationFromJson(rawJson)
             res.fold(
-                onSuccess = { ruleCount ->
+                onSuccess = { outcome ->
+                    val restoredSettings = preferencesRepository.getSettingsSnapshot()
                     upstreamDnsResolver.clearCache()
+                    repository.syncRuntimeModeAndResolver(
+                        restoredSettings.protectionMode,
+                        restoredSettings
+                    )
+                    if (previousSettings.resolverConfig.enableIpv6 != restoredSettings.resolverConfig.enableIpv6 ||
+                        previousSettings.excludedAppPackages != restoredSettings.excludedAppPackages
+                    ) {
+                        reloadTunnelIfConnected()
+                    }
                     refreshRuleConflicts()
-                    showFeedback("Restored configuration backup ($ruleCount custom rules).")
+                    val summary = "Restored ${outcome.restoredRules} custom rules."
+                    val dropped = if (outcome.rejectedRules.isEmpty()) "" else
+                        " ${outcome.rejectedRules.size} rule(s) could not be restored."
+                    showFeedback(summary + dropped)
                 },
                 onFailure = { err ->
                     showFeedback("Restore failed: ${err.message}")
@@ -735,7 +1084,7 @@ class AdShieldViewModel @Inject constructor(
             val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
                 action = AdShieldVpnService.ACTION_RELOAD_TUNNEL_CONFIG
             }
-            appContext.startService(intent)
+            ContextCompat.startForegroundService(appContext, intent)
         }
     }
 }

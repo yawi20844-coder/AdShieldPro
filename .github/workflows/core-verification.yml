@@ -10,13 +10,43 @@ on:
   push:
     paths:
       - "app/src/main/java/com/adshield/pro/core/**"
+      - "app/src/main/java/com/adshield/pro/domain/model/**"
+      - "app/src/main/java/com/adshield/pro/data/repository/BundledFilterCatalog.kt"
+      - "app/src/main/java/com/adshield/pro/data/repository/ConfigurationImportValidator.kt"
+      - "app/src/main/java/com/adshield/pro/data/local/preferences/ConfigurationSettingsValidator.kt"
+      - "app/src/main/java/com/adshield/pro/engine/**"
+      - "app/src/main/java/com/adshield/pro/service/**"
+      - "app/src/main/AndroidManifest.xml"
+      - "app/src/main/java/com/adshield/pro/update/**"
+      - "app/src/main/assets/*.txt"
       - "app/src/test/java/com/adshield/pro/core/**"
+      - "app/src/test/java/com/adshield/pro/engine/dns/**"
+      - "app/src/test/java/com/adshield/pro/*FilterProfileTest.kt"
+      - "app/src/test/java/com/adshield/pro/VideoPlaybackGuardTest.kt"
+      - "app/src/test/java/com/adshield/pro/FilterRuleEnginePrecedenceTest.kt"
+      - "app/src/test/java/com/adshield/pro/data/repository/ConfigurationImportValidatorTest.kt"
+      - "app/src/test/java/com/adshield/pro/data/local/preferences/ConfigurationSettingsValidatorTest.kt"
       - "tools/**"
       - ".github/workflows/core-verification.yml"
   pull_request:
     paths:
       - "app/src/main/java/com/adshield/pro/core/**"
+      - "app/src/main/java/com/adshield/pro/domain/model/**"
+      - "app/src/main/java/com/adshield/pro/data/repository/BundledFilterCatalog.kt"
+      - "app/src/main/java/com/adshield/pro/data/repository/ConfigurationImportValidator.kt"
+      - "app/src/main/java/com/adshield/pro/data/local/preferences/ConfigurationSettingsValidator.kt"
+      - "app/src/main/java/com/adshield/pro/engine/**"
+      - "app/src/main/java/com/adshield/pro/service/**"
+      - "app/src/main/AndroidManifest.xml"
+      - "app/src/main/java/com/adshield/pro/update/**"
+      - "app/src/main/assets/*.txt"
       - "app/src/test/java/com/adshield/pro/core/**"
+      - "app/src/test/java/com/adshield/pro/engine/dns/**"
+      - "app/src/test/java/com/adshield/pro/*FilterProfileTest.kt"
+      - "app/src/test/java/com/adshield/pro/VideoPlaybackGuardTest.kt"
+      - "app/src/test/java/com/adshield/pro/FilterRuleEnginePrecedenceTest.kt"
+      - "app/src/test/java/com/adshield/pro/data/repository/ConfigurationImportValidatorTest.kt"
+      - "app/src/test/java/com/adshield/pro/data/local/preferences/ConfigurationSettingsValidatorTest.kt"
       - "tools/**"
   workflow_dispatch:
 
@@ -44,4 +74,13 @@ jobs:
 
       - name: Assert suite result
         run: |
-          grep -q "failed=0" /tmp/core-suite.log || { echo "Core suite reported failures"; exit 1; }
+          grep 'SUMMARY ' /tmp/core-suite.log | while IFS= read -r line; do
+            echo "::notice::$line"
+          done
+          if ! grep -q "failed=0" /tmp/core-suite.log; then
+            echo "Core suite reported failures"
+            grep -E 'FAIL|failed=' /tmp/core-suite.log | tail -80 | while IFS= read -r line; do
+              echo "::error::$line"
+            done || true
+            exit 1
+          fi

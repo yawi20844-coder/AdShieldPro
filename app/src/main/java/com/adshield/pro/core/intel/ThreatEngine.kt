@@ -121,7 +121,10 @@ object ThreatEngine {
 
         // Negative/corroboration evidence against over-claiming.
         val benignSignal = evidence.none { it.source == EvidenceSource.BUNDLED_CURATED_FEED } &&
-            lookalikes.isEmpty() && urlEvidence.all { it.weight < 0.4 } && input.cname == null
+            lookalikes.isEmpty() && urlEvidence.all { it.weight < 0.4 } && input.cname == null &&
+            // A host with anomaly leads has an adverse signal by definition; telling the
+            // operator "No adverse signal" next to a beacon lead is a flat contradiction.
+            input.anomalyLeads.isEmpty()
         if (benignSignal && evidence.none { it.polarity == EvidencePolarity.NEUTRAL && it.weight > 0.3 }) {
             evidence.add(
                 EvidenceRecord(
@@ -142,10 +145,26 @@ object ThreatEngine {
         val band = ConfidenceBand.fromScore(confidence)
         val severity = severityFor(evidence, confidence)
         val category = categorize(evidence)
+        // AUTO_BLOCK requires INDEPENDENT CORROBORATION, as this engine's own contract states:
+        // "a curated feed hit combined with independent corroboration". The previous rule asked
+        // only whether a curated record was present, so one feed hit - which combines to HIGH on
+        // its own - was enough to authorize an automatic block. It was single-source, not combined.
+        //
+        // Independent means a SUPPORTS record from a different source family (a URL structure
+        // signal, a lookalike verdict, a cloaking relationship, an anomaly lead). Two records from
+        // the same feed are not corroboration: a feed that lists a domain twice has still only
+        // made one claim. Everything one step below still recommends a block, so the operator
+        // keeps the decision.
+        val corroboratingSources = evidence
+            .filter { it.polarity == EvidencePolarity.SUPPORTS && it.source != EvidenceSource.BUNDLED_CURATED_FEED }
+            .map { it.source }
+            .distinct()
+        val hasCuratedHit = evidence.any { it.source == EvidenceSource.BUNDLED_CURATED_FEED }
+        val corroborated = corroboratingSources.isNotEmpty()
         val action = when {
             input.inUserAllowlist -> RecommendedAction.OBSERVE
             band == ConfidenceBand.HIGH || band == ConfidenceBand.CRITICAL ->
-                if (evidence.any { it.source == EvidenceSource.BUNDLED_CURATED_FEED }) RecommendedAction.AUTO_BLOCK
+                if (hasCuratedHit && corroborated) RecommendedAction.AUTO_BLOCK
                 else RecommendedAction.RECOMMEND_BLOCK
             band == ConfidenceBand.MEDIUM -> RecommendedAction.RECOMMEND_BLOCK
             else -> RecommendedAction.OBSERVE
@@ -213,6 +232,9 @@ object ThreatEngine {
     private fun recommendedLimitations(input: Input, lookalike: Boolean): String = buildString {
         if (input.curatedFeedHit == null) {
             append("No curated threat feed matched this host. ")
+        } else {
+            append("A curated feed match is a single third-party claim; automatic blocking also requires " +
+                "an independent signal. ")
         }
         if (lookalike) {
             append("Lookalike detection is heuristic; verify the official domain before blocking. ")

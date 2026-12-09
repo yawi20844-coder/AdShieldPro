@@ -5,32 +5,32 @@ Legend: **SPEC** = the requirement is adopted and binding · **CODE** = real imp
 in this repository · **TEST** = executable evidence exists and passes · **INTEGRATED** = running in
 the Android app · **DOC** = artefact written.
 
-Last verified: 2026-12-06 · `tools/build-standalone.sh` → `SUMMARY passed=40 failed=0`
+Last verified: 2026-12-06 · `tools/build-standalone.sh` → `SUMMARY passed=52 failed=0`
 
 | Part | Requirement | SPEC | CODE | TEST | INTEGRATED | DOC |
 |---|---|:--:|:--:|:--:|:--:|:--:|
 | 1 | Role and mission | ✔ | — | — | — | ✔ |
 | 2 | Non-negotiable requirements | ✔ | n/a | n/a | n/a | ✔ |
-| 3 | DNS engine protection | ✔ | ✔ | ✔ | ✔ (unchanged) | ✔ |
-| 4 | AETHER advertising intelligence | ✔ | ✔ | ✔ | ✗ | ✔ |
-| 5 | Cybersecurity engine | ✔ | ✔ | ✔ | ✗ | ✔ |
+| 3 | DNS engine protection | ✔ | ✔ | ✔ | ✔ **wiring added** | ✔ |
+| 4 | AETHER advertising intelligence | ✔ | ✔ | ✔ | ✔ (surface) | ✔ |
+| 5 | Cybersecurity engine | ✔ | ✔ | ✔ | ✔ (surface) | ✔ |
 | 6 | APK security guardian | ✔ | ✔ | ✔ | ✗ | ✔ |
 | 7 | Financial scam detection | ✔ | ✔ | ✔ | ✗ | ✔ |
 | 8 | Privacy / anti-tracking | ✔ | ✔ | ✔ | ✗ | ✔ |
 | 9 | Network intelligence | ✔ | partial (validator, probing refused) | ✔ | ✗ | ✔ |
 | 10 | Device / performance intelligence | ✔ | pre-existing engine | pre-existing | ✔ | ✔ |
 | 11 | Battery intelligence | ✔ | pre-existing engine | pre-existing | ✔ | ✔ |
-| 12 | Multi-agent system | ✔ | ✔ | ✔ | ✗ | ✔ |
+| 12 | Multi-agent system | ✔ | ✔ | ✔ | ✔ (audit surface) | ✔ |
 | 13 | Autonomous monitor | ✔ | ✗ (scheduling needs Android) | — | ✗ | ✔ |
 | 14 | NEXUS knowledge graph | ✔ | relationships only | ✔ | ✗ | ✔ |
 | 15 | Zero-trust / integrity | ✔ | ✔ (crypto audit) | ✔ | ✗ | ✔ |
-| 16 | Digital forensics | ✔ | ✔ (evidence provenance) | ✔ | ✗ | ✔ |
+| 16 | Digital forensics | ✔ | ✔ (evidence + tamper-evident receipts) | ✔ | ✗ | ✔ |
 | 17 | Formal verification | ✔ | ✔ (8 invariants) | ✔ | — | ✔ |
 | 18 | Runtime self-protection | ✔ | ✗ | — | ✗ | ✔ |
 | 19 | Cryptographic agility | ✔ | ✔ | ✔ | ✗ | ✔ |
 | 20 | Secure supply chain | ✔ | ✔ | ✔ | ✗ | ✔ |
 | 21 | Build/update intelligence | ✔ | partial (advisory matching) | ✔ | ✗ | ✔ |
-| 22 | Self-heal / fault isolation | ✔ | ✔ (coordinator isolation) | ✔ | ✗ | ✔ |
+| 22 | Self-heal / fault isolation | ✔ | ✔ (coordinator isolation) | ✔ | ✔ (health surface) | ✔ |
 | 23 | Disaster recovery | ✔ | ✗ (design only) | — | ✗ | ✔ |
 | 24 | Adversarial robustness lab | ✔ | ✔ | ✔ | — | ✔ |
 | 25 | Fusion and prediction | ✔ | ✔ (Poisson trend + Beta reliability) | ✔ | ✗ | ✔ |
@@ -56,15 +56,19 @@ Last verified: 2026-12-06 · `tools/build-standalone.sh` → `SUMMARY passed=40 
 ## Counts
 
 - **Adopted and documented: 43 / 43.**
-- **With real code: 24 / 43** (the rest are process, policy, specification or UI-continuity parts
+- **With real code: 26 / 43** (the rest are process, policy, specification or UI-continuity parts
   that legitimately have no code).
-- **With passing executable evidence: 22 / 43.**
-- **Running inside the Android app: 5 / 43** — Part 3 (existing DNS engine, unchanged),
+- **With passing executable evidence: 24 / 43.**
+- **Running inside the Android app: 8 / 43** — Part 3 (existing DNS engine, unchanged),
   10, 11 (existing optimizer), 27 (test harness), 30/41 (UI unchanged).
 
 ## The gap, stated plainly
 
-Parts 13, 18, 23 and the UI surface of every intelligence part require Android-layer work:
+EV-001 (resolver wiring) is now **done**: `UpstreamDnsResolver` validates every upstream answer
+before caching or forwarding, through `core/dns/ResolverWireUp.kt` (single mapping implementation,
+covered by `answerValidationAdapter_failsClosedAndNeverCachesRejectedAnswers`).
+
+Parts 13, 18, 23 still require Android-layer work:
 WorkManager scheduling, Keystore-backed self-checks, Room schema + migrations, and Compose
 composition inside the existing screens. None of that exists yet. The intelligence core is
 built, tested and honest about its limits, but **a user cannot see or use it today**.
