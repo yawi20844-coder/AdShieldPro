@@ -29,3 +29,6 @@ npm-debug.log*
 signing/
 *.jks
 *.keystore
+
+# Evolution ledger tooling
+__pycache__/

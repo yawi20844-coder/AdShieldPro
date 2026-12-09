@@ -84,3 +84,11 @@ jobs:
             done || true
             exit 1
           fi
+
+      # The evolution ledger is data, and data drifts: a status can be upgraded to "Implemented"
+      # without code behind it, or a feature can be renamed into a duplicate. This gate makes the
+      # ledger's honesty rules mechanical. It validates the records that pass the quality bar and
+      # deliberately does NOT fail on an incomplete programme - incompleteness is reported in
+      # docs/evolution/STATUS_ASSESSMENT.md, not hidden behind a red build.
+      - name: Validate evolution ledger
+        run: python3 tools/evolution/ledger.py --check

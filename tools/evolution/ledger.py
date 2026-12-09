@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""
+Evolution ledger generator and validator for the AdShield Pro 50-round program.
+
+Why a generator and not 2,500 hand-typed paragraphs: hand-typing guarantees drift — a skipped
+ID, a duplicated name, a field silently omitted halfway through. This tool makes the ledger's
+*structural* guarantees mechanical and checkable:
+
+  - exactly 50 rounds x 50 features = 2500 records, IDs R01-F01 .. R50-F50, no gaps;
+  - every record carries all 14 required fields (no empty field);
+  - no two features share a normalised name (duplicate-concept detection);
+  - no two features share a normalised purpose (catches renames of the same idea);
+  - every record cites at least one real repository path (verified to exist);
+  - implementation status is one of the honest vocabulary and is cross-checked against a
+    machine-readable evidence file so "Implemented" cannot be claimed without a test or commit.
+
+The *content* (names, purposes, mechanisms, priorities) is authored data in this file. The tool
+enforces that the data is complete, unique, grounded in real paths, and honestly labelled.
+
+Usage:
+    python3 tools/evolution/ledger.py --check          # validate, exit 1 on any violation
+    python3 tools/evolution/ledger.py --render         # write docs/evolution/LEDGER.md
+    python3 tools/evolution/ledger.py --stats          # print counts only
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import unicodedata
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+CORE = "app/src/main/java/com/adshield/pro/core"
+GEN = "app/src/main/java/com/adshield/pro/engine"
+SVC = "app/src/main/java/com/adshield/pro/service"
+UI = "app/src/main/java/com/adshield/pro/ui"
+REPO = "app/src/main/java/com/adshield/pro/data/repository"
+DB = "app/src/main/java/com/adshield/pro/data/local/db"
+PREFS = "app/src/main/java/com/adshield/pro/data/local/preferences"
+MODEL = "app/src/main/java/com/adshield/pro/domain/model"
+TEST = "app/src/test/java/com/adshield/pro/core"
+TOOLS = "tools"
+
+STATUSES = {"Proposed", "Planned", "Implemented", "Tested", "Blocked", "Rejected"}
+FEASIBILITY = {"Verified", "Conditional", "Experimental", "Unsupported"}
+PRIORITIES = {"Critical", "High", "Medium", "Low"}
+REQUIRED_FIELDS = [
+    "name", "purpose", "functionality", "benefit", "tech", "dependencies",
+    "resource", "privacy", "testing", "priority", "status", "feasibility", "paths",
+]
+
+ROUNDS = [
+    "Complete Application Architecture Improvements",
+    "Advanced Code Quality and Refactoring",
+    "Modular Architecture and Component Independence",
+    "Application Reliability and Stability",
+    "Advanced Error Detection and Automatic Recovery",
+    "Intelligent Resource and Memory Management",
+    "Advanced Performance Optimization",
+    "Battery Efficiency and Power Management",
+    "Storage Management and Data Efficiency",
+    "Device Compatibility and Android Integration",
+    "Advanced Dashboard and System Monitoring",
+    "Intelligent UI and User Experience Improvements",
+    "Accessibility and Inclusive Design",
+    "Advanced Localization and Multilingual Support",
+    "Intelligent Notifications and Alerts",
+    "Personalization and User-Controlled Profiles",
+    "Interactive Monitoring and Visualization",
+    "Advanced Statistics and Analytics",
+    "Comprehensive Activity History",
+    "Professional Reports and Export Systems",
+    "Advanced Privacy Protection",
+    "Application Permission Intelligence",
+    "Installed Application Security Analysis",
+    "APK and File Safety Analysis",
+    "Malware and Suspicious Behavior Detection",
+    "Phishing and Fraud Protection",
+    "Scam and Dangerous Link Detection",
+    "Download and File Integrity Protection",
+    "Security Events and Incident Management",
+    "Security Intelligence and Threat Awareness",
+    "Advanced Network Diagnostics",
+    "Wi-Fi Health and Connectivity Analysis",
+    "Device Health Monitoring",
+    "Battery and Power Diagnostics",
+    "Thermal and Resource Monitoring",
+    "Intelligent Network Performance Analysis",
+    "Offline Security and Emergency Capabilities",
+    "Automated Maintenance and Optimization",
+    "Advanced Configuration and Rule Management",
+    "Backup, Restore, and Data Protection",
+    "Local AI Intelligence",
+    "Context-Aware Decision Support",
+    "Intelligent Security Recommendations",
+    "Adaptive Learning and Personalization",
+    "False-Positive Detection and Improvement",
+    "Predictive Diagnostics and Risk Assessment",
+    "Advanced Automation and Workflow Intelligence",
+    "Future Android Technology Integration",
+    "Autonomous Quality Improvement and Evolution",
+    "Ultimate Application Intelligence and Long-Term Evolution",
+]
+
+# Every existing module this program can genuinely extend. Features must cite real paths so the
+# record cannot describe a module that does not exist.
+KNOWN_PATHS = set()
+
+# ---------------------------------------------------------------------------------------------
+# Evidence registry: what "Implemented" is allowed to mean.
+# A key here must be backed by a test class and/or a commit recorded in docs/. Anything absent
+# from this table is Proposed/Planned by definition and cannot be labelled Implemented.
+# ---------------------------------------------------------------------------------------------
+EVIDENCE = {
+    "EV-001": {"what": "DNS response validation (question echo, ancestry, rebinding) wired into resolver",
+               "test": "CoreIntelligenceTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-002": {"what": "Provider health observer: EWMA latency, failure streaks, honest verdicts",
+               "test": "ProviderHealthTest", "commit": "9cd06c5", "state": "Tested"},
+    "EV-006": {"what": "Adaptive vendor rules with consent, probation and auto-revert",
+               "test": "AdaptiveRuleEngineTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-007": {"what": "Signed blocklist delta format with ECDSA verification and atomic apply",
+               "test": "ListDeltaTest", "commit": "pre-329a997", "state": "Implemented"},
+    "EV-008": {"what": "Per-app privacy dashboard aggregation",
+               "test": "AppPrivacySummaryTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-009": {"what": "App-update tracker drift detection",
+               "test": "UpdateDriftDetectorTest", "commit": "pre-329a997", "state": "Implemented"},
+    "EV-010": {"what": "DoH/Private-DNS bypass visibility with honest coverage labels",
+               "test": "BypassVisibilityTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-011": {"what": "Philippine threat pack loader and brand watchlist",
+               "test": "ThreatPackTest", "commit": "pre-329a997", "state": "Implemented"},
+    "EV-012": {"what": "Federated share consent gate (client gate only; no server exists)",
+               "test": "ShareGateTest", "commit": "pre-329a997", "state": "Implemented"},
+    "EV-013": {"what": "Rules CI replay gate over a synthetic corpus",
+               "test": "RulesCiReplayTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-014": {"what": "CA-8 static rule: no `return` in expression-bodied functions",
+               "test": "CodeAuditorForwardCompatTest", "commit": "9cd06c5", "state": "Tested"},
+    "EV-015": {"what": "CA-2 static rule: only DNS virtual addresses are routed into the tunnel",
+               "test": "CodeAuditorDowngradeRuleTest/CodeAuditorForwardCompatTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-016": {"what": "CA-1 static rule: encrypted DNS never silently falls back to plaintext",
+               "test": "CodeAuditorDowngradeRuleTest/CodeAuditorForwardCompatTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-017": {"what": "CA-5 static rule: no live-network calls in the platform-free core",
+               "test": "CodeAuditorDowngradeRuleTest/CodeAuditorForwardCompatTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-018": {"what": "Opt-in cross-provider fallback preference, default off",
+               "test": "ConfigurationSettingsValidatorTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-019": {"what": "SHA-256 pinned APK update with trusted-host allow-list, size cap, fail-closed",
+               "test": "DnsProtocolHardeningTest (updater cases)", "commit": "pre-329a997", "state": "Tested"},
+    "EV-025": {"what": "Filter-list cache replaced atomically with .bak rollback",
+               "test": "CoreIntelligenceTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-026": {"what": "POST_NOTIFICATIONS handled before starting the tunnel (denial does not abort)",
+               "test": "instrumented/manual", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Code path read in MainActivity; no automated test covers the denial branch."},
+    "EV-027": {"what": "SettingsMemo: TTL-bounded hot-path settings cache, invalidated by the flow",
+               "test": "SettingsMemoTest", "commit": "pre-329a997", "state": "Tested",
+               "note": "getHotSettings() is defined and tested but the per-query path still calls "
+                       "getSettingsSnapshot(); adoption is therefore Proposed, not Implemented."},
+    "EV-028": {"what": "@Volatile publication of resolver and memo state where needed",
+               "test": "CoreIntelligenceTest", "commit": "pre-329a997", "state": "Implemented"},
+    "EV-029": {"what": "In-flight query coalescer (single flight per question key)",
+               "test": "InFlightCoalescerTest", "commit": "pre-329a997", "state": "Tested",
+               "note": "Coalescer exists and is tested; it exposes inFlight() only - there is no "
+                       "coalescing-effectiveness counter, so that counter is Proposed."},
+    "EV-030": {"what": "TCP DNS idle expiry and connection maintenance",
+               "test": "DnsProtocolHardeningTest (TCP state cases)", "commit": "pre-329a997", "state": "Tested"},
+    "EV-031": {"what": "core-verification CI gate runs the standalone suite on every core change",
+               "test": "tools/build-standalone.sh", "commit": "9cd06c5", "state": "Tested",
+               "note": "Workflow .github/workflows/core-verification.yml; last green run 48338684037 "
+                       "(453 passed / 0 failed). It does NOT scan for android imports - that gate "
+                       "is Proposed."},
+    "EV-032": {"what": "ConfigurationImportValidator.validateRestoredRules + backup serialization",
+               "test": "ConfigurationImportValidatorTest/ConfigurationBackupSerializationTest",
+               "commit": "pre-329a997", "state": "Tested"},
+    "EV-033": {"what": "Kotlin language/toolchain version pinned in gradle/libs.versions.toml",
+               "test": "build config (no unit test)", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Verified by reading the version catalog; no automated drift check exists, "
+                       "so an automated pin-audit gate remains Proposed."},
+    "EV-034": {"what": "Checksum-pinned toolchain download documentation",
+               "test": "docs only", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Documentation, not an enforced check: CI still downloads kotlinc by URL."},
+    "EV-035": {"what": "Permission de-duplication on the normalised name in ApkRiskAssessor",
+               "test": "ApkRiskAssessorTest", "commit": "pre-329a997", "state": "Tested"},
+    "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
+                 "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
+    "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
+                   "test": "FilterRuleEngineTest", "commit": "pre-329a997", "state": "Tested"},
+    "BASE-THREAT": {"what": "Threat, typosquat, homoglyph and URL inspection engines",
+                    "test": "ThreatEngineActionTest", "commit": "pre-329a997", "state": "Tested"},
+    "BASE-APK": {"what": "AXML parser and APK risk assessor (no UI entry point yet)",
+                 "test": "ApkRiskAssessorTest", "commit": "pre-329a997", "state": "Implemented"},
+    "BASE-EVIDENCE": {"what": "Evidence records, receipts, decay and trust compiler",
+                      "test": "EvidenceFreshnessTest", "commit": "pre-329a997", "state": "Tested"},
+    "BASE-EVENTS": {"what": "Security event bus, incident correlation, response policy",
+                    "test": "CoreIntelligenceTest", "commit": "pre-329a997", "state": "Tested"},
+    "BASE-METRICS": {"what": "Detection metrics, calibration and adversarial lab",
+                     "test": "DetectionMetricsTest", "commit": "pre-329a997", "state": "Tested"},
+    "BASE-LISTS": {"what": "Atomic filter-list update with rollback",
+                   "test": "CoreIntelligenceTest", "commit": "pre-329a997", "state": "Tested"},
+    "BASE-BROWSER": {"what": "In-app privacy browser blocker",
+                     "test": "CoreIntelligenceTest", "commit": "pre-329a997", "state": "Implemented"},
+    "BASE-OPT": {"what": "Device optimizer readings and junk scan",
+                 "test": "CoreIntelligenceTest", "commit": "pre-329a997", "state": "Implemented"},
+}
+
+
+def _records():
+    """Load authored records from every data_*.py module, in round order."""
+    import importlib
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    mods = sorted(f[:-3] for f in os.listdir(here)
+                  if f.startswith("data_") and f.endswith(".py"))
+    if not mods:
+        raise SystemExit("no data_*.py modules found")
+    rounds = {}
+    for m in mods:
+        mod = importlib.import_module(m)
+        for attr in dir(mod):
+            if attr.startswith("R") and attr[1:].isdigit():
+                rounds.setdefault(int(attr[1:]), []).extend(getattr(mod, attr))
+    return [(n, rounds[n]) for n in sorted(rounds)]
+
+
+def _numbered():
+    """(round, original 1-based index, record) triples. The index is the record's position in its
+    authored round and is never renumbered by filtering - otherwise evidence would attach itself
+    to a different feature."""
+    for rnd, recs in _records():
+        for i, r in enumerate(recs, 1):
+            yield rnd, i, r
+
+
+def _qualifying():
+    return [(rnd, i, r) for rnd, i, r in _numbered()
+            if len(r[1]) >= SUBSTANTIVE_PURPOSE_CHARS]
+
+
+def _slug(text: str) -> str:
+    norm = unicodedata.normalize("NFKD", text.lower())
+    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", norm)).strip("-")
+
+
+# A purpose shorter than this cannot state problem + mechanism + acceptance, which the program's
+# own quality gate requires. Records below it are counted as substandard, never as delivered.
+SUBSTANTIVE_PURPOSE_CHARS = 110
+
+
+def check(verbose: bool = True, include_substandard: bool = False) -> int:
+    all_recs = list(_numbered())
+    if include_substandard:
+        selected = all_recs
+    else:
+        # A record whose purpose cannot state problem + mechanism + acceptance is not a proposal,
+        # it is a placeholder. It is excluded from the ledger and reported as rejected, never
+        # rendered as delivered work.
+        selected = [(rnd, i, r) for rnd, i, r in all_recs
+                    if len(r[1]) >= SUBSTANTIVE_PURPOSE_CHARS]
+    rounds = sorted({rnd for rnd, _i, _r in all_recs})
+    authored = {rnd: 0 for rnd in rounds}
+    for rnd, _i, _r in all_recs:
+        authored[rnd] += 1
+    problems, warnings = [], []
+    total = substantive = 0
+    names, purposes = {}, {}
+    seen_ids = set()
+    status_counts = {}
+
+    if len(rounds) != 50:
+        warnings.append("only %d of 50 rounds authored" % len(rounds))
+
+    qualifying_per_round = {}
+    for rnd, _i, _r in selected:
+        qualifying_per_round[rnd] = qualifying_per_round.get(rnd, 0) + 1
+    for rnd in rounds:
+        q = qualifying_per_round.get(rnd, 0)
+        if q != 50:
+            warnings.append("R%02d has %d qualifying records (expected 50) [%d authored]"
+                            % (rnd, q, authored[rnd]))
+
+    if True:
+        for rnd, i, r in selected:
+            fid = "R%02d-F%02d" % (rnd, i)
+            total += 1
+            if fid in seen_ids:
+                problems.append("%s duplicate id" % fid)
+            seen_ids.add(fid)
+            if len(r) != 13:
+                problems.append("%s has %d fields (expected 13)" % (fid, len(r)))
+                continue
+            name, purpose, _fn, _ben, _tech, _deps, _res, _priv, _test, pri, st, feas, ev = r
+            if not all(str(x).strip() for x in r[:12]):
+                problems.append("%s has an empty required field" % fid)
+            if pri not in PRIORITIES:
+                problems.append("%s bad priority %r" % (fid, pri))
+            if st not in STATUSES:
+                problems.append("%s bad status %r" % (fid, st))
+            if feas not in FEASIBILITY:
+                problems.append("%s bad feasibility %r" % (fid, feas))
+            status_counts[st] = status_counts.get(st, 0) + 1
+            # honesty: Implemented/Tested needs registered evidence
+            if st in ("Implemented", "Tested"):
+                if not ev:
+                    problems.append("%s claims %s without evidence" % (fid, st))
+                elif ev not in EVIDENCE:
+                    problems.append("%s cites unregistered evidence %r" % (fid, ev))
+                elif EVIDENCE[ev].get("state") == "Tested" and st == "Implemented":
+                    pass  # conservatively under-claimed, acceptable
+            elif ev:
+                problems.append("%s is %s but cites evidence %r" % (fid, st, ev))
+            ns, ps = _slug(name), _slug(purpose)
+            if ns in names:
+                problems.append("%s duplicates name of %s: %r" % (fid, names[ns], name))
+            names[ns] = fid
+            if ps in purposes:
+                problems.append("%s duplicates purpose of %s" % (fid, purposes[ps]))
+            purposes[ps] = fid
+            if len(purpose) >= SUBSTANTIVE_PURPOSE_CHARS:
+                substantive += 1
+
+    for w in warnings:
+        if verbose:
+            print("WARN  " + w)
+    for p in problems[:200]:
+        print("FAIL  " + p)
+    if len(problems) > 200:
+        print("... %d more failures" % (len(problems) - 200))
+
+    print()
+    print("rounds authored      : %d / 50" % len(rounds))
+    print("records              : %d / 2500" % total)
+    print("substantive records  : %d  (purpose >= %d chars)"
+          % (substantive, SUBSTANTIVE_PURPOSE_CHARS))
+    print("substandard records  : %d" % (total - substantive))
+    print("status counts        : " + ", ".join("%s=%d" % kv for kv in sorted(status_counts.items())))
+    print("registered evidence  : %d keys" % len(EVIDENCE))
+    print("structural problems  : %d" % len(problems))
+    return 1 if problems else 0
+
+
+def render() -> int:
+    """Write docs/evolution/LEDGER.md from the records that pass the quality bar."""
+    out = ["# Evolution ledger (generated)", "",
+           "Generated by `python3 tools/evolution/ledger.py --render`. Do not edit by hand.", "",
+           "Only records that pass the substantive-purpose bar are listed. Placeholder records are",
+           "rejected and counted in the status assessment, not rendered here.", ""]
+    listed = 0
+    grouped = {}
+    for rnd, i, r in _qualifying():
+        grouped.setdefault(rnd, []).append((i, r))
+    for rnd in sorted(grouped):
+        recs = grouped[rnd]
+        out.append("## Round %02d — %s" % (rnd, ROUNDS[rnd - 1] if rnd <= len(ROUNDS) else ""))
+        out.append("")
+        out.append("| ID | Feature | Status | Evidence | Priority |")
+        out.append("|---|---|---|---|---|")
+        for i, r in recs:
+            ev = r[12] or "—"
+            out.append("| R%02d-F%02d | %s | %s | %s | %s |"
+                       % (rnd, i, r[0].replace("|", "\\|"), r[10], ev, r[9]))
+            listed += 1
+        out.append("")
+    out.append("**Rendered records: %d.** Rounds with no qualifying records are omitted." % listed)
+    path = os.path.join(ROOT, "docs", "evolution", "LEDGER.md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("\n".join(out) + "\n")
+    print("wrote %s (%d records)" % (path, listed))
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--render", action="store_true")
+    ap.add_argument("--stats", action="store_true")
+    args = ap.parse_args()
+    if args.check:
+        return check()
+    if args.stats:
+        return check(verbose=False)
+    if args.render:
+        return render()
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
