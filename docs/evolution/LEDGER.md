@@ -827,7 +827,62 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R18-F01 | Statistical honesty policy encoded in code | Proposed | — | Critical |
+| R18-F01 | The figure the user sees is the site-deduplicated ratio, not the raw one | Proposed | EV-066 | Critical |
+| R18-F02 | The raw ratio is shown beside the deduplicated one, labelled | Proposed | — | High |
+| R18-F03 | A rate with no queries is absent rather than zero | Proposed | — | High |
+| R18-F04 | A rate states its denominator and its window | Proposed | EV-054 | High |
+| R18-F05 | A ranking states what it ranks by | Proposed | — | High |
+| R18-F06 | An app with one blocked query is not presented as a top offender | Proposed | — | High |
+| R18-F07 | Statistics survive a service restart | Proposed | — | High |
+| R18-F08 | A rate is not compared across windows of different length | Proposed | — | High |
+| R18-F09 | A count that only increases during a session is labelled as such | Proposed | EV-054 | High |
+| R18-F10 | Statistics state what they do not include | Proposed | — | High |
+| R18-F11 | A percentage is never shown from a sample below a stated floor | Proposed | EV-066 | High |
+| R18-F12 | An average is not reported without its spread | Proposed | — | High |
+| R18-F13 | A percentile's meaning is defined where it is shown | Proposed | — | Medium |
+| R18-F14 | A trend figure states its comparison base | Proposed | — | High |
+| R18-F15 | A statistic derived from a heuristic says so | Proposed | — | High |
+| R18-F16 | An aggregate can be opened to its records | Proposed | — | High |
+| R18-F17 | Statistics are computed from stored events rather than from counters where the event exists | Proposed | — | High |
+| R18-F18 | Metric definitions live in one place | Proposed | — | High |
+| R18-F19 | A metric's definition is testable independently of any screen | Proposed | — | High |
+| R18-F20 | A figure that cannot be computed is reported as unavailable with a reason | Proposed | — | High |
+| R18-F21 | Statistics do not double count a query retried within the same resolution | Proposed | — | High |
+| R18-F22 | A blocked query that was later allowed is not counted as blocked | Proposed | — | High |
+| R18-F23 | A query during tunnel startup is either counted or explicitly excluded | Proposed | — | High |
+| R18-F24 | A per-app figure attributes the query to the app that made it, not the app that was resolved | Proposed | — | High |
+| R18-F25 | The unattributed bucket is visible rather than hidden | Proposed | — | High |
+| R18-F26 | A ratio's numerator is a subset of its denominator | Proposed | — | Critical |
+| R18-F27 | Statistics are retained for a period the user chooses | Proposed | EV-049 | High |
+| R18-F28 | Deleting statistics is complete and immediate | Proposed | — | Critical |
+| R18-F29 | A statistic is not shown for a period during which the tunnel was off | Proposed | — | High |
+| R18-F30 | Statistics are never transmitted | Proposed | — | Critical |
+| R18-F31 | A metric's name does not overstate what it measures | Proposed | — | Critical |
+| R18-F32 | A summary of the day is computed once and reused | Proposed | EV-048 | Medium |
+| R18-F33 | A cached summary states when it was computed | Proposed | EV-054 | High |
+| R18-F34 | An update to a filter list does not retroactively rewrite history | Proposed | — | High |
+| R18-F35 | A statistic's resolution matches the decision it is used for | Proposed | — | High |
+| R18-F36 | A figure that differs between two screens is a bug, not a rounding difference | Proposed | EV-066 | High |
+| R18-F37 | A statistic is not shown before the data that supports it has loaded | Proposed | — | High |
+| R18-F38 | A per-app breakdown is bounded and states its bound | Proposed | — | High |
+| R18-F39 | A statistic that costs something to compute says so before running | Proposed | — | Medium |
+| R18-F40 | Metrics are versioned so a change of definition is visible | Proposed | — | High |
+| R18-F41 | A failure to compute a statistic degrades one figure, not the screen | Proposed | — | High |
+| R18-F42 | A statistic's unit is in its label rather than in its value | Proposed | — | Medium |
+| R18-F43 | The app never compares the user's statistics against other users | Proposed | — | Critical |
+| R18-F44 | Statistics can be exported as data | Proposed | — | Medium |
+| R18-F45 | A metric's history is available for its own window | Proposed | — | High |
+| R18-F46 | A sample too small to conclude anything is not given a conclusion | Proposed | — | High |
+| R18-F47 | Statistics definitions are documented for the user, not only in code | Proposed | — | High |
+| R18-F48 | A statistic's rounding is stated where it changes a decision | Proposed | — | Medium |
+| R18-F49 | Every statistic has an owner and an assertion | Proposed | — | High |
+| R18-F50 | The statistics screen loads in a fixed budget on the largest realistic history | Proposed | EV-037 | High |
+
+## Round 19 — Comprehensive Activity History
+
+| ID | Feature | Status | Evidence | Priority |
+|---|---|---|---|---|
+| R19-F51 | A statistic's label does not imply causation | Proposed | — | High |
 
 ## Round 21 — Advanced Privacy Protection
 
@@ -841,4 +896,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 736.** Rounds with no qualifying records are omitted.
+**Rendered records: 786.** Rounds with no qualifying records are omitted.

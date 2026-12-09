@@ -328,6 +328,15 @@ EVIDENCE = {
                        "point exists and is simply never exercised. The visuals are also the round's "
                        "hardest accessibility case: a Canvas has no text, so a whole class of screen "
                        "gets nothing from a screen reader."},
+    "EV-066": {"what": "AetherPlaybook.measure() computes a site-deduplicated block ratio and the raw ratio "
+                       "side by side, exactly as its header says reporting requires; the only caller is a unit "
+                       "test, so every figure the user sees is the raw per-query ratio",
+               "test": "measure() is exercised by CoreIntelligenceTest, but no test asserts any UI figure uses "
+                       "it", "commit": "pre-329a997", "state": "Implemented",
+               "note": "This is the second instance of the same shape as EV-063: real, tested, carefully "
+                       "reasoned logic that no production call site reaches. The header warns that without "
+                       "dedup the block ratio becomes meaningless, and then the app reports the "
+                       "undeduplicated one."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
