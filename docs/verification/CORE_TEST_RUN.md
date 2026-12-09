@@ -416,3 +416,33 @@ never claimed as shadowing because the audit cannot prove it.
 
 Not wired: no screen calls the audit, `analyzeCustomRuleConflicts()` still returns the older
 `RuleConflictReport`, and no per-rule hit counter exists yet (R11-F02).
+
+## 2026-12-09 — Round 12 implementation (R12-F01, `HandoverPolicy`)
+
+```
+SUMMARY passed=619 failed=0 elapsedMs=2229
+```
+
+`core/net/HandoverPolicy.kt` (20 tests) decides what happens to DNS work at a network transition.
+Answered queries are never discarded; unanswered ones are retried on a validated network within a
+per-handover budget, failed with a stated reason otherwise, and never retried through a captive
+portal (which would cache the portal's own substitution). The plan also decides cache invalidation:
+a transport or resolver-identity change flushes, a metered-only change does not, and leaving a portal
+always does. Status reports `CAPTIVE_PORTAL` / `UNVALIDATED` / `WAITING_FOR_NETWORK` / `CONNECTED`, so
+"connected" is never shown for an interface that cannot carry a query.
+
+Two failures during development, and they were different in kind:
+
+1. **Production logic was wrong for a first connection.** With no previous network, the "not a
+   transition" branch treated in-flight work as unchanged and kept it — but nothing had been
+   dispatched yet, so it would have waited forever. The branch now requires a previous state
+   (`previous != null && !transitioned`).
+2. **The test was wrong about queued work on a metered-only change.** It expected a queued query to be
+   re-dispatched (`RETRY_ON_NEW_NETWORK`) when only the price of the network changed. Leaving it in
+   the queue (`KEEP`) is the correct outcome — it is dispatched by the normal loop, not re-sent by the
+   handover path. The test was corrected.
+
+Not wired: `AdShieldVpnService` still applies `setUnderlyingNetworks` without consulting this policy,
+does not read `NET_CAPABILITY_VALIDATED` or `NET_CAPABILITY_CAPTIVE_PORTAL`, and still leaves a stale
+underlying network on `onLost` when no replacement exists (recorded as R12-F05). No claim is made that
+the app currently behaves as this policy describes.
