@@ -173,11 +173,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R06-F01 | Measure before tuning: footprint baseline | Proposed | — | High |
-| R06-F02 | Byte budget for the DNS cache | Proposed | — | High |
-| R06-F03 | Byte budget for the per-app privacy window | Proposed | — | Medium |
-| R06-F31 | Reduce per-query settings lookups | Proposed | — | Medium |
-| R06-F50 | Bounded memo for registrable-domain resolution | Proposed | — | Medium |
+| R06-F01 | The VPN consent dialog is explained before it is shown | Proposed | EV-058 | High |
+| R06-F02 | Nothing in the app is reachable before the user has consented at least once | Proposed | EV-058 | High |
+| R06-F03 | A first-run flag exists and survives a restore | Proposed | EV-058 | High |
+| R06-F04 | Notification permission is explained before it is requested | Proposed | EV-059 | High |
+| R06-F05 | The two permissions are requested in an order that has a reason | Proposed | EV-059 | Medium |
+| R06-F06 | A refused consent produces a cause and a next step, not a toast | Proposed | — | High |
+| R06-F07 | A user who already has another VPN is told before they connect | Proposed | — | High |
+| R06-F08 | OEM-specific consent failures are detected rather than guessed | Proposed | — | Medium |
+| R06-F09 | The first-run flow can be skipped without losing the ability to start | Proposed | — | Medium |
+| R06-F10 | The one-time flow is replayable from settings | Proposed | — | Low |
+| R06-F11 | Onboarding makes no claim the app cannot keep | Proposed | — | Critical |
+| R06-F12 | The explainer says what the tunnel sees, which is everything | Proposed | — | Critical |
+| R06-F13 | The first-run flow does not require an account, a network or an identifier | Proposed | — | Critical |
+| R06-F14 | A user who denies everything still has a working app | Proposed | — | Critical |
+| R06-F15 | The flow fits on one screen and one decision at a time | Proposed | — | High |
+| R06-F16 | A returning user never sees the first-run flow again | Proposed | — | High |
+| R06-F17 | Onboarding copy is localised and readable at large font scale | Proposed | — | High |
+| R06-F18 | The flow is navigable by screen reader alone | Proposed | — | High |
+| R06-F19 | The start action is available from the first screen even after a refusal | Proposed | — | High |
+| R06-F20 | Onboarding does not ask the user to trust it, it shows what it does | Proposed | — | Medium |
+| R06-F21 | The first-run state is recoverable if storage is cleared | Proposed | — | Low |
+| R06-F22 | The flow does not block the app behind a modal | Proposed | — | Medium |
+| R06-F23 | Onboarding mentions that protection persists after a reboot only if the user enables it | Proposed | — | High |
+| R06-F24 | First-run measurement is local and optional | Proposed | — | Critical |
+| R06-F25 | The first-run flow handles being interrupted by a call or a reboot | Proposed | — | High |
+| R06-F26 | The post-consent transition states what changed | Proposed | EV-053 | High |
+| R06-F27 | Onboarding is tested on a clean emulator in CI | Proposed | — | High |
+| R06-F28 | The skip path is as tested as the accept path | Proposed | — | Medium |
+| R06-F29 | Onboarding does not request permissions that are not needed to start | Proposed | — | High |
+| R06-F30 | A user who refuses consent is not shown the flow again on the next launch | Proposed | — | Medium |
+| R06-F31 | The start action's label states what it starts | Proposed | — | Medium |
+| R06-F32 | Onboarding cannot be entered twice concurrently | Proposed | — | Medium |
+| R06-F33 | The flow states the battery and always-on implications once | Proposed | — | Medium |
+| R06-F34 | The consent explanation is reached from the help dialog as well as first run | Proposed | — | Low |
+| R06-F35 | Onboarding state transitions are announced to accessibility services | Proposed | EV-055 | High |
+| R06-F36 | The first-run flow does not depend on the dashboard having loaded | Proposed | — | Medium |
+| R06-F37 | A failed consent is logged locally with its observable cause | Proposed | — | Medium |
+| R06-F38 | The localized consent copy is reviewed by someone who has seen the system dialog in that language | Proposed | EV-056 | Medium |
+| R06-F39 | Onboarding and the dashboard agree about what 'on' means | Proposed | EV-053 | High |
+| R06-F40 | The flow does not ask the user to choose a mode before one is needed | Proposed | — | Medium |
+| R06-F41 | A user upgrading from a previous version is not shown first-run content | Proposed | EV-058 | High |
+| R06-F42 | First-run copy avoids the word 'free' and any claim about what is not collected | Proposed | — | High |
+| R06-F43 | The onboarding flow can be entered with a deep link for support | Proposed | — | Low |
+| R06-F44 | The flow's performance does not depend on the tunnel being ready | Proposed | — | Low |
+| R06-F45 | The first-run screens are the same components as the rest of the app | Proposed | — | Medium |
+| R06-F46 | The flow's exit state is asserted, not assumed | Proposed | — | High |
+| R06-F47 | Nothing about first run is transmitted anywhere | Proposed | — | Critical |
+| R06-F48 | Onboarding states the supported Android versions and what older devices will not get | Proposed | EV-052 | Medium |
+| R06-F49 | The first-run flow names who made the app and why | Proposed | — | Medium |
+| R06-F50 | A remembered consent is not re-asked for on every start | Proposed | — | Medium |
 
 ## Round 07 — Advanced Performance Optimization
 
@@ -582,4 +627,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 497.** Rounds with no qualifying records are omitted.
+**Rendered records: 542.** Rounds with no qualifying records are omitted.

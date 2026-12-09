@@ -275,6 +275,17 @@ EVIDENCE = {
                        "containing I normalises differently from the stored blocklist entry and the "
                        "rule can fail to match. The two correct sites are ApkRiskAssessor "
                        "(Locale.ROOT). This is a real filter-bypass risk, not a theoretical one."},
+    "EV-058": {"what": "No first-run onboarding exists: MainActivity goes straight from the toggle to "
+                       "VpnService.prepare, so the OS consent dialog is the first explanation the user sees",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "There is a genuinely good post-refusal help dialog with OEM-specific causes, but "
+                       "nothing precedes the system prompt. No first-run flag exists, so nothing could be "
+                       "shown once either."},
+    "EV-059": {"what": "Notification permission is requested before VPN consent, and a denial of either "
+                       "leaves the user on the toggle with a snackbar rather than a next step",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Ordering is deliberate in code but never explained to the user, and the two "
+                       "failures produce no guidance that distinguishes them."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",

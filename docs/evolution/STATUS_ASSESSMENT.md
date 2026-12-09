@@ -23,9 +23,9 @@ is genuinely satisfied for the work that was actually performed.
 
 | Directive requirement (§4, §12, §15) | Delivered | Required | Shortfall |
 |---|---|---|---|
-| Rounds | 30 of 50 authored; **Rounds 04, 05, 07, 08, 09, 10, 11, 13 and 14 complete** | 50 | 20 rounds missing |
+| Rounds | 30 of 50 authored; **Rounds 04, 05, 06, 07, 08, 09, 10, 11, 13 and 14 complete** | 50 | 20 rounds missing |
 | Features per round | ~49 average, none uniform | exactly 50, every round | every round short |
-| Total proposals | **1,472 drafted, 497 at full standard** | 2,500 | 1,028 missing; **975 drafts below the stated bar** |
+| Total proposals | **1,472 drafted, 542 at full standard** | 2,500 | 1,028 missing; **930 drafts below the stated bar** |
 | Duplicate concepts | 28 duplicated purpose strings (all one-word filler: "Honesty.", "Education.", "Assert.") among the substandard drafts; **0 among the 88 qualifying records** | zero intentional | 28, all in the rejected drafts |
 | Status honesty | **audited and corrected** — see §2a | accurate status per record | resolved |
 | Final assessment (§15) | not produced | full assessment | missing |
