@@ -34,9 +34,9 @@ Device smoke testing and production signing remain mandatory release gates.
 | 10 | DNS retry/cache accuracy | **Fixed.** EDNS plain retry follows the transport that actually answered; cached entries record the real transport rather than the initial preference; validation failures retain a SERVFAIL-prefixed diagnostic instead of being labeled as healthy DoH/DoT. | Code audit and existing DNS protocol suite; Android resolver tests required. |
 | 11 | DNS persistence and restore | **Fixed.** New fallback preference is written/read in DataStore and included by resolver backup serialization. Changing settings clears the DNS cache and stale diagnostic. | Backup round-trip fixture now sets the new field to true; Android unit tests required. |
 | 12 | DNS packet/protocol regression audit | **Pass with existing coverage retained.** UDP/TCP framing, truncation, TCP flow lifecycle, query validation, and fail-closed behavior were not rewritten in this pass. | Existing core DNS suite; new diagnostics tests registered in the standalone runner. |
-| 13 | Verification automation | **Hardened.** Website checks are reproducible through `npm ci` and a dedicated workflow. Core diagnostics/start-failure tests are registered in the offline standalone suite. | Website suite passes locally; core/Android workflow results recorded below after CI completes. |
+| 13 | Verification automation | **Hardened and passed.** Website checks are reproducible through `npm ci` and a dedicated workflow. Core diagnostics/start-failure tests are registered in the offline standalone suite. The auditor false positive found by CI was corrected with a regression test. | Website PASS; core 436/436 PASS; Android unit/lint/debug/release verification PASS. |
 | 14 | Cross-component consistency | **Fixed.** About links use `yawi20844-coder/AdShieldPro`; README no longer mixes repositories or labels an old APK as current. README distinguishes source v3.2.0 from public v2.3.1. | Repository-wide stale-owner search; GitHub latest-release metadata checked (`v2.3.1`, `AdShieldPro-2.3.1.apk`). |
-| 15 | Release and device acceptance | **Pending, intentionally not claimed.** Test-only APK, device/emulator smoke test, operator signing, tag, and public release remain required. | CI results below; device matrix below must be completed before production publication. |
+| 15 | Release and device acceptance | **CI gates passed; device/release acceptance remains pending.** Test-only APKs were built, but device/emulator smoke tests, operator signing, tag, and public release remain required. | CI run IDs/artifact IDs below; every item in the device matrix is still pending. |
 
 ## Local evidence
 
@@ -49,8 +49,24 @@ Device smoke testing and production signing remain mandatory release gates.
 
 ## CI evidence
 
-Pending push/workflow completion. This section must be updated with actual run IDs and results;
-a queued or failed workflow is not a pass.
+- Website verification [`48279413900`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48279413900):
+  **PASS**, including `npm ci` and the loading/link/interaction suite.
+- Core verification [`48279846005`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48279846005):
+  **PASS — 436 passed, 0 failed** at `0651c01758b43d9ab146b4877a9baf26c1e099f4`.
+- Initial core run `48279413694` found one auditor false positive: CA-5 treated
+  `import java.net.SocketTimeoutException` as a live `Socket`. The rule now matches exact class
+  names and has a regression test proving exception imports are allowed while real socket/OkHttp
+  imports are still rejected. The other 434 tests in that run passed.
+- Android verification [`48279845991`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48279845991):
+  **PASS** — JVM unit tests, release lint, debug assembly, and release R8 assembly at
+  `0651c01758b43d9ab146b4877a9baf26c1e099f4`.
+- Android build [`48279846048`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48279846048):
+  **PASS** — DNS wire-format suite, Room migration check, debug/release APK assembly, APK inspection,
+  and artifact upload. Test-only debug APK artifact: `adshield-pro-debug-apk`, ID `16272915058`
+  (31,270,360 bytes). Verification bundle: `android-verification-35`, ID `16272381243`.
+  These CI artifacts are **not** an operator-signed production release.
+- A report-artifact download failed with the sandbox's known GitHub results EOF error; the workflow
+  step conclusions and artifact metadata above are the evidence used. No device was attached.
 
 ## Device acceptance matrix (required before operator-signed release)
 
