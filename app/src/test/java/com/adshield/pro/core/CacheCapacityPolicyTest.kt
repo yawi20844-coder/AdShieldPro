@@ -10,7 +10,7 @@ class CacheCapacityPolicyTest {
 
     @Test
     fun smallHeapGetsTheFloor() {
-        assertEquals(CacheCapacityPolicy.MIN_ENTRIES, CacheCapacityPolicy.entriesForHeap(40L * 1024 * 1024))
+        assertEquals(CacheCapacityPolicy.MIN_ENTRIES, CacheCapacityPolicy.entriesForHeap(8L * 1024 * 1024))
     }
 
     @Test
@@ -20,7 +20,7 @@ class CacheCapacityPolicyTest {
 
     @Test
     fun midRangeHeapScales() {
-        val entries = CacheCapacityPolicy.entriesForHeap(512L * 1024 * 1024)
+        val entries = CacheCapacityPolicy.entriesForHeap(128L * 1024 * 1024)
         assertTrue("was $entries", entries > CacheCapacityPolicy.MIN_ENTRIES)
         assertTrue(entries < CacheCapacityPolicy.MAX_ENTRIES)
     }

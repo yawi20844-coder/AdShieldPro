@@ -30,7 +30,11 @@ object ResolverConfigLint {
             }
     }
 
-    private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+    private val IPV4_SHAPE = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+    /** Shape plus range: 1.1.1.999 has the right shape and is not an address. */
+    private fun isIpv4(value: String): Boolean =
+        IPV4_SHAPE.matches(value) && value.split('.').all { octet -> octet.toIntOrNull()?.let { it in 0..255 } == true }
 
     fun lint(config: DnsResolverConfig): Report {
         val problems = ArrayList<Problem>()
@@ -58,7 +62,7 @@ object ResolverConfigLint {
                 val host = config.activeDotHost.trim()
                 if (host.isBlank()) {
                     problems += Problem("dotHost", "DoT needs a host name.", blocking = true)
-                } else if (IPV4.matches(host) || host.contains(':')) {
+                } else if (isIpv4(host) || host.contains(':')) {
                     problems += Problem(
                         "dotHost",
                         "DoT is configured with an IP address; TLS hostname verification will fail unless the " +
@@ -72,10 +76,10 @@ object ResolverConfigLint {
 
         val primary = config.activePrimaryIpv4.trim()
         val secondary = config.activeSecondaryIpv4.trim()
-        if (primary.isNotEmpty() && !IPV4.matches(primary)) {
+        if (primary.isNotEmpty() && !isIpv4(primary)) {
             problems += Problem("primaryIpv4", "\"$primary\" is not an IPv4 address.", blocking = true)
         }
-        if (secondary.isNotEmpty() && !IPV4.matches(secondary)) {
+        if (secondary.isNotEmpty() && !isIpv4(secondary)) {
             problems += Problem("secondaryIpv4", "\"$secondary\" is not an IPv4 address.", blocking = true)
         }
         if (primary.isNotEmpty() && primary == secondary) {
