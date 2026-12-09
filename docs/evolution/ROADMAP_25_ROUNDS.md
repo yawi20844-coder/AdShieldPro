@@ -17,7 +17,7 @@ Rules for every round, without exception:
 |---|---|---|
 | 1 | Core intelligence additions (EV-014…EV-023) | ✅ done, CI green |
 | 2 | Device-aware additions (EV-024…EV-033) | ✅ done, CI green |
-| 3 | Wire Rounds 1-2 into the running app | planned |
+| 3 | Wire Rounds 1-2 into the running app | ✅ done, CI green (10/10) |
 | 4 | DNS engine hardening | planned |
 | 5 | Privacy browser and content blocking | planned |
 | 6 | Filter list pipeline | planned |
