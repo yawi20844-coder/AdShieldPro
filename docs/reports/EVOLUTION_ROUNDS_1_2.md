@@ -364,3 +364,20 @@ does not change user-visible behaviour, and this document does not claim otherwi
 - `.github/workflows/android-build.yml` runs the same suite plus `:app:testDebugUnitTest`, `assembleDebug` and lint on every push.
 - A test only counts as evidence once CI has actually run it; this file is updated with the CI run URL after a green build.
 
+### Verified runs (2026-12-09)
+
+| Gate | Run | Result |
+|---|---|---|
+| core-verification (`tools/build-standalone.sh`, Kotlin 2.0.21, JDK 17) | 48281290115 | **success** — `passed=604 failed=0` |
+| android-build (`:app:testDebugUnitTest`, `:app:assembleDebug`, `:app:assembleRelease`, lint) | 48281289481 | **success** on commit `f8bb35f` |
+
+The first two CI runs on this branch failed and the failures were real: an unescaped
+`%1$d` in the Filipino glossary, a missing default on `VpnCoexistenceAdvisor.State.otherVpnActive`,
+and six wrong test expectations (gap sequence, threat-list weighting, filtered negative counters,
+per-UID budget independence, suggestion matching against multi-word titles, nearest-rank
+percentile rounding). All were fixed in code or in the expectation, and re-verified green.
+
+**What this evidence does and does not prove.** It proves the 20 new modules compile with the
+Android toolchain and their 20 test classes pass on the JVM. It does not prove device behaviour:
+no Compose surface calls these yet, and no physical device was attached. UI wiring is Round 3.
+

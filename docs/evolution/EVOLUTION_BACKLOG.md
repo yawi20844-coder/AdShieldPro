@@ -234,3 +234,39 @@ needs its own approved design before any code.
 ## Known gaps that stay gaps (deliberately)
 - No DNSSEC validation, no TLS interception, no root features, no universal video-ad removal,
   no real-time packet capture of non-DNS traffic. Adding any requires a new approved design.
+
+---
+
+## 2026-12-09 intake — EV-014 … EV-033 (Rounds 1 and 2)
+
+Twenty additions, ten per round, each implemented as platform-free Kotlin in `core/` with a JUnit
+test class registered in both the Gradle unit tests and the standalone suite. The full 15-field
+records, the verification runs and the honest limits of that evidence live in
+`docs/reports/EVOLUTION_ROUNDS_1_2.md`; the scope of Rounds 3–25 is fixed in
+`docs/evolution/ROADMAP_25_ROUNDS.md`.
+
+| ID | Addition | Module | Status |
+|---|---|---|---|
+| EV-014 | Per-app DNS request budget | `core/dns/QueryBudgetGovernor.kt` | core + tests, CI green |
+| EV-015 | Custom-rule linter | `core/rules/RuleLinter.kt` | core + tests, CI green |
+| EV-016 | Filter-list health scorecard | `core/lists/ListHealthScorecard.kt` | core + tests, CI green |
+| EV-017 | Weekly protection digest | `core/stats/ProtectionDigest.kt` | core + tests, CI green |
+| EV-018 | Breakage triage suggestions | `core/intel/BreakageTriage.kt` | core + tests, CI green |
+| EV-019 | Cache TTL advisor | `core/dns/TtlAdvisor.kt` | core + tests, CI green |
+| EV-020 | Captive portal vs blocked probe | `core/dns/CaptivePortalDetector.kt` | core + tests, CI green |
+| EV-021 | Bounded quiet hours | `core/rules/QuietHoursPolicy.kt` | core + tests, CI green |
+| EV-022 | Explainable domain risk grade | `core/intel/DomainRiskGrader.kt` | core + tests, CI green |
+| EV-023 | VPN coexistence diagnosis | `core/trust/VpnCoexistenceAdvisor.kt` | core + tests, CI green |
+| EV-024 | Battery-aware work budget | `core/eval/BatteryBudgetPlanner.kt` | core + tests, CI green |
+| EV-025 | Filter-source URL validator | `core/lists/FilterSourceValidator.kt` | core + tests, CI green |
+| EV-026 | Export redaction | `core/backup/ExportRedactor.kt` | core + tests, CI green |
+| EV-027 | Notification digest throttle | `core/events/NotificationDigestThrottle.kt` | core + tests, CI green |
+| EV-028 | Settings search index | `core/presentation/SettingsSearchIndex.kt` | core + tests, CI green |
+| EV-029 | Filipino glossary + coverage audit | `core/presentation/LocalizationGlossary.kt` | core + tests, CI green |
+| EV-030 | Quick tile / widget state model | `core/presentation/QuickTileStateModel.kt` | core + tests, CI green |
+| EV-031 | Crash-safe counter journal | `core/stats/CounterJournal.kt` | core + tests, CI green |
+| EV-032 | Encrypted upstream fallback ladder | `core/dns/UpstreamFallbackLadder.kt` | core + tests, CI green |
+| EV-033 | Permission explainer | `core/audit/PermissionExplainer.kt` | core + tests, CI green |
+
+**Not yet true:** none of these is reachable from a Compose screen yet. Wiring is Round 3 and is
+tracked as such in the roadmap; until then the app's user-visible behaviour is unchanged.
