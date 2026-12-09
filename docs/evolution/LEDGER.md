@@ -882,7 +882,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R19-F51 | A statistic's label does not imply causation | Proposed | — | High |
+| R19-F01 | Retention is enforced on a schedule of its own, not only when another feature runs | Proposed | EV-067 | Critical |
+| R19-F02 | The history screen states how long it actually holds, not how long it is configured to hold | Proposed | EV-067 | High |
+| R19-F03 | Retention enforcement is observable | Proposed | — | High |
+| R19-F04 | The user can delete a single history entry | Proposed | — | High |
+| R19-F05 | The user can delete all history in one confirmed action | Proposed | — | High |
+| R19-F06 | History deletion covers aggregates and caches, not only the log table | Proposed | — | Critical |
+| R19-F07 | A history entry states what was decided and why | Proposed | — | High |
+| R19-F08 | A history entry's timestamp is the decision time, not the write time | Proposed | — | High |
+| R19-F09 | History is ordered by a key that cannot tie | Proposed | — | High |
+| R19-F10 | Scrolling history does not load the whole table | Proposed | EV-037 | High |
+| R19-F11 | Filtering history happens in the database rather than in memory | Proposed | — | High |
+| R19-F12 | A history export states the period it covers | Proposed | — | High |
+| R19-F13 | The history list is searchable by domain, app and verdict | Proposed | — | High |
+| R19-F14 | An entry's row can be read without opening it | Proposed | — | Medium |
+| R19-F15 | History counts agree with the dashboard | Proposed | EV-066 | High |
+| R19-F16 | History records the list version that produced each verdict | Proposed | — | High |
+| R19-F17 | History does not grow without bound when the user stops using the app | Proposed | EV-067 | High |
+| R19-F18 | A history entry never records more than the decision needed | Proposed | — | High |
+| R19-F19 | Detailed logging is off unless the user turns it on | Proposed | — | Critical |
+| R19-F20 | Turning detailed logging off deletes what it already stored | Proposed | — | Critical |
+| R19-F21 | A history entry is not attributable to a person | Proposed | — | Critical |
+| R19-F22 | History is not accessible without the app being in the foreground | Proposed | — | Critical |
+| R19-F23 | Screenshots of history are a stated risk rather than an accident | Proposed | — | High |
+| R19-F24 | A long list can be jumped to the start and the end | Proposed | — | Medium |
+| R19-F25 | History states when the tunnel was not running | Proposed | — | High |
+| R19-F26 | An entry that was allowed after being blocked shows both decisions | Proposed | — | Medium |
+| R19-F27 | A history filter cannot be combined into an empty silent result | Proposed | — | Medium |
+| R19-F28 | History supports a copy action for one entry | Proposed | — | Medium |
+| R19-F29 | A copied or exported entry cannot be mistaken for a complete record | Proposed | — | Medium |
+| R19-F30 | History rendering does not slow as the log grows | Proposed | — | High |
+| R19-F31 | The history's default period is stated on the screen | Proposed | — | Medium |
+| R19-F32 | History aggregates are rebuilt when the log is pruned | Proposed | — | High |
+| R19-F33 | A user can tell whether a block came from a list, a custom rule or a heuristic | Proposed | — | High |
+| R19-F34 | History is not used to score the user | Proposed | — | Critical |
+| R19-F35 | History storage cost is measured and stated | Proposed | EV-049 | High |
+| R19-F36 | History writes do not block the DNS path | Proposed | — | High |
+| R19-F37 | The history screen can be opened while the tunnel is under load | Proposed | — | High |
+| R19-F38 | A retained history can be verified as complete | Proposed | — | Medium |
+| R19-F39 | History rows are written once and never updated | Proposed | — | High |
+| R19-F40 | The log's schema can be migrated without losing entries | Proposed | — | High |
+| R19-F41 | A history screen is testable without a database | Proposed | — | High |
+| R19-F42 | The oldest entry's date is shown on the history screen | Proposed | — | Medium |
+| R19-F43 | Deleting history does not require the tunnel to stop | Proposed | — | High |
+| R19-F44 | A history entry's precision is enough to investigate and no more | Proposed | — | Medium |
+| R19-F45 | The history list can be filtered to a single day | Proposed | — | Medium |
+| R19-F46 | An empty history states why it is empty | Proposed | — | High |
+| R19-F47 | The history is explained before the user opts into keeping it | Proposed | — | Critical |
+| R19-F48 | A history query cannot be inferred from timing by another app | Proposed | — | Medium |
+| R19-F49 | The history feature states plainly that it is local | Proposed | — | High |
+| R19-F50 | A history entry for an allowed query is as retrievable as one for a blocked query | Proposed | — | High |
 
 ## Round 21 — Advanced Privacy Protection
 
@@ -896,4 +945,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 786.** Rounds with no qualifying records are omitted.
+**Rendered records: 835.** Rounds with no qualifying records are omitted.

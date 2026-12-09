@@ -337,6 +337,14 @@ EVIDENCE = {
                        "reasoned logic that no production call site reaches. The header warns that without "
                        "dedup the block ratio becomes meaningless, and then the app reports the "
                        "undeduplicated one."},
+    "EV-067": {"what": "dns_logs stores the full domain, query type, matched rule and source list for every "
+                       "query, and retention is enforced only from the optimiser, a view-model call and the "
+                       "filter-update worker, so the log's age depends on when one of those three next runs",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "enforceLogRetentionPolicy is real and correct in itself - it prunes both logs and per-app "
+                       "stats to the configured day count. The finding is scheduling rather than logic: a "
+                       "user who never runs the optimiser and never updates filters keeps history past the "
+                       "period they chose, and nothing states that."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
