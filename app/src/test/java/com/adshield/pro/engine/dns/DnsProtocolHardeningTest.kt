@@ -383,8 +383,9 @@ class DnsProtocolHardeningTest {
             writeU16(bytes, 60)
             writeU16(bytes, 0)
             if (txt == null) {
-                writeU16(bytes, 4)
-                bytes.write(byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34.toByte()))
+                val data = rdata ?: byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34.toByte())
+                writeU16(bytes, data.size)
+                bytes.write(data)
             } else {
                 // TXT RDATA is a sequence of one-byte-length strings, not one huge string.
                 val chunks = txt.toList().chunked(200).filter { it.isNotEmpty() }

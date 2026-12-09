@@ -298,7 +298,7 @@ internal class TcpDnsConnectionState(
         }
         if (remaining != 0L) return false
         unackedBytes = unacked.sumOf { it.payload.size }
-        if (finReceived && finSent && finAcked) closed = true
+        if (finSent && finAcked) closed = true
         return true
     }
 

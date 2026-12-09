@@ -40,12 +40,12 @@ class FilterRuleEngineTest {
 
     @Test
     fun wildcardDuplicatesDoNotInflateCountsOrSafetyLimits() {
-        val text = (1..1_050).joinToString("\n") { "||*ads${it}.example.com^" } +
-            "\n||ADS1.EXAMPLE.COM^\n*.tracker.example^\n*.TRACKER.example^"
+        val unique = (1..1_000).joinToString("\n") { "||*ads${it}.example.com^" }
+        val text = unique + "\n" + unique + "\n||*ADS1.EXAMPLE.COM^\n||*ads1.example.com^"
         val batch = FilterRuleEngine().parseFilterListContent(text, RuleCategory.ADS, "duplicates").getOrThrow()
-        assertEquals(1_051, batch.totalValidRules)
-        assertEquals(1_051, batch.wildcardRules.size)
-        assertEquals(2, batch.duplicateCount)
+        assertEquals(1_000, batch.totalValidRules)
+        assertEquals(1_000, batch.wildcardRules.size)
+        assertEquals(1_002, batch.duplicateCount)
     }
 
     // ---- subdomain matching ----------------------------------------------------
