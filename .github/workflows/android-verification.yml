@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-verification-${{ github.ref }}
@@ -115,3 +115,19 @@ jobs:
             /tmp/adshield_pro_build/app/reports/**
             /tmp/adshield_pro_build/app/outputs/**
             /tmp/gradle-verification.log
+
+      - name: Report failure details where they can be read
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "### android-verification failure for ${GITHUB_SHA:0:7}"
+            echo '```'
+            grep -nE "e: |error:|FAILED|Lint found|Execution failed|What went wrong" /tmp/gradle-verification.log | tail -50 || true
+            echo '--- tail ---'
+            tail -c 2500 /tmp/gradle-verification.log || true
+            echo '```'
+          } > /tmp/report.md
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
+            -F body=@/tmp/report.md > /dev/null || echo "could not post commit comment"
