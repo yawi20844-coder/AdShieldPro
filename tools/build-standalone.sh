@@ -119,6 +119,8 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/ResolverConfigLintTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/ResolverProbePolicyTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/DnsDiagnosticsSnapshotTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ProbeQueryTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ListPipelineTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/RulesCiReplayTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/engine/dns/DnsProtocolHardeningTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/AiReelsFilterProfileTest.kt" \

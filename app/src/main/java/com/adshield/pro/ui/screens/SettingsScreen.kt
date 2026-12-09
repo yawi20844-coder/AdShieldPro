@@ -91,10 +91,12 @@ fun SettingsScreen(
     onToggleAdaptiveRules: (Boolean) -> Unit = {},
     onToggleBypassVisibility: (Boolean) -> Unit = {},
     onAdaptiveConsent: (String, Boolean) -> Unit = { _, _ -> },
-    onAdaptiveBreakage: (String) -> Unit = {}
+    onAdaptiveBreakage: (String) -> Unit = {},
+    // --- R5-03: redacted DNS-engine diagnostics for the About screen ---
+    dnsDiagnostics: String = ""
 ) {
     if (showAboutScreen) {
-        AboutScreen(onBack = onCloseAbout)
+        AboutScreen(onBack = onCloseAbout, diagnostics = dnsDiagnostics)
         return
     }
 

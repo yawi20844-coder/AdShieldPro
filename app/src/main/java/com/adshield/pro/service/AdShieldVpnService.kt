@@ -21,6 +21,7 @@ import com.adshield.pro.MainActivity
 import com.adshield.pro.R
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.data.repository.AdShieldRepository
+import com.adshield.pro.core.dns.ProbeQuery
 import com.adshield.pro.core.dns.QueryBudgetGovernor
 import com.adshield.pro.core.dns.QueryDispatcher
 import com.adshield.pro.core.dns.InFlightCoalescer
@@ -323,6 +324,13 @@ class AdShieldVpnService : VpnService() {
                 }
                 updateForegroundNotification()
 
+                // R5-02: do not claim protection until the configured resolver has answered one
+                // real question. The probe asks for the resolver's own host, so it discloses
+                // nothing about what the user browses.
+                if (!isPaused) {
+                    runColdStartProbe(settings.resolverConfig, generation)
+                }
+
                 runPacketLoop(establishedPfd, generation)
                 synchronized(tunnelStateLock) {
                     if (generation == tunnelGeneration.get()) {
@@ -426,6 +434,53 @@ class AdShieldVpnService : VpnService() {
             runCatching { inputStream.close() }
             runCatching { outputStream.close() }
             runCatching { pfd.close() }
+        }
+    }
+
+    /**
+     * Proves the resolver answers before the app says "protected" (R5-02).
+     *
+     * A failure does not tear the tunnel down - the DNS path stays up and may recover - but it does
+     * stop the app from claiming protection it does not have, and the reason reaches the Home
+     * banner through [VpnRuntimeState.lastError].
+     */
+    private suspend fun runColdStartProbe(
+        config: com.adshield.pro.domain.model.DnsResolverConfig,
+        generation: Long
+    ) {
+        val probeName = ProbeQuery.probeNameFor(config.activeDotHost, ProbeQuery.hostOf(config.activeDohUrl))
+        val packet = ProbeQuery.build(probeName, SecureRandom().nextInt(65_536)) ?: return
+        val query = DnsPacketCodec.parseQuery(packet) ?: return
+
+        val started = System.currentTimeMillis()
+        val result = runCatching { upstreamDnsResolver.resolve(query, config) }
+        val latency = (System.currentTimeMillis() - started).toInt().coerceAtLeast(1)
+        val answer = result.getOrNull()
+        val answered = result.isSuccess && answer != null && !answer.protocolUsed.startsWith("SERVFAIL")
+
+        val verdict = com.adshield.pro.core.dns.ResolverProbePolicy.evaluate(
+            listOf(
+                com.adshield.pro.core.dns.ResolverProbePolicy.Attempt(
+                    protocol = config.protocol.name,
+                    success = answered,
+                    latencyMs = latency,
+                    failureDetail = result.exceptionOrNull()?.javaClass?.simpleName ?: ""
+                )
+            )
+        )
+        if (verdict.claimedProtected) {
+            Log.i("AdShieldVpn", "Cold-start probe: ${verdict.headline}")
+            return
+        }
+        Log.w("AdShieldVpn", "Cold-start probe failed: ${verdict.detail}")
+        synchronized(tunnelStateLock) {
+            if (generation == tunnelGeneration.get() && !isPaused) {
+                repository.updateVpnStatus(
+                    status = VpnStatus.ERROR,
+                    networkLabel = detectCurrentNetworkLabel(),
+                    error = verdict.detail
+                )
+            }
         }
     }
 

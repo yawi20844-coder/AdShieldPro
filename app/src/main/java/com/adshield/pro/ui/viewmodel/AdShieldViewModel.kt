@@ -87,6 +87,22 @@ class AdShieldViewModel @Inject constructor(
 
     val vpnState: StateFlow<VpnRuntimeState> = repository.vpnRuntimeState
 
+    /**
+     * R5-03: a redacted DNS-engine block for support. Counters and cache use only - no domains,
+     * no app names, nothing that would make it a browsing log.
+     */
+    fun dnsDiagnosticsText(): String {
+        val (entries, capacity) = upstreamDnsResolver.cacheOccupancy()
+        return com.adshield.pro.core.dns.DnsDiagnosticsSnapshot.text(
+            com.adshield.pro.core.dns.DnsDiagnosticsSnapshot.Input(
+                ledger = upstreamDnsResolver.outcomeSnapshot(),
+                cacheEntries = entries,
+                cacheCapacity = capacity,
+                upstreams = emptyList()
+            )
+        )
+    }
+
     val settingsState: StateFlow<AppSettingsState> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettingsState())
 

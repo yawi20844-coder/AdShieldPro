@@ -204,6 +204,43 @@ fun SettingsSearchPanel() {
 }
 
 @Composable
+fun DnsDiagnosticsPanel(text: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("DNS engine", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    clipboard.setText(AnnotatedString(text))
+                    copied = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (copied) "Copied" else "Copy engine diagnostics")
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Counters and cache use only. No domains, app names or identifiers.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 fun PermissionAuditPanel() {
     val report = remember { PermissionExplainer.audit(DECLARED_PERMISSIONS) }
     Card(

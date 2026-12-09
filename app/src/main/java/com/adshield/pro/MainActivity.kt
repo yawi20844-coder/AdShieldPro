@@ -531,7 +531,8 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     onToggleAdaptiveRules = viewModel::setAdaptiveRulesEnabled,
                     onToggleBypassVisibility = viewModel::setBypassVisibilityEnabled,
                     onAdaptiveConsent = viewModel::setAdaptiveRuleConsent,
-                    onAdaptiveBreakage = viewModel::reportAdaptiveRuleBreakage
+                    onAdaptiveBreakage = viewModel::reportAdaptiveRuleBreakage,
+                    dnsDiagnostics = viewModel.dnsDiagnosticsText()
                 )
 
                 MainNavDestination.INTELLIGENCE -> IntelligenceScreen(

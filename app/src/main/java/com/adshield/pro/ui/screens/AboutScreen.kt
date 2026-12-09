@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalUriHandler
 import com.adshield.pro.BuildConfig
 import com.adshield.pro.R
+import com.adshield.pro.ui.components.DnsDiagnosticsPanel
 import com.adshield.pro.ui.components.PermissionAuditPanel
 import com.adshield.pro.ui.components.RedactedDiagnosticsButton
 import com.adshield.pro.ui.theme.EmeraldGlow
@@ -49,7 +50,7 @@ import com.adshield.pro.ui.theme.EmeraldPrimary
 private const val REPOSITORY_URL = "https://github.com/hillman3948-cyber/AdShieldPro"
 
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(onBack: () -> Unit, diagnostics: String = "") {
     val uriHandler = LocalUriHandler.current
     val links = listOf(
         AboutLink(
@@ -168,6 +169,11 @@ fun AboutScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+            }
+
+            // R5-03: live engine counters, redacted by construction.
+            if (diagnostics.isNotBlank()) {
+                item { DnsDiagnosticsPanel(diagnostics) }
             }
 
             // R3-08 / R3-09: what the app is allowed to do, and a safe way to share state.
