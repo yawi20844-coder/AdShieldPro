@@ -29,6 +29,8 @@ import com.adshield.pro.domain.model.SourceEffectiveness
 import com.adshield.pro.domain.model.TimeBucketStat
 import com.adshield.pro.domain.model.VpnRuntimeState
 import com.adshield.pro.domain.model.VpnStatus
+import com.adshield.pro.core.lists.ListParseReport
+import com.adshield.pro.core.lists.SwapDecision
 import com.adshield.pro.engine.filter.FilterRuleEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -713,6 +715,28 @@ class AdShieldRepository @Inject constructor(
 
                         if (parsed.totalValidRules == 0) {
                             throw IllegalStateException("Zero valid domain rules found in source")
+                        }
+
+                        // R5-07: a snapshot that collapsed, or that parses mostly as garbage, is a
+                        // broken download rather than a smaller list. Refusing it here reuses the
+                        // existing rollback path, so the previous cache stays active.
+                        val incomingReport = ListParseReport(
+                            sourceId = source.id,
+                            sourceName = source.name,
+                            parsedEntries = parsed.totalValidRules + parsed.duplicateCount,
+                            duplicateEntries = parsed.duplicateCount
+                        )
+                        val previousReport = if (source.ruleCount > 0) {
+                            ListParseReport(
+                                sourceId = source.id,
+                                sourceName = source.name,
+                                parsedEntries = source.ruleCount + source.duplicateCount,
+                                duplicateEntries = source.duplicateCount
+                            )
+                        } else null
+                        val swap = SwapDecision.decide(previousReport, incomingReport)
+                        if (swap.action != SwapDecision.Action.APPLY) {
+                            throw IllegalStateException(swap.reason)
                         }
 
                         // Write and sync a temp file first, then atomically replace the cache.
