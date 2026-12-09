@@ -238,8 +238,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R08-F01 | Honest self-drain estimate in Smart Boost | Proposed | — | Medium |
-| R08-F02 | Doze-aware scheduling for every worker | Proposed | — | High |
+| R08-F01 | The app holds no wake lock and the absence is asserted | Implemented | EV-048 | Critical |
+| R08-F02 | Normal DNS traffic wakes the radio; the app must not add to it | Proposed | — | High |
+| R08-F03 | The cache's TTL bounds exist to bound battery as well as staleness | Proposed | — | Medium |
+| R08-F04 | Periodic workers require a connected network before running | Implemented | EV-046 | High |
+| R08-F05 | Periodic workers require the battery not to be low | Implemented | EV-046 | High |
+| R08-F06 | Worker intervals are clamped to a documented minimum | Implemented | EV-046 | High |
+| R08-F07 | The clamp is preferred over rejecting a too-frequent interval | Proposed | — | Medium |
+| R08-F08 | Update work never runs while the device is dozing | Proposed | — | High |
+| R08-F09 | The app never asks to be excluded from battery optimisation | Implemented | EV-048 | High |
+| R08-F10 | The app explains the battery cost of protection honestly | Proposed | — | High |
+| R08-F11 | The ongoing notification is required by the platform and is not removable to save power | Proposed | — | High |
+| R08-F12 | The notification does not repaint on every query | Proposed | — | High |
+| R08-F13 | Notification updates are coalesced to at most one per interval | Proposed | — | Medium |
+| R08-F14 | Battery readings are taken on demand, not polled | Proposed | — | High |
+| R08-F15 | A missing battery reading is reported as unknown, not as zero | Proposed | EV-047 | High |
+| R08-F16 | The thermal label is derived and must say so | Proposed | EV-047 | Critical |
+| R08-F17 | Hot-device advice does not recommend disabling protection | Proposed | — | Critical |
+| R08-F18 | Optimiser scans are bounded so they cannot become the battery cost | Proposed | — | High |
+| R08-F19 | The optimiser never runs on a scheduled background pass without user intent | Proposed | — | High |
+| R08-F20 | Background work is cancelled when the feature is turned off | Implemented | EV-046 | High |
+| R08-F21 | Battery-saver mode defers non-essential work | Proposed | — | High |
+| R08-F22 | Doze and standby buckets are respected rather than fought | Proposed | — | High |
+| R08-F23 | The tunnel does not poll anything while idle | Proposed | — | Critical |
+| R08-F24 | Idle TCP connections are closed so the radio can sleep | Implemented | EV-045 | High |
+| R08-F25 | Connection reuse is bounded so a stale socket does not hold the radio up | Proposed | — | Medium |
+| R08-F26 | Query concurrency is capped so the radio is not saturated for no gain | Proposed | — | Medium |
+| R08-F27 | Plaintext is never used as a lower-power fallback | Proposed | — | Critical |
+| R08-F28 | No analytics or telemetry radio traffic exists to spend power on | Proposed | — | Critical |
+| R08-F29 | The app reports its own share of battery use only if the platform provides it | Proposed | — | High |
+| R08-F30 | No battery figure is ever displayed with invented precision | Proposed | — | Critical |
+| R08-F31 | Charging state is used to schedule work, not to change protection | Proposed | — | High |
+| R08-F32 | A fully charged or full battery reading does not disable maintenance unfairly | Proposed | — | Medium |
+| R08-F33 | The app never disables its own foreground service to save battery | Proposed | — | Critical |
+| R08-F34 | Power state changes do not restart the tunnel | Proposed | — | High |
+| R08-F35 | Deep-idle behaviour is documented and matches reality | Proposed | — | High |
+| R08-F36 | A user-visible indicator explains why work is deferred | Proposed | — | Medium |
+| R08-F37 | Work retries do not amplify power cost | Proposed | — | High |
+| R08-F38 | A failed update does not retry on a tight loop | Proposed | — | High |
+| R08-F39 | The app declines to run expensive maintenance below a documented battery floor | Proposed | — | Medium |
+| R08-F40 | Query batching is considered and explicitly not done, with the reason | Proposed | — | Medium |
+| R08-F41 | DoH connection reuse is measured before being changed | Proposed | — | High |
+| R08-F42 | A power regression is treated as a release blocker | Proposed | — | High |
+| R08-F43 | The battery section of the ledger cites only measurements that exist | Proposed | — | Critical |
+| R08-F44 | Battery cost of the in-app browser is bounded by blocking before loading | Proposed | — | High |
+| R08-F45 | The app measures its own wakeups rather than assuming there are none | Proposed | — | High |
+| R08-F46 | The radio state is not polled to decide anything | Proposed | — | High |
+| R08-F47 | A network change does not trigger a full list rebuild | Proposed | — | Medium |
+| R08-F48 | Foreground service work is proportional to traffic, not to time | Proposed | — | Critical |
+| R08-F49 | The app does not keep the screen on | Implemented | EV-048 | High |
+| R08-F50 | Power behaviour is covered by the same test discipline as correctness | Proposed | — | High |
 
 ## Round 09 — Storage Management and Data Efficiency
 
@@ -293,4 +341,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 208.** Rounds with no qualifying records are omitted.
+**Rendered records: 256.** Rounds with no qualifying records are omitted.

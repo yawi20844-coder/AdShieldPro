@@ -212,6 +212,22 @@ EVIDENCE = {
                        "percentile or budget claim is currently supportable."},
     "EV-045": {"what": "Bounded TCP DNS write queue (maxPendingBytes) that refuses to buffer past the cap",
                "test": "DnsProtocolHardeningTest (TCP cases)", "commit": "pre-329a997", "state": "Tested"},
+    "EV-046": {"what": "Periodic workers constrained to network-connected and battery-not-low, with "
+                       "the interval clamped to 6-168 hours",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Constraints and clamping are present in FilterUpdateWorker and "
+                       "SmartOptimizationWorker but no test asserts them, so the clamping is "
+                       "unverified under regression."},
+    "EV-047": {"what": "Battery and thermal snapshot read from a sticky battery intent, including "
+                       "level, temperature, charging state and plugged source",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "SystemOptimizerEngine parses the intent; the parsing is not covered by a "
+                       "unit test and the thermal label is derived, not measured."},
+    "EV-048": {"what": "No wake lock, no battery-optimisation exemption request, no keep-screen-on "
+                       "flag: absence asserted by scanning the source",
+               "test": "assertion not yet automated", "commit": "pre-329a997", "state": "Implemented",
+               "note": "The properties hold today (verified by grep across the source) but nothing "
+                       "fails if a future change adds one. Automating the scan is Proposed."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
@@ -381,8 +397,9 @@ def check(verbose: bool = True, include_substandard: bool = False) -> int:
                 # A Proposed record may cite evidence for the half that exists, but only when it
                 # states what is still missing. Silence there is what turns a partial build into a
                 # false completion claim.
-                partial_markers = ("already exists", "exist", "but the", "is missing", "not yet",
-                                   "remains", "still calls", "have to be", "before this is")
+                partial_markers = ("already exists", "exists", "but the", "is missing", "not yet",
+                                   "remains", "still calls", "has to be", "have to be", "needs to be",
+                                   "before this is", "before this can")
                 joined = " ".join(str(x) for x in r[:9]).lower()
                 if not any(m in joined for m in partial_markers):
                     problems.append("%s is %s but cites evidence %r without stating what is missing"
