@@ -394,3 +394,25 @@ mistake at a call site cannot downgrade protection — that property is asserted
 Not wired: no bundle screen, export path or preview exists yet, and the raw-domain log line at
 `AdShieldVpnService.kt:479` is still present. R10 does not claim the app currently produces a safe
 support bundle.
+
+## 2026-12-09 — Round 11 implementation (R11-F01, `RuleHygiene`)
+
+```
+SUMMARY passed=599 failed=0 elapsedMs=2309
+```
+
+`core/rules/RuleHygiene.kt` (22 tests) audits a rule set and separates what is *provably* removable
+from what merely looks unused. Safe removal is limited to two cases: an exact duplicate below the
+copy with more recorded hits, and a block rule wholly covered by an allow rule — the latter is
+provable because `FilterRuleEngine.evaluate` puts custom allow above custom block regardless of
+declared priority, which an existing regression test already pins. Everything else is reported as
+review-only: single-label wildcards (an entire TLD), wildcards that collide with the built-in safety
+allowlist, and rules with no recorded matches. A rule whose hit data is unknown is not reported at
+all, and "never fired" always carries the sentence that it is not proof of uselessness.
+
+No test failed in this round. Two decisions were taken while writing the tests rather than afterwards:
+duplicates are reported once and not also as never-fired, and wildcard-under-wildcard coverage is
+never claimed as shadowing because the audit cannot prove it.
+
+Not wired: no screen calls the audit, `analyzeCustomRuleConflicts()` still returns the older
+`RuleConflictReport`, and no per-rule hit counter exists yet (R11-F02).
