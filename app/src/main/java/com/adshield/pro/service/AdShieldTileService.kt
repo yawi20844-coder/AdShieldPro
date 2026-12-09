@@ -1,5 +1,6 @@
 package com.adshield.pro.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -58,6 +59,9 @@ class AdShieldTileService : TileService() {
                 PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE),
             )
         } else {
+            // Below API 34 the PendingIntent overload does not exist, so the Intent overload is
+            // the only supported call there. Lint cannot see the version guard across the branch.
+            @SuppressLint("StartActivityAndCollapseDeprecated")
             @Suppress("DEPRECATION")
             startActivityAndCollapse(intent)
         }
