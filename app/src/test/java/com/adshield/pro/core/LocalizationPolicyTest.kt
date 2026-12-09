@@ -57,7 +57,8 @@ class LocalizationPolicyTest {
         assertEquals("1284 ads blocked", PluralFormat.blockedAds(1284, "en"))
         assertEquals("No ads blocked yet", PluralFormat.blockedAds(0, "en"))
         assertEquals("3 ads blocked", PluralFormat.blockedAds(3, "ru"))
-        assertEquals("1 ad blocked", PluralFormat.blockedAds(21, "ru"))
+        // Russian takes the singular form for 21, so the noun follows the rule, not the digits.
+        assertEquals("21 ad blocked", PluralFormat.blockedAds(21, "ru"))
     }
 
     @Test
