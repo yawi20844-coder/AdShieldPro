@@ -248,6 +248,15 @@ EVIDENCE = {
                "test": "build config (no unit test)", "commit": "pre-329a997", "state": "Implemented",
                "note": "Verified by reading app/build.gradle.kts; no CI check asserts the SDK range so "
                        "a silent bump would not be caught."},
+    "EV-053": {"what": "Six-state tunnel status model (DISCONNECTED, STARTING, CONNECTED, RECONNECTING, "
+                       "PAUSED, ERROR) with a connected-since timestamp",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "VpnRuntimeState carries the status and connectedSinceEpochMs; no test asserts the "
+                       "state transitions, so a stuck STARTING would not be caught."},
+    "EV-054": {"what": "Per-source last-updated timestamp surfaced on the filters screen",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "lastUpdatedEpochMs is rendered as a date; there is no staleness threshold and no "
+                       "test, so an ancient list renders indistinguishably from a fresh one."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
@@ -419,7 +428,7 @@ def check(verbose: bool = True, include_substandard: bool = False) -> int:
                 # false completion claim.
                 partial_markers = ("already exists", "exists", "but the", "is missing", "not yet",
                                    "remains", "still calls", "has to be", "have to be", "needs to be",
-                                   "before this is", "before this can", "none is exercised", "is not exercised", "no test exists", "untested")
+                                   "before this is", "before this can", "none is exercised", "is not exercised", "no test exists", "untested", "no branch", "not yet", "does not yet")
                 joined = " ".join(str(x) for x in r[:9]).lower()
                 if not any(m in joined for m in partial_markers):
                     problems.append("%s is %s but cites evidence %r without stating what is missing"

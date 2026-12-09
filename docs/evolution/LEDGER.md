@@ -403,11 +403,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R11-F01 | Dashboard sections must state their own freshness | Proposed | — | High |
-| R11-F02 | Tunnel status must be verified, not remembered | Proposed | — | Critical |
-| R11-F03 | One-screen explanation of why a query was blocked | Proposed | — | High |
-| R11-F04 | Honest coverage figure with its denominator stated | Proposed | — | Critical |
-| R11-F05 | Health panel separates device health from app health | Proposed | — | High |
+| R11-F01 | The protection status shown is the tunnel's real state, not an intent | Proposed | EV-053 | Critical |
+| R11-F02 | STARTING is never rendered as protected | Proposed | — | Critical |
+| R11-F03 | A status that has not changed for too long is marked stale | Proposed | — | High |
+| R11-F04 | Counts state the window they cover | Proposed | — | High |
+| R11-F05 | Session counters reset on a new tunnel and say so | Proposed | — | High |
+| R11-F06 | A blocked percentage states its denominator | Proposed | — | Critical |
+| R11-F07 | Coverage is described, not claimed | Proposed | — | Critical |
+| R11-F08 | A list that has not updated is shown as stale, with an age | Proposed | EV-054 | High |
+| R11-F09 | An unknown last-updated time is not shown as fresh | Proposed | EV-054 | High |
+| R11-F10 | The dashboard never shows a count it did not read | Proposed | — | High |
+| R11-F11 | The dashboard distinguishes filtered from blocked | Proposed | — | High |
+| R11-F12 | A cached answer is not counted as a freshly resolved one | Proposed | — | High |
+| R11-F13 | Latency shown is measured, and absent until it is | Proposed | — | High |
+| R11-F14 | The protection mode is named, not implied by colour | Proposed | — | High |
+| R11-F15 | Changing mode shows its consequence before it applies | Proposed | — | High |
+| R11-F16 | Paused is a first-class state, not an absence | Implemented | EV-053 | High |
+| R11-F17 | An error state names what failed and what to do | Proposed | EV-038 | High |
+| R11-F18 | The dashboard does not celebrate blocking | Proposed | — | High |
+| R11-F19 | A per-app breakdown is bounded and states its coverage | Proposed | — | High |
+| R11-F20 | The dashboard survives an empty database | Proposed | — | Critical |
+| R11-F21 | The dashboard does not claim protection when the interface is gone | Implemented | EV-053 | Critical |
+| R11-F22 | A reconnect shows as reconnecting with an attempt count | Proposed | — | Medium |
+| R11-F23 | The connected duration is derived, not accumulated | Proposed | — | Medium |
+| R11-F24 | A clock change cannot make uptime negative or absurd | Proposed | — | Medium |
+| R11-F25 | The dashboard names the active resolver | Proposed | — | High |
+| R11-F26 | The dashboard does not show a provider that is not in use | Proposed | — | High |
+| R11-F27 | Blocked counts never include a policy that is not enforced | Proposed | — | Critical |
+| R11-F28 | The dashboard and the filters screen agree on rule counts | Proposed | — | High |
+| R11-F29 | Numbers do not silently change units | Proposed | — | Medium |
+| R11-F30 | A very large count is not rounded into a lie | Proposed | — | Medium |
+| R11-F31 | The dashboard refresh does not lose an in-flight interaction | Proposed | — | Medium |
+| R11-F32 | Live updates are throttled so the screen is readable | Proposed | — | Medium |
+| R11-F33 | The dashboard reports when it is showing a cached view | Proposed | — | Medium |
+| R11-F34 | A failed refresh is shown, not hidden behind old data | Proposed | — | High |
+| R11-F35 | The dashboard has no chart that implies precision it lacks | Proposed | — | High |
+| R11-F36 | Every dashboard figure is reachable in text form | Proposed | — | High |
+| R11-F37 | The dashboard states when DNS filtering is not the cause | Proposed | — | High |
+| R11-F38 | The dashboard does not offer a fix for something that is not broken | Proposed | — | High |
+| R11-F39 | A count that is still being computed is not shown as final | Proposed | — | Medium |
+| R11-F40 | The dashboard does not imply the app sees traffic it cannot see | Proposed | — | Critical |
+| R11-F41 | The number of active rules is shown as a fact, not a quality signal | Proposed | — | High |
+| R11-F42 | A status change is announced to assistive technology | Proposed | — | High |
+| R11-F43 | The dashboard is not the only place a failure is visible | Proposed | — | High |
+| R11-F44 | The dashboard explains what 'protected' does and does not mean | Proposed | — | Critical |
+| R11-F45 | A figure's source is available on demand | Proposed | — | Medium |
+| R11-F46 | Dashboard truthfulness is tested, not reviewed | Proposed | — | High |
+| R11-F47 | The dashboard does not persist a claim it cannot re-derive | Proposed | — | High |
+| R11-F48 | The dashboard never renders a decision the engine did not make | Proposed | — | Critical |
+| R11-F49 | A protection gap is surfaced, not smoothed over | Proposed | — | High |
+| R11-F50 | The dashboard does not compare the user to anyone else | Proposed | — | Critical |
 
 ## Round 13 — Accessibility and Inclusive Design
 
@@ -439,4 +484,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 354.** Rounds with no qualifying records are omitted.
+**Rendered records: 399.** Rounds with no qualifying records are omitted.
