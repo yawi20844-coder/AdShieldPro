@@ -1,0 +1,38 @@
+name: website-verification
+
+on:
+  push:
+    paths:
+      - "docs/index.html"
+      - "vercel.json"
+      - "tools/website-smoke.mjs"
+      - "tools/package*.json"
+      - ".github/workflows/website-verification.yml"
+  pull_request:
+    paths:
+      - "docs/index.html"
+      - "vercel.json"
+      - "tools/website-smoke.mjs"
+      - "tools/package*.json"
+      - ".github/workflows/website-verification.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  website-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+      - run: npm ci
+        working-directory: tools
+      - name: Verify loading, links and interactions without external assets
+        run: npm run test:website
+        working-directory: tools

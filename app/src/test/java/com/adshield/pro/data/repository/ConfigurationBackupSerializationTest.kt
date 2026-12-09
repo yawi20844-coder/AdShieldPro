@@ -47,7 +47,8 @@ class ConfigurationBackupSerializationTest {
                 customDohUrl = "https://dns.example/dns-query",
                 customDotHost = "dns.example",
                 customPrimaryIpv4 = "1.1.1.1",
-                enableIpv6 = false
+                enableIpv6 = false,
+                allowCrossProviderFallback = true
             )
         )
 

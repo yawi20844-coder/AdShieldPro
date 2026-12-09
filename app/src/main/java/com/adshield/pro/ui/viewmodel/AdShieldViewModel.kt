@@ -54,6 +54,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import com.adshield.pro.core.presentation.IntelligenceText
+import com.adshield.pro.core.service.VpnStartFailure
 import com.adshield.pro.core.trust.TrustCompiler
 import com.adshield.pro.ui.screens.IntelligenceUiState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -136,6 +137,8 @@ class AdShieldViewModel @Inject constructor(
 
     private val _uiFeedbackMessage = MutableStateFlow<String?>(null)
     val uiFeedbackMessage: StateFlow<String?> = _uiFeedbackMessage.asStateFlow()
+
+    val dnsDiagnostic: StateFlow<String?> = upstreamDnsResolver.lastDnsDiagnostic
 
     private val _isCheckingForUpdates = MutableStateFlow(false)
     val isCheckingForUpdates: StateFlow<Boolean> = _isCheckingForUpdates.asStateFlow()
@@ -711,33 +714,48 @@ class AdShieldViewModel @Inject constructor(
 
     // --- VPN Lifecycle Controls ---
 
-    fun startVpnService() {
+    /**
+     * Sends an explicit foreground-service command without letting Android's launch-policy
+     * exceptions crash the app. A failed Start is an ERROR, never a false "off" success: the UI
+     * must keep the switch actionable and explain how to recover.
+     */
+    private fun sendVpnServiceCommand(action: String): Boolean {
         val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_START_VPN
+            this.action = action
         }
-        ContextCompat.startForegroundService(appContext, intent)
+        return try {
+            ContextCompat.startForegroundService(appContext, intent)
+            true
+        } catch (error: RuntimeException) {
+            val message = VpnStartFailure.describe(error)
+            if (action != AdShieldVpnService.ACTION_STOP_VPN &&
+                action != AdShieldVpnService.ACTION_PAUSE_VPN
+            ) {
+                repository.updateVpnStatus(
+                    status = com.adshield.pro.domain.model.VpnStatus.ERROR,
+                    error = message
+                )
+            }
+            showFeedback(if (action == AdShieldVpnService.ACTION_STOP_VPN) "VPN stop failed: $message" else message)
+            false
+        }
+    }
+
+    fun startVpnService() {
+        sendVpnServiceCommand(AdShieldVpnService.ACTION_START_VPN)
     }
 
     fun stopVpnService() {
-        val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_STOP_VPN
-        }
-        ContextCompat.startForegroundService(appContext, intent)
+        sendVpnServiceCommand(AdShieldVpnService.ACTION_STOP_VPN)
     }
 
     fun pauseVpnService() {
-        val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_PAUSE_VPN
-        }
-        ContextCompat.startForegroundService(appContext, intent)
+        sendVpnServiceCommand(AdShieldVpnService.ACTION_PAUSE_VPN)
     }
 
     fun resumeVpnService() {
-        val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_RESUME_VPN
-        }
         // Resume may need to start the tunnel, so it must use the foreground-service path.
-        ContextCompat.startForegroundService(appContext, intent)
+        sendVpnServiceCommand(AdShieldVpnService.ACTION_RESUME_VPN)
     }
 
     // --- Protection Modes ---
@@ -1084,7 +1102,7 @@ class AdShieldViewModel @Inject constructor(
             val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
                 action = AdShieldVpnService.ACTION_RELOAD_TUNNEL_CONFIG
             }
-            ContextCompat.startForegroundService(appContext, intent)
+            sendVpnServiceCommand(AdShieldVpnService.ACTION_RELOAD_TUNNEL_CONFIG)
         }
     }
 }

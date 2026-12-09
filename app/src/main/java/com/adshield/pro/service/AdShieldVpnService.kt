@@ -156,7 +156,9 @@ class AdShieldVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != ACTION_STOP_VPN) startForegroundWithNotification()
+        if (intent?.action != ACTION_STOP_VPN && !startForegroundWithNotification()) {
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_STOP_VPN -> {
                 val stoppedGeneration = stopVpnTunnel()
@@ -920,16 +922,29 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
-    private fun startForegroundWithNotification() {
+    private fun startForegroundWithNotification(): Boolean {
         val notification = buildStatusNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (error: RuntimeException) {
+            synchronized(tunnelStateLock) {
+                shouldRunVpn = false
+                repository.updateVpnStatus(
+                    status = VpnStatus.ERROR,
+                    error = com.adshield.pro.core.service.VpnStartFailure.describe(error)
+                )
+            }
+            stopSelf()
+            false
         }
     }
 

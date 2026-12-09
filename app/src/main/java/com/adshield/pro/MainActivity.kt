@@ -193,7 +193,9 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         // Some OEM ROMs return RESULT_CANCELED even after granting; re-verify with prepare().
-        if (result.resultCode == Activity.RESULT_OK || VpnService.prepare(context) == null) {
+        val consentGranted = result.resultCode == Activity.RESULT_OK ||
+            runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
+        if (consentGranted) {
             startAfterConsent()
         } else {
             showVpnConsentHelp = true
@@ -531,7 +533,8 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     onToggleAdaptiveRules = viewModel::setAdaptiveRulesEnabled,
                     onToggleBypassVisibility = viewModel::setBypassVisibilityEnabled,
                     onAdaptiveConsent = viewModel::setAdaptiveRuleConsent,
-                    onAdaptiveBreakage = viewModel::reportAdaptiveRuleBreakage
+                    onAdaptiveBreakage = viewModel::reportAdaptiveRuleBreakage,
+                    dnsDiagnostic = viewModel.dnsDiagnostic.collectAsStateWithLifecycle().value
                 )
 
                 MainNavDestination.INTELLIGENCE -> IntelligenceScreen(

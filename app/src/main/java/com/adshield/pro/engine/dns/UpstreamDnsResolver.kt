@@ -2,6 +2,10 @@ package com.adshield.pro.engine.dns
 
 import android.util.LruCache
 import com.adshield.pro.core.dns.DnsResponseValidator
+import com.adshield.pro.core.dns.DnsFailureDiagnostics
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.adshield.pro.core.intel.DomainUtils
 import com.adshield.pro.domain.model.DnsProtocol
 import com.adshield.pro.domain.model.DnsProviderPreset
@@ -52,6 +56,10 @@ class UpstreamDnsResolver @Inject constructor(
 ) {
 
     private val cronetDoh: CronetDohClient by lazy { CronetDohClient(appContext) }
+
+    private val _lastDnsDiagnostic = MutableStateFlow<String?>(null)
+    /** Most recent query outcome, safe to display in DNS settings; contains no raw error messages. */
+    val lastDnsDiagnostic: StateFlow<String?> = _lastDnsDiagnostic.asStateFlow()
 
     data class UpstreamResult(
         val responseBytes: ByteArray,
@@ -173,6 +181,7 @@ class UpstreamDnsResolver @Inject constructor(
         synchronized(dnsCache) {
             dnsCache.evictAll()
         }
+        _lastDnsDiagnostic.value = null
     }
 
     fun getCacheSize(): Int {
@@ -402,6 +411,10 @@ class UpstreamDnsResolver @Inject constructor(
     ): UpstreamResult = withContext(Dispatchers.IO) {
         val endpointError = runCatching { requireEndpointConfig(config) }.exceptionOrNull()
         if (endpointError != null) {
+            _lastDnsDiagnostic.value = DnsFailureDiagnostics.failure(
+                shortProtocolName(config.protocol),
+                listOf(DnsFailureDiagnostics.Attempt("resolver configuration", endpointError))
+            )
             return@withContext UpstreamResult(
                 responseBytes = DnsPacketCodec.buildServFailResponse(query),
                 protocolUsed = "SERVFAIL (invalid resolver configuration)",
@@ -410,7 +423,7 @@ class UpstreamDnsResolver @Inject constructor(
             )
         }
         val now = System.currentTimeMillis()
-        val cacheKey = "${resolverCacheKey(config)}:${query.cacheKey}"
+        val cacheKey = "${resolverCacheKey(config)}:fallback=${config.allowCrossProviderFallback}:${query.cacheKey}"
 
         // 1. Check LRU TTL Cache
         val cached = synchronized(dnsCache) { dnsCache.get(cacheKey) }
@@ -423,6 +436,7 @@ class UpstreamDnsResolver @Inject constructor(
                 // HIT would return a question the client never asked while a cache MISS would not,
                 // which is the kind of difference that only shows up under load.
                 val restored = DnsPacketCodec.restoreQuestionCase(rewritten, query.rawPayload)
+                _lastDnsDiagnostic.value = DnsFailureDiagnostics.success("${cached.protocolOrigin} (cache)", 0)
                 return@withContext UpstreamResult(
                     responseBytes = restored,
                     protocolUsed = "${cached.protocolOrigin} (Cached)",
@@ -435,6 +449,7 @@ class UpstreamDnsResolver @Inject constructor(
         }
 
         val startMs = System.currentTimeMillis()
+        val attempts = java.util.Collections.synchronizedList(mutableListOf<DnsFailureDiagnostics.Attempt>())
 
         // 1b. Anti-spoofing: send a query whose QNAME case is randomised, and require the upstream
         //     to echo it. Off-path spoofing must guess both the 16-bit transaction ID and the case
@@ -466,7 +481,7 @@ class UpstreamDnsResolver @Inject constructor(
                     // 1) The configured provider, in its normal DoH -> DoT failover order.
                     encryptedFailoverChain(config.protocol).forEachIndexed { index, protocol ->
                         add {
-                            val attempt = tryEncryptedProtocol(protocol, config, wireQuery)
+                            val attempt = tryEncryptedProtocol(protocol, config, wireQuery, attempts)
                                 ?: return@add null
                             if (index == 0) attempt
                             else attempt.first to "${attempt.second} (failover)"
@@ -476,11 +491,16 @@ class UpstreamDnsResolver @Inject constructor(
                     //    unreachable from the network (blocked Cloudflare, captive portal,
                     //    ISP filtering), the single-provider chain used to SERVFAIL every
                     //    name on the device: "Server IP address not found" for ALL sites.
-                    if (config.preset != DnsProviderPreset.CUSTOM) {
+                    if (config.allowCrossProviderFallback && config.preset != DnsProviderPreset.CUSTOM) {
                         CROSS_PROVIDER_DOH.forEach { (label, dohUrl) ->
                             add {
-                                val bytes = runCatching { queryDoh(wireQuery, dohUrl) }.getOrNull()
-                                    ?: return@add null
+                                val bytes = try {
+                                    queryDoh(wireQuery, dohUrl)
+                                } catch (error: Exception) {
+                                    if (error is CancellationException) throw error
+                                    attempts += DnsFailureDiagnostics.Attempt("DoH ($label)", error)
+                                    return@add null
+                                }
                                 bytes to "DoH ($label) (fallback)"
                             }
                         }
@@ -489,17 +509,28 @@ class UpstreamDnsResolver @Inject constructor(
                     "SERVFAIL (${shortProtocolName(config.protocol)} unavailable)")
             }
             DnsProtocol.UDP_TCP -> {
-                val udpRes = runCatching { queryUdpOrTcp(query, config, wireQuery) }.getOrNull()
+                val udpRes = try {
+                    queryUdpOrTcp(query, config, wireQuery)
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    attempts += DnsFailureDiagnostics.Attempt("UDP/TCP", error)
+                    null
+                }
                 if (udpRes != null) {
                     udpRes to "UDP/53 (${config.activePrimaryIpv4})"
                 } else {
                     // Plain UDP failed: try encrypted providers before giving up on the query.
                     val rescued = raceUpstreamCandidates(buildList<() -> Pair<ByteArray, String>?> {
-                        if (config.preset != DnsProviderPreset.CUSTOM) {
+                        if (config.allowCrossProviderFallback && config.preset != DnsProviderPreset.CUSTOM) {
                             CROSS_PROVIDER_DOH.forEach { (label, dohUrl) ->
                                 add {
-                                    val bytes = runCatching { queryDoh(wireQuery, dohUrl) }.getOrNull()
-                                        ?: return@add null
+                                    val bytes = try {
+                                        queryDoh(wireQuery, dohUrl)
+                                    } catch (error: Exception) {
+                                        if (error is CancellationException) throw error
+                                        attempts += DnsFailureDiagnostics.Attempt("DoH ($label)", error)
+                                        return@add null
+                                    }
                                     bytes to "DoH ($label) (fallback)"
                                 }
                             }
@@ -522,9 +553,15 @@ class UpstreamDnsResolver @Inject constructor(
             val notImp = runCatching { Edns0.upstreamRejectedEdns(effectiveResponse) }.getOrDefault(false)
             if (notImp) {
                 lastUpstreamRejectedEdns = true
-                // One helper, keyed on the configured protocol, so no branch here can pick a
-                // different transport: the retry is structurally incapable of downgrading.
-                val retry = runCatching { queryWithConfiguredProtocol(query, config, plainWireQuery) }.getOrNull()
+                // Retry on the transport that actually answered, not merely the originally
+                // configured one. A DoT failover answer must not trigger a DoH-only retry.
+                val successfulProtocol = when {
+                    protocolUsed.startsWith("DoT") -> DnsProtocol.DOT
+                    protocolUsed.startsWith("DoH3") -> DnsProtocol.DOH3
+                    protocolUsed.startsWith("DoH") -> DnsProtocol.DOH
+                    else -> config.protocol
+                }
+                val retry = runCatching { queryWithProtocol(successfulProtocol, query, config, plainWireQuery) }.getOrNull()
                 if (retry != null) {
                     effectiveResponse = retry
                     usedEdnsPlainRetry = true
@@ -564,6 +601,8 @@ class UpstreamDnsResolver @Inject constructor(
         }
         if (caseMismatch) {
             rejectedAnswers.incrementAndGet()
+            _lastDnsDiagnostic.value = "DNS answer rejected: QNAME case mismatch (possible spoofing). " +
+                "If this persists, disable case randomisation in Intelligence or change resolver."
             return@withContext UpstreamResult(
                 responseBytes = DnsPacketCodec.buildServFailResponse(query),
                 protocolUsed = "SERVFAIL (QNAME case mismatch - possible spoof)",
@@ -588,7 +627,10 @@ class UpstreamDnsResolver @Inject constructor(
             )
             if (outcome.validated) acceptedAnswers.incrementAndGet() else rejectedAnswers.incrementAndGet()
             body = outcome.forwardBytes
-            if (outcome.protocolTag.isNotEmpty()) usedProtocol = protocolUsed + outcome.protocolTag
+            if (outcome.protocolTag.isNotEmpty()) {
+                usedProtocol = if (outcome.protocolTag.startsWith("SERVFAIL")) outcome.protocolTag
+                else protocolUsed + outcome.protocolTag
+            }
             validation = when {
                 !outcome.validated -> AnswerValidation.REJECTED
                 outcome.bypassCache -> AnswerValidation.ACCEPTED_TRUNCATED
@@ -653,14 +695,22 @@ class UpstreamDnsResolver @Inject constructor(
                         CachedDnsEntry(
                             wireResponse = body,
                             expiresAtEpochMs = System.currentTimeMillis() + (decision.ttlSeconds * 1000L),
-                            protocolOrigin = config.protocol.name
+                            // Report the transport that actually answered, not just the user's
+                            // initial preference (a cached DoT failover must not claim DoH).
+                            protocolOrigin = usedProtocol
                         )
                     )
                 }
             }
         }
 
-        UpstreamResult(
+        _lastDnsDiagnostic.value = when {
+            usedProtocol.startsWith("SERVFAIL") -> DnsFailureDiagnostics.failure(shortProtocolName(config.protocol), attempts)
+            Edns0.fullRcode(body) == 2 -> "DNS upstream $usedProtocol returned SERVFAIL. The name could not be resolved; try another resolver."
+            validation == AnswerValidation.REJECTED -> "DNS answer rejected: $validationDetail. Check resolver/network integrity or disable validation in Intelligence."
+            else -> DnsFailureDiagnostics.success(usedProtocol, latency)
+        }
+        return@withContext UpstreamResult(
             responseBytes = body,
             protocolUsed = usedProtocol,
             fromCache = false,
@@ -728,29 +778,37 @@ class UpstreamDnsResolver @Inject constructor(
     private fun tryEncryptedProtocol(
         protocol: DnsProtocol,
         config: DnsResolverConfig,
-        wireQuery: ByteArray
-    ): Pair<ByteArray, String>? = when (protocol) {
-        DnsProtocol.DOH -> runCatching { queryDoh(wireQuery, config) }.getOrNull()
-            ?.let { it to "DoH (${config.preset.displayName})" }
-        DnsProtocol.DOH3 -> runCatching { cronetDoh.query(wireQuery, config.activeDohUrl) }.getOrNull()
-            ?.let { it to "DoH3 (${config.preset.displayName})" }
-        DnsProtocol.DOT -> runCatching { queryDot(wireQuery, config) }.getOrNull()
-            ?.let { it to "DoT (${config.activeDotHost})" }
-        DnsProtocol.UDP_TCP -> null
+        wireQuery: ByteArray,
+        attempts: MutableList<DnsFailureDiagnostics.Attempt>
+    ): Pair<ByteArray, String>? {
+        val stage = when (protocol) {
+            DnsProtocol.DOH -> "DoH (${config.preset.displayName})"
+            DnsProtocol.DOH3 -> "DoH3 (${config.preset.displayName})"
+            DnsProtocol.DOT -> "DoT (${config.activeDotHost})"
+            DnsProtocol.UDP_TCP -> "UDP/TCP"
+        }
+        val bytes = try {
+            when (protocol) {
+                DnsProtocol.DOH -> queryDoh(wireQuery, config)
+                DnsProtocol.DOH3 -> cronetDoh.query(wireQuery, config.activeDohUrl)
+                DnsProtocol.DOT -> queryDot(wireQuery, config)
+                DnsProtocol.UDP_TCP -> return null
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            attempts += DnsFailureDiagnostics.Attempt(stage, error)
+            return null
+        }
+        return bytes to stage
     }
 
-    /**
-     * Sends [wireQuery] over exactly the transport the user selected.
-     *
-     * Every retry path must go through here. Keeping the transport choice in one place is what makes
-     * "encrypted DNS never silently downgrades to plaintext" a property of the structure rather than
-     * a promise in a comment: no caller can reach the UDP path while configured for DoH or DoT.
-     */
-    private fun queryWithConfiguredProtocol(
+    /** Sends a retry over an explicit transport; plaintext is reachable only via UDP_TCP. */
+    private fun queryWithProtocol(
+        protocol: DnsProtocol,
         query: DnsPacketCodec.ParsedDnsQuery,
         config: DnsResolverConfig,
         wireQuery: ByteArray
-    ): ByteArray = when (config.protocol) {
+    ): ByteArray = when (protocol) {
         DnsProtocol.DOH -> queryDoh(wireQuery, config)
         DnsProtocol.DOH3 -> cronetDoh.query(wireQuery, config.activeDohUrl)
         DnsProtocol.DOT -> queryDot(wireQuery, config)

@@ -178,7 +178,12 @@ data class DnsResolverConfig(
     val customDotHost: String = "one.one.one.one",
     val customPrimaryIpv4: String = "1.1.1.1",
     val customSecondaryIpv4: String = "1.0.0.1",
-    val enableIpv6: Boolean = true
+    val enableIpv6: Boolean = true,
+    /**
+     * Explicit privacy opt-in. When false, fallback stays within the selected provider; DNS
+     * questions must not be silently sent to unrelated providers after an outage.
+     */
+    val allowCrossProviderFallback: Boolean = false
 ) {
     val activeDohUrl: String
         get() = if (preset == DnsProviderPreset.CUSTOM) customDohUrl.ifBlank { preset.dohUrl } else preset.dohUrl

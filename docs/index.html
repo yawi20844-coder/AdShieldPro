@@ -1,6 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="no-js">
 <head>
+  <script>
+    // No-JS and watchdog recovery are deliberately independent of the decorative scripts.
+    document.documentElement.classList.remove('no-js');
+    window.setTimeout(function recover() {
+      if (!document.body) { window.setTimeout(recover, 250); return; }
+      if (!document.body.classList.contains('is-loaded')) {
+        document.body.classList.add('is-recovered');
+      }
+    }, 2500);
+  </script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#02060b">
@@ -13,7 +23,11 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 54'%3E%3Cpath d='M24 2 44 10v15c0 13-8 21-20 27C12 46 4 38 4 25V10L24 2Z' fill='%2314e8a2'/%3E%3Cpath d='m15 27 6 6 13-14' fill='none' stroke='%2302060b' stroke-linecap='round' stroke-linejoin='round' stroke-width='5'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+  <!-- Fonts are progressive enhancement: never let a blocked/slow font host delay the
+       parser-blocking UI script or leave the hero hidden behind its loading state. -->
+  <link rel="stylesheet" media="print" onload="this.media='all'"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap"></noscript>
   <style>
 /* =========================================================
    AdShield Pro 2.0 — Design system & responsive styles
@@ -902,6 +916,22 @@ p { overflow-wrap: break-word; }
   .shield-check { stroke-dashoffset: 0; }
   .b-fill { stroke-dashoffset: 40; }
 }
+/* Content must remain readable even when JavaScript is disabled or fails. The loader
+   already has a CSS failsafe; this covers the header, hero and scroll-reveal elements too. */
+.no-js .loader, .is-recovered .loader { display: none; }
+.no-js .site-header, .is-recovered .site-header { transform: none; }
+.no-js .hero-logo .char, .is-recovered .hero-logo .char,
+.no-js .hero-fade, .is-recovered .hero-fade,
+.no-js .hero-stage, .is-recovered .hero-stage,
+.no-js .scroll-cue, .is-recovered .scroll-cue,
+.no-js .word, .is-recovered .word,
+.no-js [data-reveal], .is-recovered [data-reveal],
+.no-js .b-list li, .is-recovered .b-list li {
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+}
+.no-js .shield-check, .is-recovered .shield-check { stroke-dashoffset: 0; }
   </style>
 </head>
 <body class="is-loading">
