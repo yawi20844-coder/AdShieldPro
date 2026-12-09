@@ -662,6 +662,60 @@ rejected and counted in the status assessment, not rendered here.
 | R14-F49 | A string marked non-translatable cannot be overridden by a language folder | Proposed | — | Medium |
 | R14-F50 | Untranslated text is visibly distinguishable in development builds | Proposed | — | Medium |
 
+## Round 15 — Intelligent Notifications and Alerts
+
+| ID | Feature | Status | Evidence | Priority |
+|---|---|---|---|---|
+| R15-F01 | Protection stopping is announced on a channel that can alert | Proposed | EV-061 | Critical |
+| R15-F02 | The alerting channel is separate so the persistent one can stay quiet | Proposed | EV-061 | High |
+| R15-F03 | An alert fires once per transition, not once per check | Proposed | EV-061 | High |
+| R15-F04 | A user-initiated stop never alerts | Proposed | EV-062 | Critical |
+| R15-F05 | The alert says what stopped and what is now unprotected | Proposed | — | High |
+| R15-F06 | The alert offers a restart action that works from the notification | Proposed | — | High |
+| R15-F07 | A pause is distinguishable from a stop everywhere | Proposed | EV-053 | High |
+| R15-F08 | Pausing has a stated duration or an explicit resume requirement | Proposed | — | High |
+| R15-F09 | The pause action cannot be triggered by accident | Proposed | EV-062 | High |
+| R15-F10 | The stop action from the notification asks before stopping | Proposed | EV-062 | High |
+| R15-F11 | The persistent notification is updated in place rather than re-posted | Proposed | — | Medium |
+| R15-F12 | Notification updates are throttled so the shade is not a live feed | Proposed | — | Medium |
+| R15-F13 | The notification's text states the mode and not only the state | Proposed | — | High |
+| R15-F14 | A notification the user cannot dismiss says why it cannot be dismissed | Proposed | — | Medium |
+| R15-F15 | The channel's importance is chosen rather than inherited | Proposed | EV-061 | High |
+| R15-F17 | Deleting a channel orphanates its preferences and is avoided | Proposed | — | Medium |
+| R15-F18 | An alert respects the system's do-not-disturb state | Proposed | — | Medium |
+| R15-F19 | A dismissed alert is not repeated on the next launch | Proposed | — | High |
+| R15-F20 | The alert threshold is a duration the user can see | Proposed | — | High |
+| R15-F21 | Recovery is announced as well as failure | Proposed | — | High |
+| R15-F22 | Notifications carry no browsing data | Proposed | — | Critical |
+| R15-F23 | Lock-screen visibility is set explicitly rather than inherited | Proposed | — | Critical |
+| R15-F24 | The user can turn off alerts without losing the persistent status | Proposed | EV-061 | High |
+| R15-F25 | Notification actions work when the app has been killed | Proposed | — | High |
+| R15-F26 | Every notification has a tap target that opens the relevant screen | Proposed | — | Medium |
+| R15-F27 | The status notification shows age when the data behind it is old | Proposed | EV-054 | High |
+| R15-F28 | A notification is not used for anything the app could tell the user in place | Proposed | — | Medium |
+| R15-F29 | The notification's buttons are labelled with actions, not states | Proposed | EV-062 | High |
+| R15-F30 | The notification icon is distinct from the app icon at a glance | Proposed | — | Medium |
+| R15-F31 | Permission denial degrades notifications rather than breaking protection | Proposed | — | Critical |
+| R15-F32 | An alert is never sent for a scheduled or expected event | Proposed | — | High |
+| R15-F33 | Battery optimisation killing the service produces an alert rather than silence | Proposed | EV-061 | Critical |
+| R15-F34 | The alert's group behaviour does not stack into a pile | Proposed | — | High |
+| R15-F35 | Notification text reflows at large font scale | Proposed | — | Medium |
+| R15-F36 | Notification history is not a substitute for in-app history | Proposed | — | High |
+| R15-F37 | A permission or channel problem is explained in the app, not discovered by silence | Proposed | — | High |
+| R15-F38 | The notification does not animate or tick | Proposed | EV-048 | Medium |
+| R15-F39 | An alert is testable without a device | Proposed | EV-061 | High |
+| R15-F40 | The optimiser's notification is optional and separate | Proposed | — | Medium |
+| R15-F41 | A stop caused by revocation is explained differently from a stop caused by failure | Proposed | — | High |
+| R15-F42 | Alerting does not keep the device awake | Proposed | EV-048 | High |
+| R15-F43 | The user can choose which transitions alert | Proposed | — | Medium |
+| R15-F44 | The notification is correct immediately after a reboot | Proposed | EV-053 | High |
+| R15-F45 | An alert carries no action that could leak on the lock screen | Proposed | — | High |
+| R15-F46 | Notification code is separated from tunnel code | Proposed | — | High |
+| R15-F47 | Alerts are announced to accessibility services | Proposed | EV-055 | High |
+| R15-F48 | There is exactly one notification per concern, not one per event type | Proposed | — | Medium |
+| R15-F49 | The alert's tone and wording do not panic | Proposed | — | Medium |
+| R15-F50 | A notification's claim about blocking is bounded like every other claim | Proposed | — | Critical |
+
 ## Round 18 — Advanced Statistics and Analytics
 
 | ID | Feature | Status | Evidence | Priority |
@@ -680,4 +734,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 590.** Rounds with no qualifying records are omitted.
+**Rendered records: 639.** Rounds with no qualifying records are omitted.

@@ -292,6 +292,18 @@ EVIDENCE = {
                "note": "SettingsScreen alone is 965 lines of immediate-apply controls. The snackbar host "
                        "exists in MainActivity but is used only for transient feedback, never for a "
                        "reversal action."},
+    "EV-061": {"what": "Every notification channel in the app is IMPORTANCE_LOW: two channels exist "
+                       "(tunnel status, optimizer) and neither can alert, so protection dropping is silent",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "A VPN whose whole purpose is to stay up has no path from the tunnel stopping to the "
+                       "user noticing, unless they happen to look at the notification. No alerting channel, "
+                       "no threshold, no per-event choice."},
+    "EV-062": {"what": "The tunnel notification exposes Pause and Stop as actions and both are irreversible "
+                       "from the notification with no confirmation and no undo",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Both actions fire a broadcast and change state immediately. A mis-tap on a "
+                       "notification is easy, and the only recovery is reopening the app. Related to "
+                       "EV-060."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
