@@ -526,3 +526,24 @@ with the protected set emptied.
 Not wired: `AdShieldVpnService` still maps the raw preference set to `addDisallowedApplication`, the
 allow-list path does not exist, and no screen shows coverage. No claim is made that the app currently
 supports per-app include mode.
+
+## 2026-12-09 — Round 16 implementation (R16-F01, `CosmeticSelectorPolicy`)
+
+```
+SUMMARY passed=704 failed=0 elapsedMs=2197
+```
+
+`core/browser/CosmeticSelectorPolicy.kt` (23 tests) validates the CSS the in-app browser injects. The
+existing `isSafeCosmeticSelector` is a character blocklist: it correctly prevents breaking out of the
+CSS literal, and it accepts `*`, `body` and `div`, any of which hides every element on every page.
+The policy keeps the character rules and adds a specificity requirement (at least one class, id or
+attribute), rejects page-wide pseudo-classes (`:has(…)`, `:root`) outright, enforces a count and a
+byte budget with deterministic truncation, preserves case because CSS class names are case-sensitive,
+and returns a named reason for every rejection instead of silently dropping the selector.
+
+One failure during development, **test-side**: the control-character test used `\n`, which the
+normaliser legitimately collapses to a space — pasted selectors commonly contain line breaks. The test
+now uses a NUL byte for the injection case and asserts separately that a newline is normalised.
+
+Not wired: `BrowserContentBlocker.buildCosmeticFilterScript` still calls `isSafeCosmeticSelector`
+inline, and `addCustomCosmeticSelector` still returns silently on rejection.

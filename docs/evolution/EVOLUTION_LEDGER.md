@@ -13,19 +13,19 @@ round document wins and this ledger is corrected in the same change.
 
 | Item | Value |
 |---|---|
-| Current round | **R15** |
-| Current feature | **R15-F50** (rounds 01–15 complete: 750/750 authored) |
-| Next feature to author | **R16-F01** |
-| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=681 failed=0** (2026-12-09) |
+| Current round | **R16** |
+| Current feature | **R16-F50** (rounds 01–16 complete: 800/800 authored) |
+| Next feature to author | **R17-F01** |
+| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=704 failed=0** (2026-12-09) |
 | Android build / lint / instrumentation in this sandbox | **not executable** (no Android SDK/device); CI is the gate |
 
 Counters are cumulative over the program, not per round.
 
 | Counter | Value | Notes |
 |---|---|---|
-| Features proposed | **750** | exactly 50 in each of R01–R15 |
-| Features implemented | **15** | `FX-01`…`FX-15` (see §3) — core logic only, not yet called by the app |
-| Features tested | **15** | 245 new unit tests, all green |
+| Features proposed | **800** | exactly 50 in each of R01–R16 |
+| Features implemented | **16** | `FX-01`…`FX-16` (see §3) — core logic only, not yet called by the app |
+| Features tested | **16** | 268 new unit tests, all green |
 | Features blocked | **0** | |
 | Features rejected | **0** | |
 | Rounds authored | 8 / 50 | |
@@ -77,6 +77,7 @@ re-describing the work.
 | **FX-13** (= `R13-F01`) | Settings resolver (effective config, repairs, conflicts) | `core/settings/SettingsResolver.kt` | `SettingsResolverTest` (20 tests, PASS) | Implemented + Tested | **not wired** — `settingsFlow` still resolves with `runCatching { … }.getOrDefault(…)` |
 | **FX-14** (= `R14-F01`) | Notification decision policy (channels, dedup, quiet hours) | `core/notify/NotificationPolicy.kt` | `NotificationPolicyTest` (21 tests, PASS) | Implemented + Tested | **not wired** — three call sites still post unconditionally; no `POST_NOTIFICATIONS` flow exists |
 | **FX-15** (= `R15-F01`) | Per-app scope planner (include/exclude, validity, coverage) | `core/scope/AppScopePlan.kt` | `AppScopePlanTest` (21 tests, PASS) | Implemented + Tested | **not wired** — the service still feeds the raw preference list to `addDisallowedApplication`; no allow-list path exists |
+| **FX-16** (= `R16-F01`) | Cosmetic selector safety policy (specificity, injection, budgets) | `core/browser/CosmeticSelectorPolicy.kt` | `CosmeticSelectorPolicyTest` (23 tests, PASS) | Implemented + Tested | **not wired** — `BrowserContentBlocker` still filters inline with `isSafeCosmeticSelector` |
 
 ### 3.1 What FX-01 changes, concretely
 
@@ -126,6 +127,7 @@ this policy and remain exact.
 | 2026-12-09 | Core verification (+FX-13 / R13-F01) | same | `SUMMARY passed=639 failed=0` elapsed 2,345 ms |
 | 2026-12-09 | Core verification (+FX-14 / R14-F01) | same | `SUMMARY passed=660 failed=0` elapsed 2,361 ms |
 | 2026-12-09 | Core verification (+FX-15 / R15-F01) | same | `SUMMARY passed=681 failed=0` elapsed 2,337 ms |
+| 2026-12-09 | Core verification (+FX-16 / R16-F01) | same | `SUMMARY passed=704 failed=0` elapsed 2,197 ms |
 | — | `assembleDebug`, `lintDebug`, `testDebugUnitTest` | not executable here (no Android SDK) | **not run** — must be run in CI before any "wired" claim |
 | — | instrumented tests | none exist in the repo (`app/src/androidTest` absent) | **not run** |
 
@@ -160,7 +162,7 @@ assertion that expected the wrong branch); no production logic was changed to sa
 
 ## 6. Outstanding tasks (next actions, in order)
 
-1. Author `R16` … `R50` (50 complete rounds). Authored: **R01–R15**.
+1. Author `R17` … `R50` (50 complete rounds). Authored: **R01–R16**.
 2. Wire FX-03 into `AdShieldVpnService` (mechanical: plan → `Builder`), FX-04 into
    `BootCompletedReceiver`, FX-01 into the packet loop, and FX-02 into
    `AdShieldRepository.logDnsQuery`; then run the Android gates in CI.
@@ -206,3 +208,5 @@ assertion that expected the wrong branch); no production logic was changed to sa
 | 2026-12-09 | Core suite 639 → 660 passing | `SUMMARY passed=660 failed=0` |
 | 2026-12-09 | Round 15 authored (50 per-app scope features); F01 implemented | `rounds/ROUND_15.md`, `AppScopePlanTest` 21 tests green |
 | 2026-12-09 | Core suite 660 → 681 passing | `SUMMARY passed=681 failed=0` |
+| 2026-12-09 | Round 16 authored (50 browser/cosmetic-filtering features); F01 implemented | `rounds/ROUND_16.md`, `CosmeticSelectorPolicyTest` 23 tests green |
+| 2026-12-09 | Core suite 681 → 704 passing | `SUMMARY passed=704 failed=0` |

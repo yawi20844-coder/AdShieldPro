@@ -105,6 +105,7 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/SettingsResolverTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/NotificationPolicyTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/AppScopePlanTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CosmeticSelectorPolicyTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/DnsFailureDiagnosticsTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/engine/dns/DnsProtocolHardeningTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/AiReelsFilterProfileTest.kt" \
