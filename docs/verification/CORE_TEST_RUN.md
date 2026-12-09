@@ -654,3 +654,23 @@ hand-made offset. No failures.
 
 Not wired: the charts, the retention job and the export still compute their own dates. The module has no
 call site.
+
+## 2026-12-09 — Round 22 implementation (R22-F01, `RuleQuery`)
+
+```
+SUMMARY passed=825 failed=0 elapsedMs=2463
+```
+
+`core/search/RuleQuery.kt` (20 tests). `RulesScreen` filters rules with an inline
+`contains(..., ignoreCase = true)` over the pattern and comment, plus a separate type control; there is
+no way to ask for an app, a source or a time window, and an unknown facet cannot be rejected because
+nothing is parsed. The grammar is whitespace-separated ANDed clauses (`type:`, `app:`, `domain:`,
+`source:`, `since:`), quoted values, per-clause negation, no regex and no globbing, with bounds on
+input, clause count and value length.
+
+One test failure, **test-side**: the `since:` fixture rows used the default `createdAtMs = 0`, so
+`since:7d` legitimately did not match them. The fixtures were given real timestamps and one extra
+assertion was added for a row with no timestamp; the production rule (a row older than the cutoff does
+not match) was already correct.
+
+Not wired: the screen still filters inline. No claim is made that typed queries work in the app.
