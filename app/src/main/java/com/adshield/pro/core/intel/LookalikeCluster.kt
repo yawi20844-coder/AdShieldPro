@@ -39,7 +39,9 @@ object LookalikeCluster {
             if (cleaned.isEmpty()) continue
             val verdict = HomographDetector.inspect(cleaned, brandSkeletons)
             if (verdict.risk == HomographDetector.Risk.NONE) continue
-            val skeleton = HomographDetector.decodeLatinSkeleton(verdict.displayHost)
+            // Cluster on the name itself, not the whole host: gооgle.com and gооgle.net imitate
+            // the same brand even though their suffixes differ.
+            val skeleton = HomographDetector.decodeLatinSkeleton(verdict.displayHost.substringBefore('.'))
             val bucket = buckets.getOrPut(skeleton) { ArrayList() }
             if (bucket.size < maxMembersPerCluster) bucket += cleaned to verdict.risk
         }
