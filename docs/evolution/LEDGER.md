@@ -933,6 +933,61 @@ rejected and counted in the status assessment, not rendered here.
 | R19-F49 | The history feature states plainly that it is local | Proposed | — | High |
 | R19-F50 | A history entry for an allowed query is as retrievable as one for a blocked query | Proposed | — | High |
 
+## Round 20 — Professional Reports and Export Systems
+
+| ID | Feature | Status | Evidence | Priority |
+|---|---|---|---|---|
+| R20-F01 | An export exists at all, and it is generated on the device | Proposed | EV-068 | High |
+| R20-F02 | A report states the period it covers and the device it came from | Proposed | — | High |
+| R20-F03 | A report includes the definitions of every figure in it | Proposed | — | High |
+| R20-F04 | A report states what it excludes | Proposed | — | High |
+| R20-F05 | A report never contains a domain the user did not choose to include | Proposed | — | Critical |
+| R20-F06 | A report never contains a package list the user did not choose to include | Proposed | — | Critical |
+| R20-F07 | The export screen shows exactly what will be included before generating | Proposed | — | High |
+| R20-F08 | A report can be produced as text rather than only as a picture | Proposed | — | High |
+| R20-F09 | A report is written to a file the user controls, not to app-private storage | Proposed | — | High |
+| R20-F10 | A report's filename states what it is and when it was made | Proposed | — | Medium |
+| R20-F11 | A large export shows progress and can be cancelled | Proposed | — | High |
+| R20-F12 | A failed export states why it failed and changes nothing | Proposed | — | High |
+| R20-F13 | A report's figures match the screens they came from | Proposed | EV-066 | Critical |
+| R20-F14 | A report states the sample size behind every rate | Proposed | — | High |
+| R20-F15 | A report contains no claim the app does not make elsewhere | Proposed | — | Critical |
+| R20-F16 | A report distinguishes measured from estimated figures | Proposed | — | High |
+| R20-F17 | A report is generated from the same metric code the interface uses | Proposed | — | High |
+| R20-F18 | A report can be generated while the tunnel runs | Proposed | — | High |
+| R20-F19 | A report's generation does not block the interface | Proposed | EV-037 | High |
+| R20-F20 | An exported report can be re-imported and checked | Proposed | — | Medium |
+| R20-F21 | A report can be generated for a chosen period rather than only the current one | Proposed | — | High |
+| R20-F22 | A report states when the data ends rather than when the report began | Proposed | — | High |
+| R20-F23 | A report for a period with no protection states that no protection ran | Proposed | — | Critical |
+| R20-F24 | An export does not include the app's own internal identifiers | Proposed | — | High |
+| R20-F25 | A shared report cannot be used to identify the device | Proposed | — | High |
+| R20-F26 | The user can preview a report before it leaves the app | Proposed | — | High |
+| R20-F27 | The report format is documented and versioned | Proposed | — | Medium |
+| R20-F28 | A report renders correctly with a long app name or a long domain | Proposed | — | Medium |
+| R20-F29 | A report's text is extractable rather than only drawn | Proposed | — | High |
+| R20-F30 | A report is accessible to screen readers | Proposed | EV-055 | High |
+| R20-F31 | Export is available from where the data lives | Proposed | — | Medium |
+| R20-F32 | An export is representative or it says it is not | Proposed | — | High |
+| R20-F33 | A report cannot be generated from data the app has not retained | Proposed | EV-067 | High |
+| R20-F34 | The user can delete an exported file from inside the app | Proposed | — | Medium |
+| R20-F35 | A report's figures are rounded to a stated precision | Proposed | — | Medium |
+| R20-F36 | A report does not recommend actions it cannot justify | Proposed | — | High |
+| R20-F37 | A report can be generated without an internet connection | Proposed | — | Critical |
+| R20-F38 | A report's structure is the same across formats | Proposed | — | Medium |
+| R20-F39 | An export records which lists were in force during its period | Proposed | — | High |
+| R20-F40 | A report can be generated for one app | Proposed | — | High |
+| R20-F41 | The export path is tested end to end on a clean install | Proposed | — | High |
+| R20-F42 | A report states what it is not | Proposed | — | High |
+| R20-F43 | A report's colour coding survives printing and colour blindness | Proposed | — | High |
+| R20-F44 | An export of an empty period produces a stated empty report rather than a failure | Proposed | — | High |
+| R20-F45 | Report generation is measured against the largest retained history | Proposed | — | High |
+| R20-F46 | A report does not include raw rows unless the user asks for them | Proposed | — | Critical |
+| R20-F47 | A report's claims are consistent with the dashboard at the same moment | Proposed | EV-066 | Critical |
+| R20-F48 | The export feature's own permissions are none | Proposed | — | High |
+| R20-F49 | A report can be regenerated later from retained data | Proposed | — | High |
+| R20-F50 | The export menu explains the difference between the formats | Proposed | — | Medium |
+
 ## Round 21 — Advanced Privacy Protection
 
 | ID | Feature | Status | Evidence | Priority |
@@ -945,4 +1000,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 835.** Rounds with no qualifying records are omitted.
+**Rendered records: 885.** Rounds with no qualifying records are omitted.

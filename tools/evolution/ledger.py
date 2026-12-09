@@ -345,6 +345,12 @@ EVIDENCE = {
                        "stats to the configured day count. The finding is scheduling rather than logic: a "
                        "user who never runs the optimiser and never updates filters keeps history past the "
                        "period they chose, and nothing states that."},
+    "EV-068": {"what": "No export or report capability exists anywhere: no share intent, no chooser, no "
+                       "clipboard action, no file provider and no report renderer in the whole UI layer",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "The only FileOutputStream uses are the tunnel interface descriptor and a filter-list "
+                       "download to cache. Nothing the user can produce leaves the app, so every record in "
+                       "this round is new work rather than a correction."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
