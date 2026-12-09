@@ -129,7 +129,14 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
     var showAboutScreen by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    BackHandler(enabled = showAboutScreen) { showAboutScreen = false }
+    // About is a full-screen overlay; Intelligence is a sub-surface of Home (no bottom-bar tab),
+    // so system back must unwind them one level at a time instead of exiting the app.
+    BackHandler(enabled = showAboutScreen || currentTab == MainNavDestination.INTELLIGENCE) {
+        when {
+            showAboutScreen -> showAboutScreen = false
+            currentTab == MainNavDestination.INTELLIGENCE -> currentTab = MainNavDestination.HOME
+        }
+    }
 
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
@@ -544,8 +551,27 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     onRunAnalysis = viewModel::runIntelligenceAnalysis,
                     onExportReceipts = {
                         viewModel.exportEvidenceReceipts { json ->
+                            // Actually hand the receipts to the user: a share sheet the user can
+                            // save to files, send to themselves, or verify offline. Previously the
+                            // JSON was built and then dropped on the floor with only a length toast.
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "AdShield Pro evidence receipts")
+                                putExtra(Intent.EXTRA_TEXT, json)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            val launched = runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(sendIntent, "Export evidence receipts")
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }.isSuccess
                             viewModel.showFeedback(
-                                "Receipts exported (${json.length} chars) - hash-chained and verifiable offline"
+                                if (launched) {
+                                    "Receipts ready to export (${json.length} chars) - hash-chained and verifiable offline"
+                                } else {
+                                    "No app available to receive the receipts export."
+                                }
                             )
                         }
                     }

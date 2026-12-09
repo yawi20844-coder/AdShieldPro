@@ -1099,9 +1099,6 @@ class AdShieldViewModel @Inject constructor(
         if (currentStatus == com.adshield.pro.domain.model.VpnStatus.CONNECTED ||
             currentStatus == com.adshield.pro.domain.model.VpnStatus.PAUSED
         ) {
-            val intent = Intent(appContext, AdShieldVpnService::class.java).apply {
-                action = AdShieldVpnService.ACTION_RELOAD_TUNNEL_CONFIG
-            }
             sendVpnServiceCommand(AdShieldVpnService.ACTION_RELOAD_TUNNEL_CONFIG)
         }
     }

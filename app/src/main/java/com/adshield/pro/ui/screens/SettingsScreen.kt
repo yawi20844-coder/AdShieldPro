@@ -853,7 +853,8 @@ fun SettingsScreen(
                     onClick = {
                         onRestoreBackupJson(backupJsonBuffer)
                         showBackupDialog = false
-                    }
+                    },
+                    enabled = backupJsonBuffer.isNotBlank()
                 ) {
                     Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))

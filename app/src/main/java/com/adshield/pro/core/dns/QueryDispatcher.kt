@@ -110,11 +110,13 @@ class QueryDispatcher(
      * Releases the slot owned by a START admission. Safe to call more than once, and harmless for
      * an expired/cleared admission, but it can never release a newer admission for the same key.
      */
-    fun release(key: String, token: Long?) = synchronized(this) {
-        val current = inFlightByKey[key] ?: return
-        if (token == null || current.token != token) return
-        inFlightByKey.remove(key)
-        inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
+    fun release(key: String, token: Long?) {
+        synchronized(this) {
+            val current = inFlightByKey[key] ?: return
+            if (token == null || current.token != token) return
+            inFlightByKey.remove(key)
+            inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
+        }
     }
 
     /** Drops every tracked query, e.g. when the upstream configuration changes. */
