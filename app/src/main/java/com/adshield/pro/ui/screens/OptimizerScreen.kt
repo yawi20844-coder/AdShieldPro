@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.adshield.pro.core.optimizer.CleanHistoryDigest
+import com.adshield.pro.core.presentation.DateTimeFormatPolicy
 import com.adshield.pro.data.local.preferences.AppSettingsState
 import com.adshield.pro.domain.model.BatteryMode
 import com.adshield.pro.domain.model.BatteryThermalSnapshot
@@ -592,7 +593,16 @@ private fun JunkCleanerTabContent(
     val currentMode = scanReport?.mode ?: JunkCleanMode.QUICK_CLEAN
     val candidates = scanReport?.candidates ?: emptyList()
     val selectedBytes = candidates.filter { it.isSelected }.sumOf { it.sizeBytes }
-    val dateFormat = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.US) }
+    // R11-08: the timestamp shape follows the user's region, not a US default.
+    val localeTag = androidx.compose.ui.platform.LocalConfiguration.current.locales
+        .getOrNull(0)?.toLanguageTag() ?: "en-US"
+    val datePolicy = remember(localeTag) { DateTimeFormatPolicy.forTag(localeTag) }
+    val dateFormat = remember(localeTag) {
+        SimpleDateFormat(
+            "${datePolicy.pattern()}, ${DateTimeFormatPolicy.timePattern(datePolicy)}",
+            Locale.getDefault()
+        )
+    }
 
     LazyColumn(
         modifier = Modifier

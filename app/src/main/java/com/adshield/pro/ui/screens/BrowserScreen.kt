@@ -69,6 +69,7 @@ import com.adshield.pro.core.browser.HomographDetector
 import com.adshield.pro.core.browser.PopupPolicy
 import com.adshield.pro.core.browser.UrlSchemePolicy
 import com.adshield.pro.core.presentation.FontScaleLayoutPolicy
+import com.adshield.pro.core.presentation.GraphemeText
 import com.adshield.pro.core.presentation.TouchTargetPolicy
 import com.adshield.pro.engine.browser.BrowserContentBlocker
 import com.adshield.pro.ui.theme.AlertRed
@@ -188,7 +189,8 @@ fun BrowserScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = addressNotice,
+                                // R11-10: truncate by code point, never through an emoji or accent.
+                                text = GraphemeText.truncate(addressNotice, 220),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)

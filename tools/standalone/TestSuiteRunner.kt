@@ -95,6 +95,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.BackgroundWorkPolicyTest",
             "com.adshield.pro.core.AlertRoutingTest",
             "com.adshield.pro.core.AccessibilityPolicyTest",
+            "com.adshield.pro.core.LocalizationPolicyTest",
             "com.adshield.pro.core.RulesCiReplayTest",
             "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
             "com.adshield.pro.AiReelsFilterProfileTest",

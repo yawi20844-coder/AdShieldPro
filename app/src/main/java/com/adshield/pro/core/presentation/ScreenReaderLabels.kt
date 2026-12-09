@@ -11,14 +11,11 @@ import java.util.Locale
  */
 object ScreenReaderLabels {
 
-    fun blockedCount(count: Long): String = String.format(
-        Locale.ROOT,
-        "%s blocked",
-        plural(count, "ad", "ads"),
-    )
+    fun blockedCount(count: Long, languageTag: String = "en"): String =
+        PluralFormat.blockedAds(count, languageTag)
 
-    fun blockedCountWithChange(count: Long, percentChangeVsYesterday: Int?): String {
-        val base = blockedCount(count)
+    fun blockedCountWithChange(count: Long, percentChangeVsYesterday: Int?, languageTag: String = "en"): String {
+        val base = blockedCount(count, languageTag)
         if (percentChangeVsYesterday == null) return base
         val change = if (percentChangeVsYesterday >= 0) {
             "up $percentChangeVsYesterday percent from yesterday"

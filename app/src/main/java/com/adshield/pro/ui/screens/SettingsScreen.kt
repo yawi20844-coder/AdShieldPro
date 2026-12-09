@@ -635,6 +635,18 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
 
+                    // R11-09: say which language the app is speaking, and how well.
+                    val systemTag = androidx.compose.ui.platform.LocalConfiguration.current.locales
+                        .getOrNull(0)?.toLanguageTag()
+                    val localeInfo = androidx.compose.runtime.remember(systemTag) {
+                        com.adshield.pro.core.presentation.LocaleTagNormalizer.normalize(systemTag)
+                    }
+                    Text(
+                        text = "Language: ${localeInfo.tag} - ${localeInfo.description}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
                     // R10-11: quiet hours, previously policy-only with no control.
                     Text(
                         text = "Quiet hours",
