@@ -113,6 +113,12 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/DigestPresenterTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/FilterSourceHealthPresenterTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/ProtectionBannerModelTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DnsOutcomeLedgerTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CacheKeyCompositionTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CacheCapacityPolicyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ResolverConfigLintTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ResolverProbePolicyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DnsDiagnosticsSnapshotTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/RulesCiReplayTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/engine/dns/DnsProtocolHardeningTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/AiReelsFilterProfileTest.kt" \

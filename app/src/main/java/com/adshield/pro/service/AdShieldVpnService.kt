@@ -21,6 +21,7 @@ import com.adshield.pro.MainActivity
 import com.adshield.pro.R
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.data.repository.AdShieldRepository
+import com.adshield.pro.core.dns.QueryBudgetGovernor
 import com.adshield.pro.core.dns.QueryDispatcher
 import com.adshield.pro.core.dns.InFlightCoalescer
 import com.adshield.pro.core.dns.UidAttributionCache
@@ -79,6 +80,9 @@ class AdShieldVpnService : VpnService() {
 
     private val queryDispatcher = QueryDispatcher()
     private val coalescer = InFlightCoalescer()
+    // R4-07: per-app DNS budget. Overflow is observed and reported, never silently dropped, so a
+    // noisy app cannot look like a DNS outage; the counters feed the diagnostics surface.
+    private val dnsBudgetGovernor = QueryBudgetGovernor()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
@@ -89,7 +93,7 @@ class AdShieldVpnService : VpnService() {
     private val tunnelStateLock = Any()
     private val vpnStateMutex = Mutex()
     private val tunWriteLock = Any()
-    private data class AppAttribution(val packageName: String, val label: String)
+    private data class AppAttribution(val packageName: String, val label: String, val uid: Int = -1)
     private val appAttributionByUid = UidAttributionCache(maxEntries = 512)
 
     private data class TcpFlowKey(
@@ -430,6 +434,14 @@ class AdShieldVpnService : VpnService() {
         query: DnsPacketCodec.ParsedDnsQuery,
         app: AppAttribution?
     ): ByteArray {
+        val effectiveUid = app?.uid?.takeIf { it >= 0 } ?: QueryBudgetGovernor.UNATTRIBUTED_UID
+        val budget = dnsBudgetGovernor.admit(effectiveUid, query.questionDomain, System.currentTimeMillis())
+        if (budget.verdict != QueryBudgetGovernor.Verdict.ALLOW) {
+            // Observation, not enforcement: a hard deny here would be indistinguishable from a
+            // resolver outage. The dispatcher/coalescer already bounds concurrency; this records
+            // which app is generating the pressure.
+            upstreamDnsResolver.recordBudgetPressure()
+        }
         val key = query.cacheKey
         val admission = queryDispatcher.admit(key, System.currentTimeMillis())
         if (admission.admission == QueryDispatcher.Admission.REJECTED) {
@@ -717,7 +729,7 @@ class AdShieldVpnService : VpnService() {
         )
         if (uid == Process.INVALID_UID) return null
         val now = System.currentTimeMillis()
-        appAttributionByUid.get(uid, now)?.let { (pkg, label) -> return AppAttribution(pkg, label) }
+        appAttributionByUid.get(uid, now)?.let { (pkg, label) -> return AppAttribution(pkg, label, uid) }
         // A previous lookup for this uid failed very recently: skip PackageManager for a moment so a
         // DNS burst cannot hammer it, but do NOT treat the failure as this app's identity.
         if (appAttributionByUid.isKnownUnresolved(uid, now)) return null
@@ -1049,6 +1061,7 @@ class AdShieldVpnService : VpnService() {
             runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
         }
         stopVpnTunnel()
+        dnsBudgetGovernor.reset()
         upstreamDnsResolver.release()
         serviceScope.cancel()
         super.onDestroy()

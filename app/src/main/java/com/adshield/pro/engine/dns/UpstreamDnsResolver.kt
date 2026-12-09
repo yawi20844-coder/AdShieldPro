@@ -1,6 +1,9 @@
 package com.adshield.pro.engine.dns
 
 import android.util.LruCache
+import com.adshield.pro.core.dns.CacheCapacityPolicy
+import com.adshield.pro.core.dns.CacheKeyComposition
+import com.adshield.pro.core.dns.DnsOutcomeLedger
 import com.adshield.pro.core.dns.DnsResponseValidator
 import com.adshield.pro.core.intel.DomainUtils
 import com.adshield.pro.domain.model.DnsProtocol
@@ -86,6 +89,23 @@ class UpstreamDnsResolver @Inject constructor(
     var validateUpstreamAnswers: Boolean = true
 
     /**
+     * R4-01/R4-02: outcome counters for diagnostics. Counts only - no domains, no app names.
+     */
+    private val outcomeLedger = DnsOutcomeLedger()
+
+    /** Immutable view for the diagnostics surface. */
+    fun outcomeSnapshot(): DnsOutcomeLedger.Snapshot = outcomeLedger.snapshot()
+
+    fun recordBudgetPressure() {
+        outcomeLedger.record(DnsOutcomeLedger.Outcome.BUDGET_PRESSURE)
+    }
+
+    /** Cache occupancy, for diagnostics. */
+    fun cacheOccupancy(): Pair<Int, Int> = synchronized(dnsCache) {
+        dnsCache.size() to dnsCache.maxSize()
+    }
+
+    /**
      * Whether upstream queries get a case-randomised QNAME (RFC draft "0x20"). On by default:
      * it is the only spoofing resistance that does not depend on encryption being intact.
      */
@@ -134,7 +154,8 @@ class UpstreamDnsResolver @Inject constructor(
         val protocolOrigin: String
     )
 
-    private val dnsCache = object : LruCache<String, CachedDnsEntry>(1024) {}
+    // R4-05: sized from the heap the process was actually given, bounded on both ends.
+    private val dnsCache = object : LruCache<String, CachedDnsEntry>(CacheCapacityPolicy.entriesForRuntime()) {}
 
     // Keep one hardened DoH client per endpoint identity, but bound the number retained so a
     // rotating custom endpoint list cannot grow memory without limit.
@@ -353,14 +374,14 @@ class UpstreamDnsResolver @Inject constructor(
         }
     }
 
-    private fun resolverCacheKey(config: DnsResolverConfig): String = listOf(
-        config.protocol.name,
-        config.preset.name,
-        config.activeDohUrl,
-        config.activeDotHost,
-        config.activePrimaryIpv4,
-        config.activeSecondaryIpv4
-    ).joinToString("|")
+    private fun resolverCacheKey(config: DnsResolverConfig): String = CacheKeyComposition.resolverIdentity(
+        protocol = config.protocol.name,
+        preset = config.preset.name,
+        dohUrl = config.activeDohUrl,
+        dotHost = config.activeDotHost,
+        primaryIpv4 = config.activePrimaryIpv4,
+        secondaryIpv4 = config.activeSecondaryIpv4
+    )
 
     private fun validateUpstreamResponse(
         rawQuery: ByteArray,
@@ -402,6 +423,7 @@ class UpstreamDnsResolver @Inject constructor(
     ): UpstreamResult = withContext(Dispatchers.IO) {
         val endpointError = runCatching { requireEndpointConfig(config) }.exceptionOrNull()
         if (endpointError != null) {
+            outcomeLedger.record(DnsOutcomeLedger.Outcome.CONFIG_ERROR)
             return@withContext UpstreamResult(
                 responseBytes = DnsPacketCodec.buildServFailResponse(query),
                 protocolUsed = "SERVFAIL (invalid resolver configuration)",
@@ -410,7 +432,14 @@ class UpstreamDnsResolver @Inject constructor(
             )
         }
         val now = System.currentTimeMillis()
-        val cacheKey = "${resolverCacheKey(config)}:${query.cacheKey}"
+        // R4-02: the key carries the guarantee the answer was fetched under, so toggling
+        // validation can never serve a previously unvalidated answer as a validated one.
+        val cacheKey = CacheKeyComposition.answerKey(
+            resolverIdentity = resolverCacheKey(config),
+            questionKey = query.cacheKey,
+            validationArmed = validateUpstreamAnswers,
+            ednsRequested = useEdns0
+        )
 
         // 1. Check LRU TTL Cache
         val cached = synchronized(dnsCache) { dnsCache.get(cacheKey) }
@@ -423,6 +452,7 @@ class UpstreamDnsResolver @Inject constructor(
                 // HIT would return a question the client never asked while a cache MISS would not,
                 // which is the kind of difference that only shows up under load.
                 val restored = DnsPacketCodec.restoreQuestionCase(rewritten, query.rawPayload)
+                outcomeLedger.record(DnsOutcomeLedger.Outcome.CACHED)
                 return@withContext UpstreamResult(
                     responseBytes = restored,
                     protocolUsed = "${cached.protocolOrigin} (Cached)",
@@ -564,6 +594,7 @@ class UpstreamDnsResolver @Inject constructor(
         }
         if (caseMismatch) {
             rejectedAnswers.incrementAndGet()
+            outcomeLedger.record(DnsOutcomeLedger.Outcome.REJECTED)
             return@withContext UpstreamResult(
                 responseBytes = DnsPacketCodec.buildServFailResponse(query),
                 protocolUsed = "SERVFAIL (QNAME case mismatch - possible spoof)",
@@ -586,7 +617,13 @@ class UpstreamDnsResolver @Inject constructor(
                 // which strict stub resolvers reject outright.
                 clientQuestionNameBytes = DnsPacketCodec.questionNameBytes(query.rawPayload)
             )
-            if (outcome.validated) acceptedAnswers.incrementAndGet() else rejectedAnswers.incrementAndGet()
+            if (outcome.validated) {
+                acceptedAnswers.incrementAndGet()
+                outcomeLedger.record(DnsOutcomeLedger.Outcome.ACCEPTED)
+            } else {
+                rejectedAnswers.incrementAndGet()
+                outcomeLedger.record(DnsOutcomeLedger.Outcome.REJECTED)
+            }
             body = outcome.forwardBytes
             if (outcome.protocolTag.isNotEmpty()) usedProtocol = protocolUsed + outcome.protocolTag
             validation = when {
@@ -658,6 +695,14 @@ class UpstreamDnsResolver @Inject constructor(
                     )
                 }
             }
+        }
+
+        if (usedProtocol.startsWith("SERVFAIL")) {
+            outcomeLedger.record(DnsOutcomeLedger.Outcome.UPSTREAM_FAIL)
+        } else if (validation == AnswerValidation.ACCEPTED) {
+            // Validation is disabled by default only when the user turned it off; either way this
+            // answer reached the client unmodified, which is what the counter describes.
+            outcomeLedger.record(DnsOutcomeLedger.Outcome.ACCEPTED)
         }
 
         UpstreamResult(
