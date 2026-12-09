@@ -90,7 +90,8 @@ fun SettingsScreen(
     onToggleAdaptiveRules: (Boolean) -> Unit = {},
     onToggleBypassVisibility: (Boolean) -> Unit = {},
     onAdaptiveConsent: (String, Boolean) -> Unit = { _, _ -> },
-    onAdaptiveBreakage: (String) -> Unit = {}
+    onAdaptiveBreakage: (String) -> Unit = {},
+    dnsDiagnostic: String? = null
 ) {
     if (showAboutScreen) {
         AboutScreen(onBack = onCloseAbout)
@@ -353,6 +354,49 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        ) {
+                            Text(
+                                text = "Cross-provider encrypted fallback",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Off by default: only your selected provider receives DNS questions. " +
+                                    "If enabled, outages may send the same encrypted query to Google, Quad9, or AdGuard.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.resolverConfig.allowCrossProviderFallback,
+                            onCheckedChange = {
+                                resolverError = null
+                                onUpdateResolverConfig(settings.resolverConfig.copy(allowCrossProviderFallback = it))
+                            }
+                        )
+                    }
+
+                    dnsDiagnostic?.let { diagnostic ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = diagnostic,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
                     }
 
                     Row(

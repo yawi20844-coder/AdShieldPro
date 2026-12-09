@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import dagger.hilt.android.AndroidEntryPoint
@@ -39,9 +40,19 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         val vpnIntent = Intent(context, AdShieldVpnService::class.java).apply {
                             this.action = AdShieldVpnService.ACTION_START_VPN
                         }
-                        ContextCompat.startForegroundService(context, vpnIntent)
+                        try {
+                            ContextCompat.startForegroundService(context, vpnIntent)
+                        } catch (error: RuntimeException) {
+                            // Boot background-start restrictions must not crash the system receiver.
+                            // Keep the preference so the user's next visible app launch can restore it.
+                            Log.w("AdShieldBoot", "Deferred VPN restoration: ${error.javaClass.simpleName}")
+                        }
                     }
                 }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("AdShieldBoot", "Could not restore VPN preference", error)
             } finally {
                 pendingResult.finish()
             }

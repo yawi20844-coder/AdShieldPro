@@ -23,6 +23,12 @@ class DnsProtocolHardeningTest {
     private val dst = byteArrayOf(10, 215.toByte(), 173.toByte(), 2.toByte())
 
     @Test
+    fun crossProviderDnsFallbackRequiresExplicitOptIn() {
+        assertFalse(DnsResolverConfig().allowCrossProviderFallback)
+        assertTrue(DnsResolverConfig(allowCrossProviderFallback = true).allowCrossProviderFallback)
+    }
+
+    @Test
     fun tcpHandshakeSegmentationAckAndFinWithData() {
         val state = TcpDnsConnectionState(tcp(1000L, 0L, IpPacketFraming.TCP_FLAG_SYN), 5000L, 0L)
         val synAck = state.onPacket(tcp(1000L, 0L, IpPacketFraming.TCP_FLAG_SYN), 0L).outbound.single()

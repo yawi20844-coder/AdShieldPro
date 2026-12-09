@@ -67,6 +67,12 @@ object CodeAuditor {
      *
      * A `UDP_TCP -> queryUdpOrTcp` branch is correct and is never matched.
      */
+    /** Exact import matching: SocketTimeoutException is an exception, not a live Socket. */
+    internal fun importsLiveNetwork(code: String): Boolean = Regex(
+        "^\\s*import\\s+(java\\.net\\.(Socket|DatagramSocket|HttpURLConnection)(?![A-Za-z0-9_])|okhttp3\\.)",
+        RegexOption.MULTILINE
+    ).containsMatchIn(code)
+
     fun hasDohOrDotBranchReachingPlaintext(code: String): Boolean {
         // A downgrade lives INSIDE a single `when` block: one branch serves DoH or DoT and also
         // reaches the plaintext call. Checking braces properly matters - a proximity regex over the
@@ -307,10 +313,7 @@ object CodeAuditor {
                         // Only real network *usage* counts: imports and socket construction.
                         // A dependency name in a string (e.g. "com.squareup.okhttp3:okhttp" in an
                         // SBOM advisory) is data, not a connection.
-                        val importsNetwork = Regex(
-                            "^\\s*import\\s+(java\\.net\\.(Socket|DatagramSocket|HttpURLConnection)|okhttp3\\.)",
-                            RegexOption.MULTILINE
-                        ).containsMatchIn(code)
+                        val importsNetwork = importsLiveNetwork(code)
                         val constructsNetwork = Regex("\\bSocket\\s*\\(|\\bDatagramSocket\\s*\\(").containsMatchIn(code)
                         (importsNetwork || constructsNetwork) && !path.replace('\\', '/').contains("/util/")
                     }.map { it.first }

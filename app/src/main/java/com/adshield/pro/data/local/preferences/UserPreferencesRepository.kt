@@ -107,6 +107,7 @@ class UserPreferencesRepository @Inject constructor(
         val CUSTOM_IPV4_PRIMARY = stringPreferencesKey("custom_ipv4_primary")
         val CUSTOM_IPV4_SECONDARY = stringPreferencesKey("custom_ipv4_secondary")
         val ENABLE_IPV6 = booleanPreferencesKey("enable_ipv6")
+        val CROSS_PROVIDER_FALLBACK = booleanPreferencesKey("dns_cross_provider_fallback")
         val ANSWER_VALIDATION = booleanPreferencesKey("upstream_answer_validation")
         val QNAME_0X20 = booleanPreferencesKey("qname_case_randomisation")
         val DETAILED_LOGGING = booleanPreferencesKey("detailed_dns_logging_enabled")
@@ -184,7 +185,8 @@ class UserPreferencesRepository @Inject constructor(
                 customDotHost = prefs[Keys.CUSTOM_DOT_HOST] ?: "one.one.one.one",
                 customPrimaryIpv4 = prefs[Keys.CUSTOM_IPV4_PRIMARY] ?: "1.1.1.1",
                 customSecondaryIpv4 = prefs[Keys.CUSTOM_IPV4_SECONDARY] ?: "1.0.0.1",
-                enableIpv6 = prefs[Keys.ENABLE_IPV6] ?: true
+                enableIpv6 = prefs[Keys.ENABLE_IPV6] ?: true,
+                allowCrossProviderFallback = prefs[Keys.CROSS_PROVIDER_FALLBACK] ?: false
             ),
             // Hostile-answer validation and 0x20 QNAME randomisation are security switches the user
             // can turn off. They MUST survive process death: a switch that silently flips back to ON
@@ -283,6 +285,7 @@ class UserPreferencesRepository @Inject constructor(
         prefs[Keys.CUSTOM_IPV4_PRIMARY] = config.customPrimaryIpv4.trim()
         prefs[Keys.CUSTOM_IPV4_SECONDARY] = config.customSecondaryIpv4.trim()
         prefs[Keys.ENABLE_IPV6] = config.enableIpv6
+        prefs[Keys.CROSS_PROVIDER_FALLBACK] = config.allowCrossProviderFallback
     }
 
     /** Persists the answer-validation switch so the UI never misreports it after a restart. */

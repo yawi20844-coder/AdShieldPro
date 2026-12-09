@@ -1,10 +1,11 @@
-# AdShield Pro 2.3.0 — Android DNS Ad & Tracker Protection
+# AdShield Pro 3.2.0 — Android DNS Ad & Tracker Protection
 
 AdShield Pro is a non-root Android app that filters DNS requests on-device and includes a built-in privacy browser and device-maintenance tools. It is built with Kotlin, Jetpack Compose (Material 3), Room, DataStore, WorkManager, Hilt, and Android `VpnService`.
 ## Website and downloads
 
 - **Project website:** [https://adshieldpro-docs.vercel.app](https://adshieldpro-docs.vercel.app/)
-- **Direct APK download — v2.2.5:** [AdShieldPro-2.3.0.apk](https://github.com/yawi20844-coder/AdShieldPro/releases/download/v2.3.0/AdShieldPro-2.3.0.apk)
+- **Latest public APK — v2.3.1:** [AdShieldPro-2.3.1.apk](https://github.com/yawi20844-coder/AdShieldPro/releases/download/v2.3.1/AdShieldPro-2.3.1.apk)
+- **Release status:** the source tree is v3.2.0; the v3.2 device smoke test and operator-signed public release are still pending. Use the test-only CI APK for validation, not production.
 - [Browse all GitHub releases](https://github.com/yawi20844-coder/AdShieldPro/releases)
 
 ## App screenshots
@@ -42,10 +43,10 @@ AdShield Pro is a non-root Android app that filters DNS requests on-device and i
 
 ## Download and project links
 
-- [Source code](https://github.com/hillman3948-cyber/AdShieldPro)
-- [Latest releases and APK downloads](https://github.com/hillman3948-cyber/AdShieldPro/releases)
-- [Privacy policy](https://github.com/hillman3948-cyber/AdShieldPro/blob/main/docs/PRIVACY_POLICY.md)
-- [Report a problem](https://github.com/hillman3948-cyber/AdShieldPro/issues)
+- [Source code](https://github.com/yawi20844-coder/AdShieldPro)
+- [Latest releases and APK downloads](https://github.com/yawi20844-coder/AdShieldPro/releases)
+- [Privacy policy](https://github.com/yawi20844-coder/AdShieldPro/blob/main/docs/PRIVACY_POLICY.md)
+- [Report a problem](https://github.com/yawi20844-coder/AdShieldPro/issues)
 
 AdShield Pro is built with **Kotlin, Jetpack Compose (Material 3), Clean Architecture + MVVM, Room SQLite, DataStore, WorkManager, Hilt, and Android `VpnService`**. DNS filtering can reduce requests to known ad, tracking, and malicious domains, but it cannot guarantee protection from every threat.
 
@@ -61,7 +62,8 @@ AdShield Pro is built with **Kotlin, Jetpack Compose (Material 3), Clean Archite
   - **DNS-over-HTTP/3 (DoH3, RFC 8484 over QUIC)** via embedded Cronet; uses HTTP/2 when the server lacks HTTP/3. Failover order: DoH3 → DoH → DoT.
   - **DNS-over-TLS (DoT, RFC 7858)** over port 853 with TLS SNI and hostname certificate verification.
   - **Protected UDP & TCP Port 53** with automatic TCP upgrade on truncated (`TC=1`) responses.
-  - **TTL-Aware LRU Cache** (`1024` entries) rewriting 2-byte Transaction IDs on cache hits for low-latency repeat lookups. If DoH fails, the resolver tries DoT to the same provider (and the reverse); if both encrypted paths fail it returns `SERVFAIL` and never downgrades to plaintext. UDP/TCP is an explicit unencrypted mode. Built-in presets include Cloudflare, Quad9, AdGuard, Google, and two free Control D tiers (Ads & Trackers, Unfiltered).
+  - **TTL-Aware LRU Cache** (`1024` entries) rewriting 2-byte Transaction IDs on cache hits for low-latency repeat lookups. If DoH fails, the resolver tries DoT to the same provider (and the reverse); if all encrypted paths fail it returns `SERVFAIL` and never downgrades to plaintext. UDP/TCP is an explicit unencrypted mode. Built-in presets include Cloudflare, Quad9, AdGuard, Google, and two free Control D tiers (Ads & Trackers, Unfiltered).
+  - **Privacy-safe DNS diagnostics:** Settings → DNS shows the last outcome with categorized timeout/network/DNS/TLS/configuration failures, without raw exception messages. Cross-provider encrypted fallback is **off by default** and requires explicit opt-in because it shares encrypted DNS questions with another provider. Cached entries identify the transport that actually answered.
 
 ### Layer 2 — High-Throughput Local VPN Service (`service/AdShieldVpnService.kt`)
 - **DNS-Only TUN Routing**: Routes only virtual DNS server addresses (`10.215.173.2/32` and `fd00:ad5:1e1d::2/128`) into the TUN interface. Non-DNS application traffic flows directly over the physical network interface at native OS speed.

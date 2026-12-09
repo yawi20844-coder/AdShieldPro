@@ -6,5 +6,11 @@
   "type": "module",
   "dependencies": {
     "apk_sign_ts": "^1.0.1"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
+  },
+  "scripts": {
+    "test:website": "node website-smoke.mjs"
   }
 }
