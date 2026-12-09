@@ -16,7 +16,7 @@ object DigestPresenter {
     private const val PERIOD_DAYS = 7L
 
     fun toDays(buckets: List<TimeBucketStat>): List<ProtectionDigest.Day> {
-        val byDay = LinkedHashMap<Long, longArrayOf>()
+        val byDay = LinkedHashMap<Long, LongArray>()
         for (bucket in buckets) {
             if (bucket.startEpochMs <= 0L) continue
             val day = bucket.startEpochMs / DAY_MS
@@ -24,8 +24,9 @@ object DigestPresenter {
             current[0] = (current[0] + bucket.blockedQueries.coerceAtLeast(0))
             current[1] = (current[1] + bucket.allowedQueries.coerceAtLeast(0))
         }
-        return byDay
-            .map { (day, sums) -> ProtectionDigest.Day(day, sums[0], sums[1]) }
+        return byDay.map { (day, sums) ->
+            ProtectionDigest.Day(epochDay = day, blocked = sums[0], allowed = sums[1])
+        }
             .sortedBy { it.epochDay }
     }
 
