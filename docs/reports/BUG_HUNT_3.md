@@ -7,19 +7,22 @@ user reported ("fix UI button").
 **Verification:** `tools/build-standalone.sh` → `SUMMARY passed=439 failed=0`;
 `dns-harness.sh` → `34 passed, 0 failed`; `verify_room_migration.py 2 3` → `VALID`;
 `website-smoke.mjs` → `PASS`; `git diff --check` → clean.
+**CI on this branch:** core-verification, android-build and android-verification all green
+(debug + release APKs built).
 
 ## Scope and evidence boundary (read this first)
 
 - **What was reproduced:** every core-path claim below is backed by a local run or by reading the
   exact expression. The CodeAuditor rules CA-8/CA-9 were proven to **fail on the pre-fix source and
   pass on the fixed source** (`git archive HEAD` into `/tmp/origrepo`, then run the auditor).
-- **What was not reproduced:** the Compose UI was **not compiled** in this environment — AndroidX
-  is not reachable from the sandbox (only npm/PyPI are), so `:app:compileDebugKotlin` could not run.
-  UI edits were therefore kept to statements that need no new state or new composable types, every
-  touched file was brace/quote-lexed, and all state sources added are ordinary `var` reads of
-  `settings` that the file already reads elsewhere. **The Android verification workflow on this
-  branch is the compile gate; treat a green run there as the acceptance evidence.** The device
-  smoke test remains mandatory.
+- **What was not reproduced locally:** the Compose UI could not be compiled *in the sandbox* —
+  AndroidX is not reachable from it (only npm/PyPI are), so `:app:compileDebugKotlin` cannot run
+  here. UI edits were therefore kept to statements that need no new state or new composable types,
+  every touched file was brace/quote-lexed, and every new value read is an ordinary `settings.*`
+  field the file already reads elsewhere. **The compile gate was then run on GitHub Actions for
+  this branch and passed** (see "CI evidence" at the end): `android-build` produced real debug and
+  release APKs and `android-verification` ran unit tests + lint + both builds. The device smoke
+  test remains mandatory.
 - **Not claimed:** no device/OEM behaviour was observed. Where a UI symptom depends on runtime
   timing (DataStore emission order, a WebView callback thread) the reasoning is stated so it can be
   checked, not asserted as observed.
@@ -81,12 +84,25 @@ rewritten to be scoped per function (`CodeAuditor.functionBodies`) and then veri
 - **The website** (`docs/index.html`) passes its own suite: 127 146 bytes, unique IDs, anchors,
   runtime, demo interactions, reduced motion, no-script class, watchdog recovery.
 
+## CI evidence (branch `arena/7e6f42dc-adshieldpro`, commit `ba81499`)
+
+| Workflow | Result | Run |
+|---|---|---|
+| `core-verification` | **PASS** (439/439) | [`48376722265`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48376722265) |
+| `android-build` | **PASS** — debug + release APKs attached (31 275 478 B / 15 016 454 B) | [`48376722261`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48376722261) |
+| `android-verification` | **PASS** — unit tests, lint, `assembleDebug`, `assembleRelease` | [`48376722344`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48376722344) |
+
+`android-verification` was **red on `main`** at the base commit `329a997` (run `48281840349`,
+KSP plugin resolution error) and is green here; `core-verification` and `android-build` were green
+on `main` both before and after.
+
 ## Remaining risk (stated, not hidden)
 
-- The Compose UI changes in #3, #5, #6, #8 and #9 are **uncompiled here**. They are deliberately
-  additive: no new screen parameters in the middle of a list (the one new callback is trailing and
-  defaulted — the exact mistake `BUG_HUNT_2` recorded), no new imports beyond `LaunchedEffect`,
-  `delay` and `Delete` which the Gradle classpath already provides.
+- The Compose UI changes in #3, #5, #6, #8 and #9 compile and pass lint/unit tests (CI above) but
+  have **not been exercised on a device**. They are deliberately additive: no new screen parameter
+  in the middle of a list (the one new callback is trailing and defaulted — the exact mistake
+  `BUG_HUNT_2` recorded), and no new imports beyond `LaunchedEffect`, `delay` and `Delete` which the
+  Gradle classpath already provides.
 - `SegmentedBar` (`ui/components/FuturisticKit.kt`) has an `onSelect` parameter it never calls and
   no `clickable` affordance. It is **currently unused** by every screen, so it cannot produce a dead
   button today. It is left in place because it renders correctly and is not a defect in shipped UI;
