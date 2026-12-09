@@ -1,5 +1,7 @@
 package com.adshield.pro.core
 
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -7,6 +9,17 @@ import org.junit.Test
  * an improvement if it still catches the thing it exists to catch.
  */
 class CodeAuditorDowngradeRuleTest {
+
+    @Test
+    fun exceptionImportsAreNotMistakenForLiveNetworkClients() {
+        assertFalse(
+            com.adshield.pro.core.audit.CodeAuditor.importsLiveNetwork(
+                "import java.net.SocketTimeoutException\nimport java.net.UnknownHostException"
+            )
+        )
+        assertTrue(com.adshield.pro.core.audit.CodeAuditor.importsLiveNetwork("import java.net.Socket"))
+        assertTrue(com.adshield.pro.core.audit.CodeAuditor.importsLiveNetwork("import okhttp3.OkHttpClient"))
+    }
 
     @Test
     fun theDispatchThatPreventsDowngradesIsNotFlagged() {
