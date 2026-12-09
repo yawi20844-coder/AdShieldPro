@@ -674,3 +674,27 @@ assertion was added for a row with no timestamp; the production rule (a row olde
 not match) was already correct.
 
 Not wired: the screen still filters inline. No claim is made that typed queries work in the app.
+
+## 2026-12-09 — Round 23 implementation (R23-F01, `ReleaseNotesText`)
+
+```
+SUMMARY passed=849 failed=0 elapsedMs=2428
+```
+
+`core/release/ReleaseNotesText.kt` (24 tests). Release notes arrive from a remote repository and
+nothing displays them, so any panel added later would be the first code to touch that text. The
+sanitiser decodes entities **before** stripping tags (the other order resurrects `&lt;script&gt;` as a
+tag), removes `script`/`style`/comment content with the element, keeps link text and drops targets,
+drops images, preserves paragraphs and lists, caps length and lines with a visible truncation mark, and
+falls back to a stated sentence when nothing survives.
+
+Two corrections, both caught by the run:
+
+1. **Production:** the first implementation removed blank lines, contradicting this round's own
+   "blank runs collapse to one" rule. Paragraph gaps are now preserved.
+2. **Test-side:** a summary assertion omitted the release title it had passed in.
+
+A hostile-sample test asserts that no tag-shaped sequence, event handler or `alert(1)` survives any of
+six inputs, including entity-encoded markup and `<<script>>`.
+
+Not wired: no screen shows release notes. No claim is made that the update panel renders anything.

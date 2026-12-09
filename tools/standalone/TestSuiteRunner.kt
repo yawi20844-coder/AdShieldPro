@@ -82,6 +82,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.WorkerSchedulePolicyTest",
             "com.adshield.pro.core.DayWindowResolverTest",
             "com.adshield.pro.core.RuleQueryTest",
+            "com.adshield.pro.core.ReleaseNotesTextTest",
             "com.adshield.pro.core.DnsFailureDiagnosticsTest",
             "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
             "com.adshield.pro.AiReelsFilterProfileTest",
