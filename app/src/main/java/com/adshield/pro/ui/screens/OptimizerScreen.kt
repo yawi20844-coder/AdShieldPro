@@ -595,7 +595,7 @@ private fun JunkCleanerTabContent(
     val selectedBytes = candidates.filter { it.isSelected }.sumOf { it.sizeBytes }
     // R11-08: the timestamp shape follows the user's region, not a US default.
     val localeTag = androidx.compose.ui.platform.LocalConfiguration.current.locales
-        .getOrNull(0)?.toLanguageTag() ?: "en-US"
+        .let { list -> if (list.isEmpty) null else list[0].toLanguageTag() } ?: "en-US"
     val datePolicy = remember(localeTag) { DateTimeFormatPolicy.forTag(localeTag) }
     val dateFormat = remember(localeTag) {
         SimpleDateFormat(

@@ -637,7 +637,7 @@ fun SettingsScreen(
 
                     // R11-09: say which language the app is speaking, and how well.
                     val systemTag = androidx.compose.ui.platform.LocalConfiguration.current.locales
-                        .getOrNull(0)?.toLanguageTag()
+                        .let { list -> if (list.isEmpty) null else list[0].toLanguageTag() }
                     val localeInfo = androidx.compose.runtime.remember(systemTag) {
                         com.adshield.pro.core.presentation.LocaleTagNormalizer.normalize(systemTag)
                     }
