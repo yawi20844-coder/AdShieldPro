@@ -320,6 +320,14 @@ EVIDENCE = {
                "note": "The only granularity is EXCLUDED_PACKAGES, a set of bypassed packages. There is no "
                        "per-app mode, no per-situation setting, no named configuration the user can switch "
                        "between or share."},
+    "EV-065": {"what": "Ten canvas-drawn visualisations in FuturisticKit with zero semantics or "
+                       "contentDescription between them, and three rememberInfiniteTransition loops "
+                       "(halo, scan sweep, status pill) that run regardless of any reduced-motion setting",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "The scan panel already takes an active flag defaulting to true, so the control "
+                       "point exists and is simply never exercised. The visuals are also the round's "
+                       "hardest accessibility case: a Canvas has no text, so a whole class of screen "
+                       "gets nothing from a screen reader."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",

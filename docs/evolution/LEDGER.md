@@ -771,6 +771,58 @@ rejected and counted in the status assessment, not rendered here.
 | R16-F49 | A user can compare two profiles before choosing | Proposed | — | High |
 | R16-F50 | A customisation that reduces protection requires a confirmation naming the trade | Proposed | — | High |
 
+## Round 17 — Interactive Monitoring and Visualization
+
+| ID | Feature | Status | Evidence | Priority |
+|---|---|---|---|---|
+| R17-F01 | Every visualisation has a text equivalent | Proposed | EV-065 | Critical |
+| R17-F02 | An animation loop stops when the user asks for reduced motion | Proposed | EV-065 | Critical |
+| R17-F03 | An animation loop stops when its screen is not visible | Proposed | EV-048 | High |
+| R17-F04 | A scan or pulse animation conveys nothing the text does not | Proposed | — | Critical |
+| R17-F05 | A chart states its axis, its unit and its window | Proposed | EV-054 | High |
+| R17-F06 | A chart with too few points says so rather than drawing a line | Proposed | — | High |
+| R17-F07 | A gauge does not imply precision it lacks | Proposed | — | High |
+| R17-F08 | Colour is never the only encoding in a visualisation | Proposed | EV-055 | High |
+| R17-F09 | A live view is rate-limited to what a human can read | Proposed | — | High |
+| R17-F10 | A live view can be paused by the user | Proposed | — | High |
+| R17-F11 | A visualisation renders nothing rather than a placeholder when it has no data | Proposed | — | High |
+| R17-F12 | A constellation view labels what its nodes are | Proposed | EV-065 | High |
+| R17-F13 | A constellation view states how many items it is not showing | Proposed | — | High |
+| R17-F14 | The visual language distinguishes measured from inferred | Proposed | — | High |
+| R17-F15 | An animated count settles on the true value | Proposed | — | High |
+| R17-F16 | An animated count is not announced on every step | Proposed | EV-055 | High |
+| R17-F17 | A bar meter's scale is stated and starts at zero | Proposed | — | High |
+| R17-F18 | A segmented bar sums to its stated whole | Proposed | — | High |
+| R17-F19 | A risk gauge states what its number means | Proposed | — | High |
+| R17-F20 | Visualisations do not aggregate away the detail that explains them | Proposed | — | High |
+| R17-F21 | A live view survives the screen being recreated | Proposed | — | Medium |
+| R17-F22 | Visualisation rendering does not block the interface | Proposed | EV-037 | High |
+| R17-F23 | A visualisation is legible at the largest font scale | Proposed | — | High |
+| R17-F24 | A visualisation is legible in both themes | Proposed | — | High |
+| R17-F25 | A visualisation can be exported as data, not only seen | Proposed | — | Medium |
+| R17-F26 | A live view does not continue updating while the user is interacting with a control | Proposed | — | Medium |
+| R17-F27 | A visualisation's description is generated from its data rather than written once | Proposed | — | High |
+| R17-F28 | A sparkline's points correspond to stated intervals | Proposed | — | High |
+| R17-F29 | A status pill's animation reflects real state rather than being continuous | Proposed | EV-065 | High |
+| R17-F30 | A monitoring screen states how old its newest data is | Proposed | EV-054 | High |
+| R17-F31 | A comparison between periods is asymmetric when the windows differ | Proposed | — | High |
+| R17-F32 | A dropped connection is shown as a gap, not as zero activity | Proposed | — | High |
+| R17-F33 | A visualisation's touch targets match its visual elements | Proposed | EV-055 | Medium |
+| R17-F34 | Visualisations degrade gracefully at extreme values | Proposed | — | Medium |
+| R17-F36 | A visualisation is tested by rendering, not only by inspection | Proposed | — | High |
+| R17-F37 | A visualisation takes its data from a passed value rather than reading global state | Proposed | — | High |
+| R17-F38 | The number of visualisations on one screen is bounded | Proposed | — | Medium |
+| R17-F40 | A visualisation's empty state is distinct from its loading state | Proposed | — | High |
+| R17-F41 | A visualisation does not animate on first appearance beyond a frame budget | Proposed | — | Medium |
+| R17-F42 | A canvas is clipped to its bounds and cannot draw over adjacent content | Proposed | — | Medium |
+| R17-F43 | A visualisation with a time axis uses the device's timezone consistently | Proposed | — | High |
+| R17-F44 | The reduced-motion setting is honoured by the theme as well as the components | Proposed | EV-065 | High |
+| R17-F45 | A visualisation's colours meet contrast requirements on their own background | Proposed | — | High |
+| R17-F46 | A visualisation is not the only way to reach any piece of information | Proposed | — | Critical |
+| R17-F47 | A visualisation's performance is measured with the real data set | Proposed | — | High |
+| R17-F49 | A visualisation can be read without colour, motion or precision | Proposed | EV-055 | High |
+| R17-F50 | Every visualisation is covered by the accessibility test suite | Proposed | EV-065 | High |
+
 ## Round 18 — Advanced Statistics and Analytics
 
 | ID | Feature | Status | Evidence | Priority |
@@ -789,4 +841,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 689.** Rounds with no qualifying records are omitted.
+**Rendered records: 736.** Rounds with no qualifying records are omitted.
