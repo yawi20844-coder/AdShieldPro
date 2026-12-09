@@ -70,6 +70,10 @@ data class AppSettingsState(
     val favoriteGamePackages: Set<String> = emptySet(),
     val gamingProfile: GamingProfile = GamingProfile.BALANCED,
     val gameBoosterSuppressNotifications: Boolean = false,
+    // --- R9-06: quiet hours (default OFF; a blocker never silences itself without being asked) ---
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartMinute: Int = 22 * 60,
+    val quietHoursEndMinute: Int = 7 * 60,
     val gameBoosterTempWarningCelsius: Int = 41,
     val gameSessionRecords: List<GameSessionRecord> = emptyList(),
     val batteryMode: BatteryMode = BatteryMode.SMART_AUTOMATIC,
@@ -133,6 +137,9 @@ class UserPreferencesRepository @Inject constructor(
         val FAVORITE_GAME_PACKAGES = stringSetPreferencesKey("favorite_game_packages")
         val GAMING_PROFILE = stringPreferencesKey("gaming_profile")
         val GAME_SUPPRESS_NOTIF = booleanPreferencesKey("game_suppress_notifications")
+        val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
+        val QUIET_HOURS_START = intPreferencesKey("quiet_hours_start_minute")
+        val QUIET_HOURS_END = intPreferencesKey("quiet_hours_end_minute")
         val GAME_TEMP_WARNING_C = intPreferencesKey("game_temp_warning_celsius")
         val GAME_SESSIONS_JSON = stringPreferencesKey("game_sessions_json")
         val BATTERY_MODE = stringPreferencesKey("battery_mode")
@@ -213,6 +220,9 @@ class UserPreferencesRepository @Inject constructor(
             favoriteGamePackages = prefs[Keys.FAVORITE_GAME_PACKAGES] ?: emptySet(),
             gamingProfile = gamingProfile,
             gameBoosterSuppressNotifications = prefs[Keys.GAME_SUPPRESS_NOTIF] ?: false,
+            quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED] ?: false,
+            quietHoursStartMinute = prefs[Keys.QUIET_HOURS_START] ?: (22 * 60),
+            quietHoursEndMinute = prefs[Keys.QUIET_HOURS_END] ?: (7 * 60),
             gameBoosterTempWarningCelsius = prefs[Keys.GAME_TEMP_WARNING_C] ?: 41,
             gameSessionRecords = gameSessions,
             batteryMode = batteryMode,
@@ -502,6 +512,14 @@ class UserPreferencesRepository @Inject constructor(
             prefs[Keys.GAMING_PROFILE] = profile.name
             prefs[Keys.GAME_SUPPRESS_NOTIF] = suppressNotifications
             prefs[Keys.GAME_TEMP_WARNING_C] = tempWarningCelsius.coerceIn(36, 50)
+        }
+    }
+
+    suspend fun updateQuietHours(enabled: Boolean, startMinuteOfDay: Int, endMinuteOfDay: Int) {
+        editSettings { prefs ->
+            prefs[Keys.QUIET_HOURS_ENABLED] = enabled
+            prefs[Keys.QUIET_HOURS_START] = startMinuteOfDay.coerceIn(0, 24 * 60 - 1)
+            prefs[Keys.QUIET_HOURS_END] = endMinuteOfDay.coerceIn(0, 24 * 60 - 1)
         }
     }
 

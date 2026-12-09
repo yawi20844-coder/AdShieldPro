@@ -22,6 +22,7 @@ import com.adshield.pro.R
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.data.repository.AdShieldRepository
 import com.adshield.pro.core.dns.ProbeQuery
+import com.adshield.pro.core.events.NotificationChannelPlan
 import com.adshield.pro.core.dns.QueryBudgetGovernor
 import com.adshield.pro.core.dns.QueryDispatcher
 import com.adshield.pro.core.dns.InFlightCoalescer
@@ -1063,13 +1064,15 @@ class AdShieldVpnService : VpnService() {
 
     private fun createNotificationChannel() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        // R9-08: the channel definition lives in one place, so importance cannot drift.
+        val planned = NotificationChannelPlan.channel(NotificationChannelPlan.VPN_STATUS)
         val channel = NotificationChannel(
             NOTIFICATION_CHANNEL_ID,
             getString(R.string.vpn_notification_channel_name),
-            NotificationManager.IMPORTANCE_LOW
+            planned?.importance ?: NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = getString(R.string.vpn_notification_channel_desc)
-            setShowBadge(false)
+            setShowBadge(planned?.showsBadge ?: false)
         }
         nm.createNotificationChannel(channel)
     }

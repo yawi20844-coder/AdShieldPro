@@ -22,6 +22,11 @@ import com.adshield.pro.R
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.domain.model.JunkCleanMode
 import com.adshield.pro.core.eval.BackgroundWorkLog
+import com.adshield.pro.core.events.AlertDeliveryPolicy
+import com.adshield.pro.core.events.AlertSeverityMap
+import com.adshield.pro.core.events.NotificationChannelPlan
+import com.adshield.pro.core.events.NotificationPermissionAdvice
+import com.adshield.pro.core.rules.QuietHoursPolicy
 import com.adshield.pro.core.eval.IdleMaintenancePlan
 import com.adshield.pro.core.eval.WorkDiagnostics
 import com.adshield.pro.core.eval.WorkSchedulingAdvice
@@ -92,11 +97,34 @@ class SmartOptimizationWorker @AssistedInject constructor(
         val storage = optimizerEngine.readStorageMetrics()
         val confirmableBytes = scanReport?.confirmationRequiredBytes ?: 0L
         if (storage.isLowStorage || confirmableBytes >= 25L * 1024L * 1024L) {
-            postMaintenanceRecommendationNotification(
-                isLowStorage = storage.isLowStorage,
-                availableStorageBytes = storage.availableBytes,
-                confirmableJunkBytes = confirmableBytes
+            // R9-07: quiet hours and focus sessions apply to maintenance alerts too.
+            val kind = if (storage.isLowStorage) {
+                AlertSeverityMap.Kind.LOW_STORAGE
+            } else {
+                AlertSeverityMap.Kind.MAINTENANCE_DONE
+            }
+            val minuteOfDay = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+            val delivery = AlertDeliveryPolicy.decide(
+                AlertDeliveryPolicy.Input(
+                    kind = kind,
+                    minuteOfDay = minuteOfDay,
+                    quietHoursEnabled = settings.quietHoursEnabled,
+                    quietWindow = QuietHoursPolicy.Window(settings.quietHoursStartMinute, settings.quietHoursEndMinute)
+                )
             )
+            if (delivery.delivered) {
+                postMaintenanceRecommendationNotification(
+                    isLowStorage = storage.isLowStorage,
+                    availableStorageBytes = storage.availableBytes,
+                    confirmableJunkBytes = confirmableBytes
+                )
+            } else {
+                BackgroundWorkLog.diagnostics.record(
+                    "maintenance",
+                    WorkDiagnostics.Outcome.DEFERRED,
+                    delivery.reason
+                )
+            }
         }
 
         return Result.success()
@@ -112,17 +140,28 @@ class SmartOptimizationWorker @AssistedInject constructor(
                 appContext,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+            // R9-10: a denied permission is recorded and explained, not swallowed.
+            val advice = NotificationPermissionAdvice.advice(Build.VERSION.SDK_INT, granted)
+            if (!advice.shouldPost) {
+                BackgroundWorkLog.diagnostics.record(
+                    "maintenance",
+                    WorkDiagnostics.Outcome.DEFERRED,
+                    advice.note
+                )
+                return
+            }
         }
 
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // R9-09: same channel definition the VPN service uses.
+            val planned = NotificationChannelPlan.channel(NotificationChannelPlan.MAINTENANCE)
             val channel = NotificationChannel(
                 OPTIMIZER_CHANNEL_ID,
-                "Smart Optimizer Maintenance",
-                NotificationManager.IMPORTANCE_LOW
+                planned?.title ?: "Smart Optimizer Maintenance",
+                planned?.importance ?: NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Alerts when device storage is low or manual file cleanup is recommended"
+                description = planned?.description ?: "Alerts when device storage is low or manual file cleanup is recommended"
             }
             nm.createNotificationChannel(channel)
         }
