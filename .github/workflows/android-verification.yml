@@ -124,7 +124,9 @@ jobs:
           {
             echo "### android-verification failure for ${GITHUB_SHA:0:7}"
             echo '```'
-            grep -nE "e: |error:|FAILED|Lint found|Execution failed|What went wrong" /tmp/gradle-verification.log | tail -50 || true
+            grep -nE "^e: |error:|Error:|FAILED|Lint found|Execution failed|What went wrong" /tmp/gradle-verification.log | tail -40 || true
+            echo '--- first failure context ---'
+            awk '/First failure/{flag=1} flag{print; c++} c>25{exit}' /tmp/gradle-verification.log || true
             echo '--- tail ---'
             tail -c 2500 /tmp/gradle-verification.log || true
             echo '```'
