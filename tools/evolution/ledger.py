@@ -228,6 +228,17 @@ EVIDENCE = {
                "test": "assertion not yet automated", "commit": "pre-329a997", "state": "Implemented",
                "note": "The properties hold today (verified by grep across the source) but nothing "
                        "fails if a future change adds one. Automating the scan is Proposed."},
+    "EV-049": {"what": "Tiered retention: log retention prunes dns_logs and app_daily_stats by "
+                       "the user's configured day count",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "enforceLogRetentionPolicy prunes dns_logs and app_daily_stats. The DAO method "
+                       "pruneDailyStatsOlderThan exists but has no caller anywhere in the app, so the "
+                       "daily_stats table currently grows without bound. No test asserts any prune."},
+    "EV-050": {"what": "Room schema at version 3 with explicit v1->v2 and v2->v3 migrations and "
+                       "exportSchema enabled, no destructive fallback",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Migrations are written by hand; no migration test exists, so a schema drift "
+                       "would surface as a crash on upgrade rather than in CI."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
@@ -399,7 +410,7 @@ def check(verbose: bool = True, include_substandard: bool = False) -> int:
                 # false completion claim.
                 partial_markers = ("already exists", "exists", "but the", "is missing", "not yet",
                                    "remains", "still calls", "has to be", "have to be", "needs to be",
-                                   "before this is", "before this can")
+                                   "before this is", "before this can", "none is exercised", "is not exercised", "no test exists", "untested")
                 joined = " ".join(str(x) for x in r[:9]).lower()
                 if not any(m in joined for m in partial_markers):
                     problems.append("%s is %s but cites evidence %r without stating what is missing"

@@ -293,7 +293,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R09-F01 | Documented data retention policy with enforcement | Proposed | — | High |
+| R09-F01 | daily_stats is actually pruned by the retention policy | Proposed | EV-049 | Critical |
+| R09-F02 | Retention is enforced by a test, not by documentation | Proposed | — | Critical |
+| R09-F03 | The retained tables are enumerated in one place | Proposed | — | High |
+| R09-F04 | Log retention is applied when the setting changes | Proposed | — | High |
+| R09-F05 | Shrinking retention cannot be undone by widening it later | Proposed | — | High |
+| R09-F06 | Deleting all data removes every store, not just the database | Proposed | — | Critical |
+| R09-F07 | A delete-all is confirmed and its scope is stated first | Proposed | — | High |
+| R09-F08 | Exports default to aggregates and never include rule history | Proposed | — | Critical |
+| R09-F09 | No stored record contains a URL path | Proposed | — | Critical |
+| R09-F10 | Stored hostnames are capped in length before insertion | Proposed | — | High |
+| R09-F11 | The log table has a hard row cap independent of the time window | Proposed | — | High |
+| R09-F12 | Retention defaults are documented and conservative | Proposed | — | Critical |
+| R09-F13 | The privacy policy's numbers come from the code, not from prose | Proposed | — | High |
+| R09-F14 | Schema changes ship with a migration and a test | Proposed | EV-050 | Critical |
+| R09-F15 | The destructive fallback stays disabled | Proposed | — | Critical |
+| R09-F16 | Stored counts are written as deltas, not recomputed totals | Proposed | — | Medium |
+| R09-F17 | Aggregate reads use indexed columns only | Proposed | — | High |
+| R09-F18 | The migration from v1 to v2 added the indices it claims | Proposed | — | High |
+| R09-F19 | The database file is excluded from cloud backup by default | Proposed | — | Critical |
+| R09-F20 | Preferences holding sensitive values are excluded from backup too | Proposed | — | High |
+| R09-F21 | The app reports how much space its data occupies | Proposed | — | High |
+| R09-F22 | Cached list files are pruned when a source is removed | Proposed | — | High |
+| R09-F23 | A rollback backup file is deleted once the new list is proven good | Proposed | — | Medium |
+| R09-F24 | The updates directory never holds more than one verified APK | Proposed | — | Medium |
+| R09-F25 | Staged files are cleaned at start if a previous run crashed | Proposed | — | High |
+| R09-F26 | The cache directory is bounded and evicted oldest-first | Proposed | — | High |
+| R09-F27 | A low-storage device is warned rather than allowed to fail writes | Proposed | — | High |
+| R09-F28 | A failed write does not leave a half-written row | Proposed | — | High |
+| R09-F29 | Receipts and evidence are retained only as long as their decay allows | Proposed | — | High |
+| R09-F30 | Per-app statistics respect the shortest retention of anything they feed | Proposed | — | High |
+| R09-F31 | The stored schema cannot be extended by a downloaded file | Proposed | — | Critical |
+| R09-F32 | An import cannot exceed documented size limits | Proposed | — | High |
+| R09-F33 | A restore replaces data atomically or not at all | Proposed | — | Critical |
+| R09-F34 | Backups never contain a signing key or secret | Proposed | — | Critical |
+| R09-F35 | Backup file names do not disclose content | Proposed | — | Low |
+| R09-F36 | List sources keep a provenance record with their entries | Proposed | — | High |
+| R09-F37 | Custom rules survive a list refresh | Proposed | — | Critical |
+| R09-F38 | Deleting the database is recoverable through a re-sync, not through backup | Proposed | — | High |
+| R09-F39 | Index growth is bounded by the same retention as the table | Proposed | — | Medium |
+| R09-F40 | A write failure is surfaced, not swallowed | Proposed | — | High |
+| R09-F41 | Storage size is not reported as an achievement | Proposed | — | Medium |
+| R09-F42 | Regenerable content is labelled as regenerable before deletion | Proposed | — | High |
+| R09-F43 | The database is opened once per process with a single builder | Proposed | — | High |
+| R09-F44 | Writes during a search do not contend with the read | Proposed | — | Medium |
+| R09-F45 | Log content is written only when the user enables logging | Proposed | — | Critical |
+| R09-F46 | Turning logging off deletes what was already logged | Proposed | — | High |
+| R09-F47 | The data screen is the single place storage claims can be checked | Proposed | — | High |
+| R09-F48 | Query history is never rewritten to save space | Proposed | — | High |
+| R09-F49 | The app cannot read another app's storage | Proposed | — | Critical |
+| R09-F50 | Exported files are written through the system picker, not to a fixed path | Proposed | — | Critical |
 
 ## Round 10 — Device Compatibility and Android Integration
 
@@ -341,4 +390,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 256.** Rounds with no qualifying records are omitted.
+**Rendered records: 305.** Rounds with no qualifying records are omitted.
