@@ -90,6 +90,15 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/ShareGateTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/RulesCiReplayTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/VpnStartFailureTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ClientFairnessGuardTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/LogWritePolicyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/TunnelPlanTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/RestoreDecisionTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/UpstreamCircuitBreakerTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/SnapshotHealingTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/LatencyHistogramTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/PowerBudgetPolicyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/RetentionPlannerTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/DnsFailureDiagnosticsTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/engine/dns/DnsProtocolHardeningTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/AiReelsFilterProfileTest.kt" \

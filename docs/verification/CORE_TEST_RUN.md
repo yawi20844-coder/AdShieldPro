@@ -187,3 +187,185 @@ permission normalization, and the corrected detector/suffix regressions. See
 
 Android and device evidence is recorded separately; a passing core suite does not satisfy the
 production release-safety gate on its own.
+
+## 2026-12-09 — Evolution program foundation (FX-01, FX-02)
+
+Run executed in the audit sandbox with JDK 21 (Temurin) and kotlinc **2.0.21**, no Android SDK,
+no network access at test time:
+
+```
+SUMMARY passed=460 failed=0 elapsedMs=2194
+```
+
+Changes covered: `core/dns/ClientFairnessGuard.kt` (12 tests) and
+`core/storage/LogWritePolicy.kt` (12 tests), both registered in
+`tools/build-standalone.sh` and `tools/standalone/TestSuiteRunner.kt`. The 24 new tests bring the
+suite from 436 to 460.
+
+Two failures were produced by the suite during development and were **test-expectation** errors, not
+product defects: a suppressed-row counter that correctly incremented twice, and a footnote assertion
+that checked the wrong disclosure branch. Both tests were corrected; no production logic was altered
+to make them pass.
+
+Neither module is called by the Android app yet. They are pure, tested logic only, and no user-visible
+capability is claimed for them. Wiring requires an Android build and a device run, which this
+environment cannot perform.
+
+## 2026-12-09 — Round 02 implementation (R02-F48, `TunnelPlan`)
+
+```
+SUMMARY passed=478 failed=0 elapsedMs=2234
+```
+
+`core/service/TunnelPlan.kt` (18 tests in `TunnelPlanTest`) moves VPN tunnel configuration out of
+`AdShieldVpnService` into a pure, validated plan: literal parsing without any name resolution,
+IPv6 required-and-validated only when enabled, DNS-only route enforcement (/32 and /128 only — a
+wider route is refused with a specific reason), own-package exclusion always present, exclusions
+de-duplicated and order-stable, MTU bounded to 1280–9000.
+
+One failure occurred during development and was a **test fixture** error: the dual-stack test used
+`fd00:ad5h::1`, which contains a non-hex character, so the validator correctly rejected it. The
+fixture was corrected to a valid literal (`fd00:ad51::1`); the invalid literal remains covered by its
+own dedicated test. No production logic was changed to satisfy the test.
+
+Still not wired: the service continues to build `VpnService.Builder` inline. No user-visible change
+is claimed.
+
+## 2026-12-09 — Round 03 implementation (R03-F36, `RestoreDecision`)
+
+```
+SUMMARY passed=489 failed=0 elapsedMs=2343
+```
+
+`core/service/RestoreDecision.kt` (11 tests) makes the boot-restore rule explicit and testable:
+protection is restored only when it was enabled, not stopped by the user, and the recorded mode is
+one this build recognises. Unknown state, a missing snapshot, an invalid or newer schema version, and
+an unrecognised mode all leave protection **off** with a specific reason, and the user is notified
+except when their own choice explains the outcome. Falling back to a different protection mode is
+explicitly refused, since that would silently change what is blocked.
+
+One compile error occurred during development (a test used the sealed `Outcome` without narrowing);
+the test was corrected. No production logic changed to satisfy a test.
+
+Not wired: `BootCompletedReceiver` still starts the service unconditionally. No user-visible change is
+claimed.
+
+## 2026-12-09 — Round 04 implementation (R04-F03, `UpstreamCircuitBreaker`)
+
+```
+SUMMARY passed=502 failed=0 elapsedMs=2303
+```
+
+`core/dns/UpstreamCircuitBreaker.kt` (13 tests) stops paying a full upstream timeout on every query
+after an upstream has failed twice, using the standard closed → open → half-open model with a single
+exclusive recovery probe. Two properties are enforced by tests rather than by convention: the breaker
+has no API that can select a protocol or a fallback resolver (so a plaintext fallback cannot be wired
+in through it), and a cancelled probe can be released so the breaker cannot stick half-open.
+
+Three failures occurred during development. Two were test-expectation errors (a success on an unseen
+upstream legitimately creates no tracking state; a bounded-map assertion ignored evidence retention).
+One was a real defect in the new code, found by its own test: the map bound only evicted healthy
+entries, so a caller inventing upstream ids could grow it without limit. The fix prefers evicting a
+healthy entry and falls back to the oldest entry when every tracked upstream is failing — a hard cap
+must win over evidence retention. Behaviour after the fix is covered by the bounded-map test.
+
+Not wired: the resolver still attempts its configured upstreams on every query. No user-visible
+change is claimed.
+
+## 2026-12-09 — Round 05 implementation (R05-F03, `SnapshotHealing`)
+
+```
+SUMMARY passed=518 failed=0 elapsedMs=2203
+```
+
+`core/rules/SnapshotHealing.kt` (16 tests) decides whether a freshly fetched rule snapshot may
+replace the active one. It refuses: unverified checksums, zero-rule snapshots, self-inconsistent
+declared counts, parse-failure rates above 10%, and any drop of more than 50% against an already
+healthy list. Fallback order is previous snapshot → bundled list → explicit "protection unavailable",
+and a fallback that reduces coverage is flagged as such rather than reported as success.
+
+One test failure during development exposed a real design inconsistency rather than a code bug: the
+policy warned only above 2% parse failures, so a snapshot that silently dropped 200 rules was accepted
+with no disclosure. Since every unparseable line is a rule the user believes is active, the policy was
+changed to disclose **any** parse failure while keeping the 10% refusal threshold. The constant that
+encoded the old behaviour was removed rather than left unused.
+
+Not wired: the sync pipeline still applies whatever parsed. No user-visible change is claimed.
+
+## 2026-12-09 — Round 07 implementation (R07-F01, `LatencyHistogram`)
+
+```
+SUMMARY passed=531 failed=0 elapsedMs=2307
+```
+
+`core/perf/LatencyHistogram.kt` (13 tests) gives the project its first measurement primitive: O(1),
+allocation-free recording into 40 logarithmic buckets, p50/p90/p95/p99/max/mean with a sample gate,
+separate warm-up exclusion, and a rotating window alongside lifetime totals. Reported percentiles are
+**bucket upper bounds** — an over-estimate by construction — because a measurement that flatters the
+app is worse than none, and the description string states that limitation instead of hiding it.
+
+Two test failures during development were both **misconceptions in the tests**, worth recording
+because they are the kind of error that produces fake performance claims:
+
+1. The test expected the 99th percentile of 100 samples to cover the single largest outlier. By
+   definition it covers the 99th smallest value; only `max` covers the outlier. The test was corrected.
+2. The test expected `max` to stay at 0 after recording a 1 µs sample. It was corrected to 1.
+
+No production logic was changed to satisfy a test.
+
+Not wired: no call site records a duration yet. No performance claim is made anywhere in this
+repository on the basis of this class — that requires a device run.
+
+## 2026-12-09 — Round 08 implementation (R08-F04, `PowerBudgetPolicy`)
+
+```
+SUMMARY passed=546 failed=0 elapsedMs=2130
+```
+
+`core/power/PowerBudgetPolicy.kt` (15 tests) decides RUN / RUN_REDUCED / DEFER /
+DEFER_UNTIL_CHARGING / SKIP for seven task classes from charging state, battery level, battery saver,
+thermal status, metering, screen state (and Doze, where relevant). Three properties are asserted, not
+assumed: DNS filtering always runs (including a hot, unplugged phone at 1%), every it schedules carries
+a bounded deferral window that forces a run when expired, and every decision explains itself with the
+condition that would change it.
+
+Two test failures during development, both **test-side**:
+
+1. A Doze state was combined with "must wait for charging" in a way that made the test assert the
+   wrong precedence — Doze legitimately wins over the charging preference.
+2. The test demanded a deferral window for *every* non-DNS task, including user-driven export and
+   browser work. Those are not scheduled work, so the test was corrected to assert windows only for
+   MAINTENANCE, LIST_SYNC, UPDATE_CHECK and ANALYSIS, and to pin the explicit values for the other
+   two.
+
+Not wired: workers still use coarse network constraints only, and nothing reads battery saver or
+thermal state yet. No battery claim is made on the basis of this policy.
+
+## 2026-12-09 — Round 09 implementation (R09-F02, `RetentionPlanner`)
+
+```
+SUMMARY passed=561 failed=0 elapsedMs=2470
+```
+
+`core/storage/RetentionPlanner.kt` (15 tests) plans deletions from per-class usage. The repository's
+only retention control is age-based, so two decisions are now separate: a row is deleted because it
+is **old** (the user's setting) or because storage must **shrink** (a cap). Shrinking has a fixed
+priority order (artefacts and staging before query history), and protected classes — blocked /
+security-relevant rows and open findings — are never deleted below their floor. When the cap cannot
+be met without crossing a floor, `capSatisfied` is false and `shortfallBytes` reports the gap; the
+planner never invents headroom by deleting the history that explains what protection did, and never
+claims a cap it did not meet.
+
+Two test failures during development:
+
+1. `perClassCapsAreAppliedBeforeTheTotalCap` expected an 80,000-byte deletion against a 100,000-byte
+   class of four 25,000-byte rows. Row granularity makes 80,000 impossible — three rows leave 25,000
+   bytes, still over the 20,000-byte cap — and the **production code was also wrong**: it rounded the
+   row count down, leaving the class above the cap it was told to satisfy. `rowsFor` now rounds up, and
+   the test asserts the honest outcome (the whole class goes).
+2. `aProtectedClassAboveItsFloorMayYieldAndSaysSo` set a 450,000-byte cap, which could be met by
+   deleting non-protected classes alone; the test's premise was wrong, so it was rebuilt around a
+   150,000-byte cap that genuinely forces the protected class to yield 50,000 bytes above its floor.
+
+Not wired: `enforceLogRetentionPolicy()` still deletes by age only. No claim is made that the app
+currently enforces a size cap.
