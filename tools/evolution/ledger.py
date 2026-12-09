@@ -180,6 +180,18 @@ EVIDENCE = {
                "note": "Documentation, not an enforced check: CI still downloads kotlinc by URL."},
     "EV-035": {"what": "Permission de-duplication on the normalised name in ApkRiskAssessor",
                "test": "ApkRiskAssessorTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-036": {"what": "Cache policy: bounded TTLs, no caching of SERVFAIL/REFUSED/FORMERR/truncated, "
+                       "negative ceiling, shorter answer never overwrites a longer one",
+               "test": "DnsCachePolicyTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-037": {"what": "In-flight admission: ceiling, join-not-duplicate, idempotent release, "
+                       "aged-out stuck queries, bounded key map",
+               "test": "QueryDispatcherTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-038": {"what": "VPN start failure mapped to actionable non-sensitive text by cause chain",
+               "test": "VpnStartFailureTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-039": {"what": "Failure diagnostics: categorised, never raw upstream messages, with advice",
+               "test": "DnsFailureDiagnosticsTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-040": {"what": "Atomic publication of a verified update file via ATOMIC_MOVE, fail-closed",
+               "test": "UpdateFileStoreTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
@@ -232,8 +244,7 @@ def _numbered():
 
 
 def _qualifying():
-    return [(rnd, i, r) for rnd, i, r in _numbered()
-            if len(r[1]) >= SUBSTANTIVE_PURPOSE_CHARS]
+    return [(rnd, i, r) for rnd, i, r in _numbered() if _qualifies(r)]
 
 
 def _slug(text: str) -> str:
@@ -241,9 +252,50 @@ def _slug(text: str) -> str:
     return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", norm)).strip("-")
 
 
-# A purpose shorter than this cannot state problem + mechanism + acceptance, which the program's
-# own quality gate requires. Records below it are counted as substandard, never as delivered.
-SUBSTANTIVE_PURPOSE_CHARS = 110
+# A record meets the program's quality bar only when each of the three fields that carry substance
+# does its own job:
+#   purpose     - the concrete problem, not a category ("Honesty.", "Education.", "Assert.")
+#   functionality - the mechanism: what the code does, not a restatement of the title
+#   testing     - the acceptance criterion: an executable assertion, not "test it"
+# Purpose length alone does not separate real records from filler (a long problem statement with an
+# empty mechanism is still a placeholder), so all three are required.
+BAR_PURPOSE_CHARS = 110
+BAR_FUNCTIONALITY_CHARS = 70
+BAR_TESTING_CHARS = 18
+
+
+PATH_RE = re.compile(
+    r"\b((?:app/src/[\w/.-]+|tools/[\w/.-]+|docs/[\w/.-]+|gradle/[\w/.-]+)\."
+    r"(?:kt|kts|py|yml|sh|md|toml))\b")
+
+# A record may legitimately name a file that does not exist yet, but only as the artefact the
+# feature would create. These markers in the same record make that intent explicit; without one,
+# a non-existent path is a false claim that the module already exists.
+CREATION_MARKERS = (
+    "create", "creates", "creating", "new ", "produce", "produces", "generates", "generate",
+    "generator", "writes", "write ", "emitted", "rendered", "add a", "adds a", "introduce",
+    "emit", "render", "would be created", "does not exist",
+)
+
+
+def _path_problems(fid, fields) -> list:
+    text = " ".join(str(f) for f in fields)
+    lowered = text.lower()
+    declares_creation = any(m in lowered for m in CREATION_MARKERS)
+    out = []
+    for ref in set(PATH_RE.findall(text)):
+        if os.path.exists(os.path.join(ROOT, ref)):
+            continue
+        if declares_creation:
+            continue
+        out.append("%s cites missing path %r without stating it would be created" % (fid, ref))
+    return out
+
+
+def _qualifies(r) -> bool:
+    return (len(r[1]) >= BAR_PURPOSE_CHARS
+            and len(r[2]) >= BAR_FUNCTIONALITY_CHARS
+            and len(r[8]) >= BAR_TESTING_CHARS)
 
 
 def check(verbose: bool = True, include_substandard: bool = False) -> int:
@@ -254,8 +306,7 @@ def check(verbose: bool = True, include_substandard: bool = False) -> int:
         # A record whose purpose cannot state problem + mechanism + acceptance is not a proposal,
         # it is a placeholder. It is excluded from the ledger and reported as rejected, never
         # rendered as delivered work.
-        selected = [(rnd, i, r) for rnd, i, r in all_recs
-                    if len(r[1]) >= SUBSTANTIVE_PURPOSE_CHARS]
+        selected = [(rnd, i, r) for rnd, i, r in all_recs if _qualifies(r)]
     rounds = sorted({rnd for rnd, _i, _r in all_recs})
     authored = {rnd: 0 for rnd in rounds}
     for rnd, _i, _r in all_recs:
@@ -315,7 +366,8 @@ def check(verbose: bool = True, include_substandard: bool = False) -> int:
             if ps in purposes:
                 problems.append("%s duplicates purpose of %s" % (fid, purposes[ps]))
             purposes[ps] = fid
-            if len(purpose) >= SUBSTANTIVE_PURPOSE_CHARS:
+            problems.extend(_path_problems(fid, r[:9]))
+            if _qualifies(r):
                 substantive += 1
 
     for w in warnings:
@@ -329,8 +381,8 @@ def check(verbose: bool = True, include_substandard: bool = False) -> int:
     print()
     print("rounds authored      : %d / 50" % len(rounds))
     print("records              : %d / 2500" % total)
-    print("substantive records  : %d  (purpose >= %d chars)"
-          % (substantive, SUBSTANTIVE_PURPOSE_CHARS))
+    print("substantive records  : %d  (purpose>=%d, functionality>=%d, testing>=%d)"
+          % (substantive, BAR_PURPOSE_CHARS, BAR_FUNCTIONALITY_CHARS, BAR_TESTING_CHARS))
     print("substandard records  : %d" % (total - substantive))
     print("status counts        : " + ", ".join("%s=%d" % kv for kv in sorted(status_counts.items())))
     print("registered evidence  : %d keys" % len(EVIDENCE))
@@ -342,7 +394,7 @@ def render() -> int:
     """Write docs/evolution/LEDGER.md from the records that pass the quality bar."""
     out = ["# Evolution ledger (generated)", "",
            "Generated by `python3 tools/evolution/ledger.py --render`. Do not edit by hand.", "",
-           "Only records that pass the substantive-purpose bar are listed. Placeholder records are",
+           "Only records that state a real problem, a mechanism and an acceptance criterion are listed.",
            "rejected and counted in the status assessment, not rendered here.", ""]
     listed = 0
     grouped = {}
