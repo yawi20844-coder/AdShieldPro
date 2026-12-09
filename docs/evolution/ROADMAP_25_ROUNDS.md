@@ -19,8 +19,8 @@ Rules for every round, without exception:
 | 2 | Device-aware additions (EV-024…EV-033) | ✅ done, CI green |
 | 3 | Wire Rounds 1-2 into the running app | ✅ done, CI green (10/10) |
 | 4 | DNS engine hardening | ✅ done, CI green (10/10) |
-| 5 | Privacy browser and content blocking | planned |
-| 6 | Filter list pipeline | planned |
+| 5 | Resolver probe, live diagnostics and list-pipeline policy | ✅ done, CI green (10/10) |
+| 6 | Privacy browser and content blocking | planned |
 | 7 | Storage and optimizer | planned |
 | 8 | Background work and battery | planned |
 | 9 | Alerts, quiet hours and focus | planned |
@@ -65,7 +65,20 @@ Rules for every round, without exception:
 4.9 Negative-cache eviction policy tied to observed NXDOMAIN rate
 4.10 Resolver change rollback when three consecutive probes fail
 
-## Round 5 — Privacy browser and content blocking
+## Round 5 — Resolver probe, live diagnostics and list-pipeline policy (done)
+
+Delivered: `ProbeQuery`, the cold-start probe in the VPN start path, probe-gated "protected" state,
+`DnsDiagnosticsSnapshot` surfaced in About, `ListParseReport`, `SwapDecision` (wired into the sync
+path), `AutoUpdateSchedule`, `SourceParseBudget`, `ListConflictReport`. See
+`docs/reports/ROUND_5_PROBE_DIAGNOSTICS_PIPELINE.md`.
+
+Carried over into Round 6 (not wired yet):
+5.11 Wire `AutoUpdateSchedule` into `FilterUpdateWorker` with live constraints
+5.12 Thread `SourceParseBudget` through `FilterRuleEngine.parseFilterListContent`
+5.13 Surface `ListConflictReport` on the Rules screen
+5.14 Re-run the probe on network change, not just at start-up
+
+## Round 5 (original list, now Round 6) — Privacy browser and content blocking
 5.1 Third-party cookie policy per site (allow once / always / never)
 5.2 Cosmetic filter engine scoped to supported syntax only
 5.3 Pop-up blocking with a visible blocked-counter badge
@@ -77,7 +90,7 @@ Rules for every round, without exception:
 5.9 Private tab that clears storage on close
 5.10 Browser audit log limited to counts, never URLs
 
-## Round 6 — Filter list pipeline
+## Round 6 — Privacy browser and content blocking (see Round 5 list above)
 6.1 Signed delta authoring tool and verification script
 6.2 Source validator wired to the add-source dialog
 6.3 Per-source parse report persisted for the scorecard
