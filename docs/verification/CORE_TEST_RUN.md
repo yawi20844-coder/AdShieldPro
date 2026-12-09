@@ -634,3 +634,23 @@ field is `constraintsFingerprint`. Fixed in the production file; no test was wea
 
 Not wired: `FilterUpdateWorker` and `SmartOptimizationWorker` still clamp and enqueue by hand, and
 `GitHubUpdate` still schedules its own 24-hour request. No behaviour of the app changed.
+
+## 2026-12-09 — Round 21 implementation (R21-F01, `DayWindowResolver`)
+
+```
+SUMMARY passed=805 failed=0 elapsedMs=2444
+```
+
+`core/time/DayWindowResolver.kt` (19 tests). `LocalDate` appears twice in the whole main source, both in
+the supply-chain export at UTC; the statistics path has no shared day rule, so chart boundaries,
+retention and export each compute dates for themselves and nothing accounts for a day that is not 24
+hours long. The resolver fixes one rule: a day is a local date in a caller-supplied zone, a window is
+half-open, its length is measured (23 or 25 around a European transition, with a warning naming the
+date), retention counts whole days inclusively, and ranges are capped.
+
+Real zone data is used in the tests (`Europe/Berlin` for both 2026 transitions, `Asia/Kolkata` for a
+half-hour offset), so the transition arithmetic is exercised against the platform's tzdb rather than a
+hand-made offset. No failures.
+
+Not wired: the charts, the retention job and the export still compute their own dates. The module has no
+call site.

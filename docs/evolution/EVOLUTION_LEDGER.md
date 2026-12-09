@@ -13,19 +13,19 @@ round document wins and this ledger is corrected in the same change.
 
 | Item | Value |
 |---|---|
-| Current round | **R20** |
-| Current feature | **R20-F50** (rounds 01–20 complete: 1,000/1,000 authored) |
-| Next feature to author | **R21-F01** |
-| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=786 failed=0** (2026-12-09) |
+| Current round | **R21** |
+| Current feature | **R21-F50** (rounds 01–21 complete: 1,050/1,050 authored) |
+| Next feature to author | **R22-F01** |
+| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=805 failed=0** (2026-12-09) |
 | Android build / lint / instrumentation in this sandbox | **not executable** (no Android SDK/device); CI is the gate |
 
 Counters are cumulative over the program, not per round.
 
 | Counter | Value | Notes |
 |---|---|---|
-| Features proposed | **1,000** | exactly 50 in each of R01–R20 |
-| Features implemented | **20** | `FX-01`…`FX-19` (see §3) — core logic only, not yet called by the app |
-| Features tested | **20** | 350 new unit tests, all green |
+| Features proposed | **1,050** | exactly 50 in each of R01–R21 |
+| Features implemented | **21** | `FX-01`…`FX-19` (see §3) — core logic only, not yet called by the app |
+| Features tested | **21** | 369 new unit tests, all green |
 | Features blocked | **0** | |
 | Features rejected | **0** | |
 | Rounds authored | 8 / 50 | |
@@ -82,6 +82,7 @@ re-describing the work.
 | **FX-18** (= `R18-F01`) | Update trust gate (signer, version, size, cooldown) | `core/update/UpdateTrustPolicy.kt` | `UpdateTrustPolicyTest` (22 tests, PASS) | Implemented + Tested | **not wired** — `GitHubUpdate` still decides for itself; no signer inspection exists |
 | **FX-19** (= `R19-F01`) | Privacy inventory of every store | `core/privacy/PrivacyInventory.kt` | `PrivacyInventoryTest` (19 tests, PASS) | Implemented + Tested | **not wired** — no privacy screen exists |
 | **FX-20** (= `R20-F01`) | Background scheduling policy | `core/work/WorkerSchedulePolicy.kt` | `WorkerSchedulePolicyTest` (23 tests, PASS) | Implemented + Tested | **not wired** — the two workers still clamp and enqueue by hand |
+| **FX-21** (= `R21-F01`) | Day windows across clock changes | `core/time/DayWindowResolver.kt` | `DayWindowResolverTest` (19 tests, PASS) | Implemented + Tested | **not wired** — charts, retention and export still compute dates themselves |
 
 ### 3.1 What FX-01 changes, concretely
 
@@ -136,6 +137,7 @@ this policy and remain exact.
 | 2026-12-09 | Core verification (+FX-18 / R18-F01) | same | `SUMMARY passed=744 failed=0` elapsed 2,336 ms |
 | 2026-12-09 | Core verification (+FX-19 / R19-F01) | same | `SUMMARY passed=763 failed=0` elapsed 2,224 ms |
 | 2026-12-09 | Core verification (+FX-20 / R20-F01) | same | `SUMMARY passed=786 failed=0` elapsed 2,369 ms |
+| 2026-12-09 | Core verification (+FX-21 / R21-F01) | same | `SUMMARY passed=805 failed=0` elapsed 2,444 ms |
 | — | `assembleDebug`, `lintDebug`, `testDebugUnitTest` | not executable here (no Android SDK) | **not run** — must be run in CI before any "wired" claim |
 | — | instrumented tests | none exist in the repo (`app/src/androidTest` absent) | **not run** |
 
@@ -170,7 +172,7 @@ assertion that expected the wrong branch); no production logic was changed to sa
 
 ## 6. Outstanding tasks (next actions, in order)
 
-1. Author `R21` … `R50` (50 complete rounds). Authored: **R01–R20**.
+1. Author `R22` … `R50` (50 complete rounds). Authored: **R01–R21**.
 2. Wire FX-03 into `AdShieldVpnService` (mechanical: plan → `Builder`), FX-04 into
    `BootCompletedReceiver`, FX-01 into the packet loop, and FX-02 into
    `AdShieldRepository.logDnsQuery`; then run the Android gates in CI.
@@ -226,6 +228,8 @@ assertion that expected the wrong branch); no production logic was changed to sa
 | 2026-12-09 | Core suite 744 → 763 passing | `SUMMARY passed=763 failed=0` |
 | 2026-12-09 | Round 20 authored (50 scheduling features); F01 implemented | `rounds/ROUND_20.md`, `WorkerSchedulePolicyTest` 23 tests green |
 | 2026-12-09 | Core suite 763 → 786 passing | `SUMMARY passed=786 failed=0` |
+| 2026-12-09 | Round 21 authored (50 day-boundary features); F01 implemented | `rounds/ROUND_21.md`, `DayWindowResolverTest` 19 tests green |
+| 2026-12-09 | Core suite 786 → 805 passing | `SUMMARY passed=805 failed=0` |
 
 ## 8. Authoring method note (from R19)
 
