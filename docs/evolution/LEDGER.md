@@ -348,7 +348,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R10-F01 | Supported API range test matrix | Proposed | — | High |
+| R10-F01 | The foreground service type is declared for Android 14 and above | Implemented | EV-051 | Critical |
+| R10-F02 | The special-use subtype justification matches the declared type | Implemented | EV-051 | High |
+| R10-F03 | The minimum SDK is 29 and nothing lowers it silently | Implemented | EV-052 | High |
+| R10-F04 | A version-gated call never runs below its gate | Proposed | — | Critical |
+| R10-F05 | Version gates are tested at their boundary, not only at the current level | Proposed | — | Critical |
+| R10-F06 | The notification permission is only requested where it exists | Proposed | — | Critical |
+| R10-F07 | Denying the notification permission does not deny protection | Implemented | EV-026 | Critical |
+| R10-F08 | Install-packages permission is checked before offering an update | Proposed | — | High |
+| R10-F09 | A downgraded runtime target does not change filtering behaviour | Proposed | — | High |
+| R10-F10 | The resolver never assumes IPv6 is available | Proposed | — | High |
+| R10-F11 | The app degrades to a working state when a feature is unsupported | Proposed | — | Critical |
+| R10-F12 | A missing capability is reported rather than silently ignored | Proposed | — | High |
+| R10-F13 | WorkManager diagnostics are not called from a background worker | Proposed | — | Medium |
+| R10-F14 | The Hilt worker factory is wired so injected workers can run | Proposed | — | High |
+| R10-F15 | The boot receiver is exported only for the actions it needs | Proposed | — | High |
+| R10-F16 | A boot restore does not run on an unsupported boot state | Proposed | — | High |
+| R10-F17 | Package visibility is limited to launcher apps as declared | Proposed | — | Critical |
+| R10-F18 | An app with no launcher icon is handled rather than crashing | Proposed | — | High |
+| R10-F19 | An OEM battery-killer behaviour is documented only if verified | Proposed | — | High |
+| R10-F20 | A device without a usable VPN service is detected before the user is asked to consent | Proposed | — | High |
+| R10-F21 | Always-on VPN conflicts are explained rather than blamed on the app | Implemented | EV-038 | High |
+| R10-F22 | The app does not require a Google Play Services dependency | Proposed | — | High |
+| R10-F23 | The app works without a system WebView update | Proposed | — | High |
+| R10-F24 | Storage Access Framework is used instead of file path permissions | Proposed | — | Critical |
+| R10-F25 | The Java and Kotlin targets stay at a level the supported range can run | Implemented | EV-052 | High |
+| R10-F26 | Desugaring is required for any newer language API used on minSdk 29 | Proposed | — | High |
+| R10-F27 | The database version and app version are never conflated | Proposed | — | High |
+| R10-F28 | A newer Android version cannot make a previously working feature silently vanish | Proposed | — | High |
+| R10-F29 | The manifest declares no permission the code does not use | Proposed | — | Critical |
+| R10-F30 | The app runs on the minimum supported version with the real manifest | Proposed | — | Critical |
+| R10-F31 | A version bump is a reviewed change with a stated reason | Proposed | — | High |
+| R10-F32 | Target SDK behaviour changes are reviewed per release | Proposed | — | High |
+| R10-F33 | An unsupported device configuration is rejected with a reason | Proposed | — | High |
+| R10-F34 | The app never assumes a specific OEM's file layout | Proposed | — | High |
+| R10-F35 | Permissions are requested in the order the platform requires | Proposed | — | High |
+| R10-F36 | A permission denial is remembered rather than re-asked on every launch | Proposed | — | High |
+| R10-F37 | A capability that varies by version is described in the UI as varying | Proposed | — | Medium |
+| R10-F38 | Compatibility work cannot change filtering semantics | Proposed | — | Critical |
+| R10-F39 | A crash on an unsupported version is reported with its level | Proposed | — | High |
+| R10-F40 | The supported version range is stated where users look for it | Proposed | — | Medium |
+| R10-F41 | Sdk level is read once and passed, not re-read across a call chain | Proposed | — | Medium |
+| R10-F42 | A new platform feature is adopted only with a fallback that is tested | Proposed | — | High |
+| R10-F43 | Localisation of version-dependent copy does not change the version | Proposed | — | Medium |
+| R10-F44 | A compatibility workaround carries a removal condition | Proposed | — | Medium |
+| R10-F45 | The compatibility matrix is generated rather than hand-maintained | Proposed | — | High |
+| R10-F46 | A device report is not a device identifier | Proposed | — | Critical |
+| R10-F47 | Compatibility testing uses the same test suite, not a separate one | Proposed | — | High |
+| R10-F48 | A background start is refused by the platform and handled as such | Implemented | EV-038 | High |
+| R10-F49 | Short-form and split-screen presentation does not break the layout | Proposed | — | Medium |
+| R10-F50 | Rotation does not lose the user's place or in-progress input | Proposed | — | Medium |
 
 ## Round 11 — Advanced Dashboard and System Monitoring
 
@@ -390,4 +439,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 305.** Rounds with no qualifying records are omitted.
+**Rendered records: 354.** Rounds with no qualifying records are omitted.

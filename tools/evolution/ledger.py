@@ -239,6 +239,15 @@ EVIDENCE = {
                "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
                "note": "Migrations are written by hand; no migration test exists, so a schema drift "
                        "would surface as a crash on upgrade rather than in CI."},
+    "EV-051": {"what": "Android 14 specialUse foreground service type with the "
+                       "PROPERTY_SPECIAL_USE_FGS_SUBTYPE justification, gated on UPSIDE_DOWN_CAKE",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Both the version gate and the manifest subtype are present; nothing asserts that "
+                       "the gate and the manifest declaration stay in agreement."},
+    "EV-052": {"what": "minSdk 29 / targetSdk 36 / compileSdk 36 with Java 17 source and JVM target",
+               "test": "build config (no unit test)", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Verified by reading app/build.gradle.kts; no CI check asserts the SDK range so "
+                       "a silent bump would not be caught."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
