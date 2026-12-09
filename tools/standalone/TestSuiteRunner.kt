@@ -76,6 +76,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.NotificationPolicyTest",
             "com.adshield.pro.core.AppScopePlanTest",
             "com.adshield.pro.core.CosmeticSelectorPolicyTest",
+            "com.adshield.pro.core.SetupPlanTest",
             "com.adshield.pro.core.DnsFailureDiagnosticsTest",
             "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
             "com.adshield.pro.AiReelsFilterProfileTest",

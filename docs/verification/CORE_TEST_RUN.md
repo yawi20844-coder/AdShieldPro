@@ -547,3 +547,24 @@ now uses a NUL byte for the injection case and asserts separately that a newline
 
 Not wired: `BrowserContentBlocker.buildCosmeticFilterScript` still calls `isSafeCosmeticSelector`
 inline, and `addCustomCosmeticSelector` still returns silently on rejection.
+
+## 2026-12-09 — Round 17 implementation (R17-F01, `SetupPlan`)
+
+```
+SUMMARY passed=722 failed=0 elapsedMs=2501
+```
+
+`core/setup/SetupPlan.kt` (18 tests) models first-run readiness as a plan with real gates. The app has
+no first-run flow at all — VPN consent is requested on a start tap, `POST_NOTIFICATIONS` is never
+requested, battery exemption belongs to no screen — so "ready" was an assumption. The plan makes three
+steps required (VPN consent, starting protection, verifying resolution) and everything else optional
+and non-blocking; a step whose prerequisite is missing is `BLOCKED` with that prerequisite named, not
+"pending"; the notification step is `NOT_APPLICABLE` below API 33; always-on is `NOT_APPLICABLE` where
+the platform does not support it; and completion is derived on every read, so revoking consent reopens
+setup instead of leaving a stored "done".
+
+No test failed in this round. One test was rewritten before running because its assertion was
+meaningless (it compared a substring of a message to a constant); it now asserts the actual statement.
+
+Not wired: no setup screen exists, and nothing in the app computes readiness. No claim is made that
+first-run behaves as this plan describes.
