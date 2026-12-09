@@ -13,19 +13,19 @@ round document wins and this ledger is corrected in the same change.
 
 | Item | Value |
 |---|---|
-| Current round | **R18** |
-| Current feature | **R18-F50** (rounds 01–18 complete: 900/900 authored) |
-| Next feature to author | **R19-F01** |
-| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=744 failed=0** (2026-12-09) |
+| Current round | **R19** |
+| Current feature | **R19-F50** (rounds 01–19 complete: 950/950 authored) |
+| Next feature to author | **R20-F01** |
+| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=763 failed=0** (2026-12-09) |
 | Android build / lint / instrumentation in this sandbox | **not executable** (no Android SDK/device); CI is the gate |
 
 Counters are cumulative over the program, not per round.
 
 | Counter | Value | Notes |
 |---|---|---|
-| Features proposed | **900** | exactly 50 in each of R01–R18 |
-| Features implemented | **18** | `FX-01`…`FX-18` (see §3) — core logic only, not yet called by the app |
-| Features tested | **18** | 308 new unit tests, all green |
+| Features proposed | **950** | exactly 50 in each of R01–R19 |
+| Features implemented | **19** | `FX-01`…`FX-19` (see §3) — core logic only, not yet called by the app |
+| Features tested | **19** | 327 new unit tests, all green |
 | Features blocked | **0** | |
 | Features rejected | **0** | |
 | Rounds authored | 8 / 50 | |
@@ -80,6 +80,7 @@ re-describing the work.
 | **FX-16** (= `R16-F01`) | Cosmetic selector safety policy (specificity, injection, budgets) | `core/browser/CosmeticSelectorPolicy.kt` | `CosmeticSelectorPolicyTest` (23 tests, PASS) | Implemented + Tested | **not wired** — `BrowserContentBlocker` still filters inline with `isSafeCosmeticSelector` |
 | **FX-17** (= `R17-F01`) | First-run setup plan with real gates | `core/setup/SetupPlan.kt` | `SetupPlanTest` (18 tests, PASS) | Implemented + Tested | **not wired** — there is no setup screen; readiness is not computed anywhere |
 | **FX-18** (= `R18-F01`) | Update trust gate (signer, version, size, cooldown) | `core/update/UpdateTrustPolicy.kt` | `UpdateTrustPolicyTest` (22 tests, PASS) | Implemented + Tested | **not wired** — `GitHubUpdate` still decides for itself; no signer inspection exists |
+| **FX-19** (= `R19-F01`) | Privacy inventory of every store | `core/privacy/PrivacyInventory.kt` | `PrivacyInventoryTest` (19 tests, PASS) | Implemented + Tested | **not wired** — no privacy screen exists |
 
 ### 3.1 What FX-01 changes, concretely
 
@@ -132,6 +133,7 @@ this policy and remain exact.
 | 2026-12-09 | Core verification (+FX-16 / R16-F01) | same | `SUMMARY passed=704 failed=0` elapsed 2,197 ms |
 | 2026-12-09 | Core verification (+FX-17 / R17-F01) | same | `SUMMARY passed=722 failed=0` elapsed 2,501 ms |
 | 2026-12-09 | Core verification (+FX-18 / R18-F01) | same | `SUMMARY passed=744 failed=0` elapsed 2,336 ms |
+| 2026-12-09 | Core verification (+FX-19 / R19-F01) | same | `SUMMARY passed=763 failed=0` elapsed 2,224 ms |
 | — | `assembleDebug`, `lintDebug`, `testDebugUnitTest` | not executable here (no Android SDK) | **not run** — must be run in CI before any "wired" claim |
 | — | instrumented tests | none exist in the repo (`app/src/androidTest` absent) | **not run** |
 
@@ -166,7 +168,7 @@ assertion that expected the wrong branch); no production logic was changed to sa
 
 ## 6. Outstanding tasks (next actions, in order)
 
-1. Author `R19` … `R50` (50 complete rounds). Authored: **R01–R18**.
+1. Author `R20` … `R50` (50 complete rounds). Authored: **R01–R19**.
 2. Wire FX-03 into `AdShieldVpnService` (mechanical: plan → `Builder`), FX-04 into
    `BootCompletedReceiver`, FX-01 into the packet loop, and FX-02 into
    `AdShieldRepository.logDnsQuery`; then run the Android gates in CI.
@@ -218,3 +220,15 @@ assertion that expected the wrong branch); no production logic was changed to sa
 | 2026-12-09 | Core suite 704 → 722 passing | `SUMMARY passed=722 failed=0` |
 | 2026-12-09 | Round 18 authored (50 update-trust features); F01 implemented | `rounds/ROUND_18.md`, `UpdateTrustPolicyTest` 22 tests green |
 | 2026-12-09 | Core suite 722 → 744 passing | `SUMMARY passed=744 failed=0` |
+| 2026-12-09 | Round 19 authored (50 privacy-inventory features); F01 implemented | `rounds/ROUND_19.md`, `PrivacyInventoryTest` 19 tests green |
+| 2026-12-09 | Core suite 744 → 763 passing | `SUMMARY passed=763 failed=0` |
+
+## 8. Authoring method note (from R19)
+
+From round 19 onwards the round documents are rendered from a compact per-feature specification: each of
+the 50 records has its own title, purpose, functionality, user benefit, technical implementation and
+testing requirement, while four mechanical fields (dependencies, resource impact, privacy note,
+feasibility) are filled from a template unless the feature needs an exception. This is recorded because
+the earlier rounds were written longhand, and a reader comparing them deserves to know why the prose is
+denser. The binding properties are unchanged and machine-checked every round: 50 `### Rxx-F` headers,
+50 occurrences of each of the 11 fields, unique ids, and one implemented-and-tested feature per round.

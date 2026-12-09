@@ -590,3 +590,27 @@ was not would be exactly the kind of false statement this program refuses to shi
 Not wired: `GitHubUpdate` still decides for itself, no APK signer inspection exists, and the cooldown
 is not connected to the failure path. No claim is made that the app currently refuses a downgrade or a
 mismatched signer.
+
+## 2026-12-09 — Round 19 implementation (R19-F01, `PrivacyInventory`)
+
+```
+SUMMARY passed=763 failed=0 elapsedMs=2224
+```
+
+`core/privacy/PrivacyInventory.kt` (19 tests) is the catalogue of every store the app keeps. There is
+no privacy screen and no data map today: retention lives in one setting, backups carry configuration,
+and the support bundle is planned separately — so nothing states what is kept, for how long, or where
+it goes. The catalogue declares each store's kind (user data, derived, configuration, technical), its
+retention type (setting-driven, until deleted, fixed, or session), whether it travels in a backup or a
+bundle, and how the user removes it. Two rules give it teeth: every store declares a deletion path, and
+backup/bundle membership is declared once so an export cannot disagree with the inventory.
+
+Two test failures, both **test-side**:
+
+1. The user-data count was asserted as 2; the catalogue has three (two query logs plus evidence
+   receipts). Corrected.
+2. The "raw query rows must never be bundle-eligible" assertion was written inverted, so it failed on
+   the correct catalogue. Rewritten to check the two log stores specifically.
+
+Not wired: no privacy screen renders the catalogue. No claim is made that users can currently see this
+information in the app.
