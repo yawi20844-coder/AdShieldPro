@@ -84,6 +84,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -250,7 +251,7 @@ fun HomeScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "v${BuildConfig.VERSION_NAME} • Multi-Layer Local DNS & Browser Firewall",
+                        text = "v${BuildConfig.VERSION_NAME} • Protection Command Center",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -544,6 +545,46 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+
+        // v2.3.2 quick actions: the command center keeps the four highest-value destinations
+        // one tap away instead of hiding them inside separate tabs.
+        Row(
+            modifier = Modifier.fillMaxWidth().v5Entrance(2),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            DashboardQuickAction(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.Refresh,
+                label = "Sync lists",
+                accent = CyberCyan,
+                enabled = !isUpdatingFilters,
+                onClick = onTriggerFilterSync
+            )
+            DashboardQuickAction(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.Security,
+                label = "Intelligence",
+                accent = PurpleAccent,
+                enabled = onOpenIntelligence != null,
+                onClick = { onOpenIntelligence?.invoke() }
+            )
+            DashboardQuickAction(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.Bolt,
+                label = "Optimize",
+                accent = WarningAmber,
+                enabled = !isRunningSmartBoost,
+                onClick = onRunOptimizeNow
+            )
+            DashboardQuickAction(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.SystemUpdateAlt,
+                label = "Updates",
+                accent = EmeraldPrimary,
+                enabled = !isCheckingForUpdates,
+                onClick = onCheckForUpdates
+            )
         }
 
         // Live DNS Request Counters (4-Card Grid — Real Queries Only)
@@ -1004,6 +1045,59 @@ fun HomeScreen(
 }
 
 @Composable
+private fun DashboardQuickAction(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (enabled) 0.96f else 0.55f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
+}
+
+@Composable
 private fun DashboardStatCard(
     modifier: Modifier = Modifier,
     title: String,
@@ -1012,11 +1106,24 @@ private fun DashboardStatCard(
     accentColor: Color
 ) {
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.border(
+            width = 1.dp,
+            color = accentColor.copy(alpha = 0.22f),
+            shape = RoundedCornerShape(18.dp)
+        ),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(accentColor.copy(alpha = 0.10f), Color.Transparent)
+                    )
+                )
+                .padding(14.dp)
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,

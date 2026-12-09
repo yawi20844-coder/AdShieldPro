@@ -3,6 +3,7 @@ package com.adshield.pro.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -10,23 +11,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adshield.pro.data.local.preferences.DarkThemePreference
 
-// Brand Colors — Deep Navy & Emerald Protection Palette
-val DeepNavyBackground = Color(0xFF07101E)
-val NavySurface = Color(0xFF0E1B30)
-val NavySurfaceVariant = Color(0xFF152642)
-val NavyBorder = Color(0xFF1E3558)
+// Brand Colors — Midnight Command Center palette for v2.3.2.
+// The cooler surfaces and brighter mint/cyan accents make status, navigation, and primary
+// actions easier to scan while preserving the app's original security identity.
+val DeepNavyBackground = Color(0xFF050A14)
+val NavySurface = Color(0xFF0C1526)
+val NavySurfaceVariant = Color(0xFF13213A)
+val NavyBorder = Color(0xFF243B61)
 
-val EmeraldPrimary = Color(0xFF10B981)
-val EmeraldGlow = Color(0xFF34D399)
-val EmeraldDark = Color(0xFF059669)
+val EmeraldPrimary = Color(0xFF2DD4BF)
+val EmeraldGlow = Color(0xFF5EEAD4)
+val EmeraldDark = Color(0xFF0F9488)
 
-val AlertRed = Color(0xFFEF4444)
-val WarningAmber = Color(0xFFF59E0B)
-val CyberCyan = Color(0xFF06B6D4)
-val PurpleAccent = Color(0xFF8B5CF6)
+val AlertRed = Color(0xFFFB7185)
+val WarningAmber = Color(0xFFFBBF24)
+val CyberCyan = Color(0xFF38BDF8)
+val PurpleAccent = Color(0xFFA78BFA)
 
 val TextPrimaryDark = Color(0xFFF8FAFC)
 val TextSecondaryDark = Color(0xFF94A3B8)
@@ -52,21 +56,27 @@ private val AdShieldDarkColorScheme = darkColorScheme(
 )
 
 private val AdShieldLightColorScheme = lightColorScheme(
-    primary = Color(0xFF059669),
+    primary = Color(0xFF0F9488),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD1FAE5),
-    onPrimaryContainer = Color(0xFF064E3B),
-    secondary = Color(0xFF0284C7),
+    primaryContainer = Color(0xFFCCFBF1),
+    onPrimaryContainer = Color(0xFF042F2E),
+    secondary = Color(0xFF0369A1),
     onSecondary = Color.White,
-    tertiary = Color(0xFF7C3AED),
-    background = Color(0xFFF1F5F9),
+    tertiary = Color(0xFF7E22CE),
+    background = Color(0xFFF4F7FB),
     onBackground = Color(0xFF0F172A),
     surface = Color.White,
     onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFE2E8F0),
+    surfaceVariant = Color(0xFFE5EDF7),
     onSurfaceVariant = Color(0xFF475569),
     error = Color(0xFFDC2626),
     outline = Color(0xFFCBD5E1)
+)
+
+private val AdShieldShapes = Shapes(
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
 )
 
 val AdShieldTypography = Typography(
@@ -128,6 +138,7 @@ fun AdShieldProTheme(
     MaterialTheme(
         colorScheme = if (useDark) AdShieldDarkColorScheme else AdShieldLightColorScheme,
         typography = AdShieldTypography,
+        shapes = AdShieldShapes,
         content = content
     )
 }
