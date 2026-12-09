@@ -69,6 +69,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.LatencyHistogramTest",
             "com.adshield.pro.core.PowerBudgetPolicyTest",
             "com.adshield.pro.core.RetentionPlannerTest",
+            "com.adshield.pro.core.SupportBundlePlannerTest",
             "com.adshield.pro.core.DnsFailureDiagnosticsTest",
             "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
             "com.adshield.pro.AiReelsFilterProfileTest",

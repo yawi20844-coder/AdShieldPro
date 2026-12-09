@@ -369,3 +369,28 @@ Two test failures during development:
 
 Not wired: `enforceLogRetentionPolicy()` still deletes by age only. No claim is made that the app
 currently enforces a size cap.
+
+## 2026-12-09 — Round 10 implementation (R10-F01, `SupportBundlePlanner`)
+
+```
+SUMMARY passed=577 failed=0 elapsedMs=2365
+```
+
+`core/diagnostics/SupportBundlePlanner.kt` (16 tests) plans a user-initiated support bundle instead
+of assembling one ad hoc. Sensitivity is a property of the section and a caller may only raise it, so
+a candidate that claims to be public while living in the query-log section is still treated as user
+data. User data is opt-in and is never emitted with `Redaction.NONE` — domains become salted
+fingerprints, other user data becomes aggregates — and no policy setting produces a raw domain.
+Evidence receipts need a second, separate opt-in because a receipt can re-identify a device even when
+the domain is hashed. Items that do not fit the budget are listed as excluded with their byte need;
+none is truncated, and a plan that lost an item or lacks a required section reports itself incomplete
+rather than claiming the bundle is whole.
+
+No test failed in this round. One design decision was made while writing the tests rather than after
+them: `Candidate.sensitivity` is the stricter of the declared value and the section default, so a
+mistake at a call site cannot downgrade protection — that property is asserted directly
+(`aCallerCannotDowngradeASectionsSensitivity`).
+
+Not wired: no bundle screen, export path or preview exists yet, and the raw-domain log line at
+`AdShieldVpnService.kt:479` is still present. R10 does not claim the app currently produces a safe
+support bundle.

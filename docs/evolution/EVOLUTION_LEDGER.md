@@ -13,19 +13,19 @@ round document wins and this ledger is corrected in the same change.
 
 | Item | Value |
 |---|---|
-| Current round | **R09** |
-| Current feature | **R09-F50** (rounds 01–09 complete: 450/450 authored) |
-| Next feature to author | **R10-F01** |
-| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=561 failed=0** (2026-12-09) |
+| Current round | **R10** |
+| Current feature | **R10-F50** (rounds 01–10 complete: 500/500 authored) |
+| Next feature to author | **R11-F01** |
+| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=577 failed=0** (2026-12-09) |
 | Android build / lint / instrumentation in this sandbox | **not executable** (no Android SDK/device); CI is the gate |
 
 Counters are cumulative over the program, not per round.
 
 | Counter | Value | Notes |
 |---|---|---|
-| Features proposed | **450** | exactly 50 in each of R01–R09 |
-| Features implemented | **9** | `FX-01`…`FX-09` (see §3) — core logic only, not yet called by the app |
-| Features tested | **9** | 125 new unit tests, all green |
+| Features proposed | **500** | exactly 50 in each of R01–R10 |
+| Features implemented | **10** | `FX-01`…`FX-10` (see §3) — core logic only, not yet called by the app |
+| Features tested | **10** | 141 new unit tests, all green |
 | Features blocked | **0** | |
 | Features rejected | **0** | |
 | Rounds authored | 8 / 50 | |
@@ -71,6 +71,7 @@ re-describing the work.
 | **FX-07** (= `R07-F01`) | Fixed-memory latency histogram | `core/perf/LatencyHistogram.kt` | `LatencyHistogramTest` (13 tests, PASS) | Implemented + Tested | **not wired** — no call site records a duration yet |
 | **FX-08** (= `R08-F04`) | Power budget policy for background tasks | `core/power/PowerBudgetPolicy.kt` | `PowerBudgetPolicyTest` (15 tests, PASS) | Implemented + Tested | **not wired** — workers still use coarse network constraints only |
 | **FX-09** (= `R09-F02`) | Retention planner (age + size, protected floors) | `core/storage/RetentionPlanner.kt` | `RetentionPlannerTest` (15 tests, PASS) | Implemented + Tested | **not wired** — `enforceLogRetentionPolicy()` still deletes by age only and has no size cap |
+| **FX-10** (= `R10-F01`) | Support-bundle planner (budget + redaction) | `core/diagnostics/SupportBundlePlanner.kt` | `SupportBundlePlannerTest` (16 tests, PASS) | Implemented + Tested | **not wired** — no bundle exists in the UI; the raw-domain log line at `AdShieldVpnService.kt:479` is still present (R10-F02) |
 
 ### 3.1 What FX-01 changes, concretely
 
@@ -114,6 +115,7 @@ this policy and remain exact.
 | 2026-12-09 | Core verification (+FX-07 / R07-F01) | same | `SUMMARY passed=531 failed=0` elapsed 2,307 ms |
 | 2026-12-09 | Core verification (+FX-08 / R08-F04) | same | `SUMMARY passed=546 failed=0` elapsed 2,130 ms |
 | 2026-12-09 | Core verification (+FX-09 / R09-F02) | same | `SUMMARY passed=561 failed=0` elapsed 2,470 ms |
+| 2026-12-09 | Core verification (+FX-10 / R10-F01) | same | `SUMMARY passed=577 failed=0` elapsed 2,365 ms |
 | — | `assembleDebug`, `lintDebug`, `testDebugUnitTest` | not executable here (no Android SDK) | **not run** — must be run in CI before any "wired" claim |
 | — | instrumented tests | none exist in the repo (`app/src/androidTest` absent) | **not run** |
 
@@ -148,7 +150,7 @@ assertion that expected the wrong branch); no production logic was changed to sa
 
 ## 6. Outstanding tasks (next actions, in order)
 
-1. Author `R10` … `R50` (50 complete rounds). Authored: **R01–R09**.
+1. Author `R11` … `R50` (50 complete rounds). Authored: **R01–R10**.
 2. Wire FX-03 into `AdShieldVpnService` (mechanical: plan → `Builder`), FX-04 into
    `BootCompletedReceiver`, FX-01 into the packet loop, and FX-02 into
    `AdShieldRepository.logDnsQuery`; then run the Android gates in CI.
@@ -182,3 +184,5 @@ assertion that expected the wrong branch); no production logic was changed to sa
 | 2026-12-09 | Core suite 531 → 546 passing | `SUMMARY passed=546 failed=0` |
 | 2026-12-09 | Round 09 authored (50 storage/history features); F02 implemented | `rounds/ROUND_09.md`, `RetentionPlannerTest` 15 tests green |
 | 2026-12-09 | Core suite 546 → 561 passing | `SUMMARY passed=561 failed=0` |
+| 2026-12-09 | Round 10 authored (50 observability/diagnostics features); F01 implemented | `rounds/ROUND_10.md`, `SupportBundlePlannerTest` 16 tests green |
+| 2026-12-09 | Core suite 561 → 577 passing | `SUMMARY passed=577 failed=0` |
