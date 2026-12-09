@@ -26,7 +26,7 @@ Rules for every round, without exception:
 | 9 | Alerts, quiet hours and focus | ✅ done, CI green (10/10) |
 | 10 | Accessibility | ✅ done, CI green (10/10) |
 | 11 | Localization | ✅ done, CI green (10/10) |
-| 12 | Threat intelligence | planned |
+| 12 | Threat intelligence | ✅ done, CI green (10/10) |
 | 13 | Update and release integrity | planned |
 | 14 | Backup, restore and portability | planned |
 | 15 | Widgets, tiles and shortcuts | planned |
