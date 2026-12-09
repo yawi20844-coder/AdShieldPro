@@ -499,6 +499,59 @@ rejected and counted in the status assessment, not rendered here.
 | R11-F49 | A protection gap is surfaced, not smoothed over | Proposed | — | High |
 | R11-F50 | The dashboard does not compare the user to anyone else | Proposed | — | Critical |
 
+## Round 12 — Intelligent UI and User Experience Improvements
+
+| ID | Feature | Status | Evidence | Priority |
+|---|---|---|---|---|
+| R12-F01 | Every setting change can be undone from the confirmation | Proposed | EV-060 | High |
+| R12-F02 | A mode is explained by its consequences, not its name | Proposed | — | High |
+| R12-F03 | A destructive action requires a confirmation that names the object | Proposed | — | High |
+| R12-F04 | Long operations report progress and can be cancelled | Proposed | — | High |
+| R12-F05 | An empty state says what would fill it and offers the action | Proposed | — | High |
+| R12-F06 | The primary action is reachable one-handed on a large screen | Proposed | — | High |
+| R12-F07 | State survives rotation and process death | Proposed | — | High |
+| R12-F08 | Back behaves consistently and never exits from a nested screen | Proposed | — | High |
+| R12-F09 | A destructive action offers an undo instead of a confirmation where the data allows | Proposed | EV-060 | High |
+| R12-F10 | Every list states how many items it holds and what the count counts | Proposed | EV-054 | Medium |
+| R12-F11 | A loading state does not look like an empty state | Proposed | — | High |
+| R12-F12 | A failed action keeps the user's input and offers retry | Proposed | — | High |
+| R12-F13 | Errors say what to do, not what went wrong in the code's terms | Proposed | — | High |
+| R12-F14 | The app never blocks its own interface on a network call | Proposed | — | Critical |
+| R12-F15 | A settings change shows its effect immediately rather than on the next visit | Proposed | — | High |
+| R12-F16 | The interface stays responsive while the tunnel is busy | Proposed | EV-037 | High |
+| R12-F17 | Every control has a disabled state that explains itself | Proposed | — | Medium |
+| R12-F18 | Destructive and primary actions are visually distinct | Proposed | — | Medium |
+| R12-F19 | The app's state is legible at a glance without reading | Proposed | — | High |
+| R12-F20 | Transient messages do not carry information the user needs later | Proposed | — | High |
+| R12-F21 | Lists survive item removal without jumping scroll | Proposed | — | Medium |
+| R12-F22 | A filter or search is clearable in one action | Proposed | — | Medium |
+| R12-F23 | The app explains a permission it no longer has rather than failing silently | Proposed | — | High |
+| R12-F24 | Every screen can be left without losing the task | Proposed | — | High |
+| R12-F25 | A dialog is dismissible by tapping outside only when nothing is lost | Proposed | — | Medium |
+| R12-F26 | Scroll position is restored after navigating away and back | Proposed | — | Medium |
+| R12-F27 | Long text is never truncated when it carries meaning | Proposed | — | High |
+| R12-F28 | The theme is applied consistently including in dialogs and system bars | Proposed | — | Medium |
+| R12-F29 | A setting that requires a restart says so before it is changed | Proposed | — | Medium |
+| R12-F30 | Every list has a stable order that the user can predict | Proposed | — | High |
+| R12-F31 | The user's place in a multi-step action is visible | Proposed | — | Medium |
+| R12-F32 | The app never shows a count it has not measured | Proposed | EV-054 | High |
+| R12-F33 | A tap target is at least as large as the platform's minimum | Proposed | EV-055 | High |
+| R12-F34 | A confirmation of a change states the change, not just that it happened | Proposed | — | Medium |
+| R12-F35 | A destructive action cannot be triggered by a double tap | Proposed | — | High |
+| R12-F36 | The app handles a rapid series of changes without losing one | Proposed | — | Medium |
+| R12-F37 | A first visit to a feature explains what it does in one sentence | Proposed | — | Medium |
+| R12-F38 | A long-running screen states what it is doing in words, not only a spinner | Proposed | — | Medium |
+| R12-F39 | The app's empty, error and success states share one component | Proposed | — | Medium |
+| R12-F40 | A user can tell which mode they are in from any screen | Proposed | — | High |
+| R12-F41 | The interface never claims more precision than it has | Proposed | EV-054 | High |
+| R12-F42 | A change to a protection setting previews what it will do before applying | Proposed | — | High |
+| R12-F43 | Navigation does not hide the most important state | Proposed | — | High |
+| R12-F44 | A stale screen declares itself stale rather than showing old data as current | Proposed | EV-054 | High |
+| R12-F46 | Frequent actions are reachable in one tap from where they are needed | Proposed | — | Medium |
+| R12-F47 | The app's copy uses the same word for the same thing everywhere | Proposed | EV-056 | High |
+| R12-F48 | Settings changes are grouped by what they affect rather than by when they were added | Proposed | — | Medium |
+| R12-F50 | Nothing on screen moves under the user's finger | Proposed | — | High |
+
 ## Round 13 — Accessibility and Inclusive Design
 
 | ID | Feature | Status | Evidence | Priority |
@@ -627,4 +680,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 542.** Rounds with no qualifying records are omitted.
+**Rendered records: 590.** Rounds with no qualifying records are omitted.

@@ -286,6 +286,12 @@ EVIDENCE = {
                "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
                "note": "Ordering is deliberate in code but never explained to the user, and the two "
                        "failures produce no guidance that distinguishes them."},
+    "EV-060": {"what": "No undo exists anywhere in the UI: zero SnackbarResult or undo affordances across "
+                       "7218 lines of Compose, so every settings and filter change is final",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "SettingsScreen alone is 965 lines of immediate-apply controls. The snackbar host "
+                       "exists in MainActivity but is used only for transient feedback, never for a "
+                       "reversal action."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
