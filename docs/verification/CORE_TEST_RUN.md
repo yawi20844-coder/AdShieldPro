@@ -568,3 +568,25 @@ meaningless (it compared a substring of a message to a constant); it now asserts
 
 Not wired: no setup screen exists, and nothing in the app computes readiness. No claim is made that
 first-run behaves as this plan describes.
+
+## 2026-12-09 — Round 18 implementation (R18-F01, `UpdateTrustPolicy`)
+
+```
+SUMMARY passed=744 failed=0 elapsedMs=2336
+```
+
+`core/update/UpdateTrustPolicy.kt` (22 tests) gates the install prompt. The updater's only existing
+check is a SHA-256 digest supplied by the same release metadata that names the download;
+`GitHubUpdate` refuses a non-positive version code and throws on a bad digest, and nothing else looks
+at the offer. The gate adds, in a fixed order: package identity, digest shape, signer continuity
+(from the APK — never from metadata, and unknown is reported as `SKIPPED`, never `PASS`), size bounds,
+strict version direction with a separate floor, and a failure cooldown. Every check is recorded with
+its outcome, and only the first failure is reported, so the refusal has exactly one reason.
+
+No test failed in this round. The one design decision worth naming: an uninspected APK produces a
+warning (`hasSkippedCheck`) rather than a clean pass, because claiming the signer was verified when it
+was not would be exactly the kind of false statement this program refuses to ship.
+
+Not wired: `GitHubUpdate` still decides for itself, no APK signer inspection exists, and the cooldown
+is not connected to the failure path. No claim is made that the app currently refuses a downgrade or a
+mismatched signer.
