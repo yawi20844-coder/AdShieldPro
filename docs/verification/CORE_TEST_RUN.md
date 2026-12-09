@@ -176,8 +176,9 @@ files and is asserted by `codeAuditor_securityInvariantsHoldInRepository`:
 
 ## v3.2.0 correctness hardening (2026-12-08)
 
-Commit `6f33f70` passed GitHub Actions core verification run
-[`48232616423`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48232616423) with exit 0.
+Commit `295c0c2` passed GitHub Actions core verification run
+[`48234138717`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48234138717) with exit 0:
+`SUMMARY passed=428 failed=0 elapsedMs=1401`.
 The suite covers generation-safe coalescing/admission, strict IP syntax, A/AAAA DoH bootstrap,
 SERVFAIL-only encrypted failure, graceful TCP idle expiry, restore preservation, normalized
 settings persistence, wildcard deduplication, atomic update staging, adaptive exceptions, APK

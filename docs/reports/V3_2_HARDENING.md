@@ -24,9 +24,12 @@ v2.3.2 command-center UI, and fixes defects found by the release audit.
 
 ## Verification
 
-- Standalone core gate: run `48232616423` at `6f33f70` passed (exit 0). The final run also records the
-  exact summary in its annotations.
-- Android unit tests, release lint, debug APK and release/R8 APK: run `48232616424` at `6f33f70`.
+- Standalone core gate: run [`48234138717`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48234138717)
+  at `295c0c2` passed (exit 0): `SUMMARY passed=428 failed=0 elapsedMs=1401`.
+- Android unit tests, release lint, debug APK and release/R8 APK: run
+  [`48232616424`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48232616424) at
+  `6f33f70` passed. Artifact `android-verification-27` (ID `16251241505`) contains the CI-key-signed
+  packages and reports; it is for testing only, not distribution.
 - Device checklist: `docs/verification/DEVICE_SMOKE_TEST.md` (expanded for v3.2.0).
 
 ## Release boundary
