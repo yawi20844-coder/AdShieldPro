@@ -22,6 +22,9 @@ import com.adshield.pro.core.util.CanonicalJson
  *    hardware attestation here, so this is never described as "non-repudiable".
  *  - Verification requires only SHA-256/HMAC, so a third party can check a receipt with a shell
  *    command, not a copy of this app.
+ *  - Verifying WITH a key requires every link to carry a tag for that key. A missing tag is a
+ *    failure, not a skip: otherwise deleting one field from each link would turn a keyed chain into
+ *    an unkeyed one that still verified, and the origin claim would be trivially forgeable.
  */
 object EvidenceReceipts {
 
@@ -110,8 +113,15 @@ object EvidenceReceipts {
             if (recomputed != receipt.linkHash) {
                 return Verification(false, index, receipt.sequence, "payload was modified at link $index")
             }
-            if (key != null && receipt.keyedTag != null) {
-                if (hmacTag(key, receipt.linkHash) != receipt.keyedTag) {
+            if (key != null) {
+                val tag = receipt.keyedTag
+                    ?: return Verification(
+                        false,
+                        index,
+                        receipt.sequence,
+                        "keyed tag missing at link $index: the chain cannot be attributed to this device key"
+                    )
+                if (hmacTag(key, receipt.linkHash) != tag) {
                     return Verification(false, index, receipt.sequence, "keyed tag mismatch at link $index")
                 }
             }

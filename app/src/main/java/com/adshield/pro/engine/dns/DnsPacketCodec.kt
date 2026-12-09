@@ -390,8 +390,15 @@ object DnsPacketCodec {
                 val ch = copy[idx].toInt().toChar()
                 if (ch in 'a'..'z' || ch in 'A'..'Z') {
                     val upper = random(letters++)
-                    if (upper) copy[idx] = ch.uppercaseChar().code.toByte()
-                    expected.append(if (upper) ch.uppercaseChar() else ch.lowercaseChar())
+                    // The packet byte and the expected pattern must be derived from the SAME
+                    // decision. Writing only the uppercase choice (the previous behaviour) left an
+                    // already-uppercase client letter untouched in the packet while the pattern
+                    // recorded it as lowercase, so a compliant upstream that echoed our bytes back
+                    // verbatim was rejected as a spoofing attempt: every such name resolved to
+                    // SERVFAIL whenever a client sent a mixed-case QNAME.
+                    val cased = if (upper) ch.uppercaseChar() else ch.lowercaseChar()
+                    copy[idx] = cased.code.toByte()
+                    expected.append(cased)
                 } else {
                     expected.append(ch)
                 }

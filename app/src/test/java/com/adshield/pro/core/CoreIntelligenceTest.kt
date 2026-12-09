@@ -1508,6 +1508,24 @@ class CoreIntelligenceTest {
         )
         assertTrue(tc.bypassCache)
         assertTrue("truncated payload is forwarded for a TCP retry", tc.forwardBytes.contentEquals(truncated))
+
+        // QCLASS must come from the client's question. The adapter used to validate every answer
+        // against class IN, so a perfectly valid CH-class answer (for example the classic
+        // "TXT CH version.bind" query) was rejected as a question mismatch and the app returned
+        // SERVFAIL for a name the upstream had answered correctly.
+        val chaosAnswer = com.adshield.pro.core.util.ByteFormat.fromHex(
+            "1234818000010001000000000776657273696f6e0462696e640000100003" +
+                "c00c001000030000000000050474657374"
+        )!!
+        val asIn = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
+            chaosAnswer, 0x1234, "version.bind", 16, servfail
+        )
+        assertFalse("a CH answer must not validate as an IN question", asIn.validated)
+        val asChaos = com.adshield.pro.core.dns.StrictAnswerValidation.apply(
+            chaosAnswer, 0x1234, "version.bind", 16, servfail, questionClass = 3
+        )
+        assertTrue("a CH answer must validate when the client asked in class CH", asChaos.validated)
+        assertTrue(asChaos.forwardBytes.contentEquals(chaosAnswer))
     }
 
     /**
@@ -1576,6 +1594,16 @@ class CoreIntelligenceTest {
         // Wrong key must fail the keyed tag.
         assertFalse("a different device key must not validate the tag",
             com.adshield.pro.core.evidence.EvidenceReceipts.verify(chain, "other-key".toByteArray()).valid)
+
+        // Deleting the tags is the cheapest way to break the origin claim, so it must fail when a
+        // key is supplied. The hash chain alone still verifies (tags are not in the link hash), and
+        // an earlier version skipped missing tags entirely — a keyed chain became an unkeyed one
+        // that still "verified".
+        val stripped = chain.map { it.copy(keyedTag = null) }
+        assertTrue("the stripped chain is still internally consistent",
+            com.adshield.pro.core.evidence.EvidenceReceipts.verify(stripped).valid)
+        assertFalse("stripping keyed tags must not pass keyed verification",
+            com.adshield.pro.core.evidence.EvidenceReceipts.verify(stripped, key).valid)
     }
 
     // ---------------------------------------------------------------- trust compiler

@@ -219,6 +219,82 @@ class DnsProtocolHardeningTest {
     }
 
     @Test
+    fun qnameCaseRandomisationIsSelfConsistentForMixedCaseClientNames() {
+        // Regression: only the uppercase choice used to be written into the packet, so an already
+        // uppercase letter sent by the client stayed uppercase while the expected pattern recorded
+        // it as lowercase. A compliant upstream that echoed our bytes back verbatim was then
+        // rejected as a spoofed answer and the client received SERVFAIL for every such name.
+        val names = listOf(
+            "ExAmPle.COM",
+            "WWW.Example.co.UK",
+            "example.com",
+            "ALLUPPER.TEST",
+            "mIxEd-CaSe.Label.example"
+        )
+        for (name in names) {
+            val wire = queryBytes(11, name)
+            for (uppercaseAll in listOf(false, true)) {
+                val result = DnsPacketCodec.randomiseQnameCase(wire) { uppercaseAll }
+                assertNotNull("0x20 randomisation must not refuse a walkable QNAME ($name)", result)
+                result!!
+                // The bytes we send upstream and the pattern we demand back must agree, whatever
+                // case the client used.
+                assertTrue(
+                    "sent packet must echo its own expected case pattern for '$name' (upper=$uppercaseAll)",
+                    DnsPacketCodec.answerEchoesQnameCase(result.randomisedQuery, result.expectedCasePattern)
+                )
+                // And the pattern must be case-insensitively equal to the queried name.
+                assertEquals(
+                    name.lowercase(),
+                    result.expectedCasePattern.lowercase()
+                )
+            }
+        }
+    }
+
+    @Test
+    fun tcpResponseNeverEmitsAZeroChecksum() {
+        // RFC 793: a computed checksum of zero is transmitted as all ones. A zero TCP checksum is
+        // invalid (not "absent", as with UDP), so a strict peer drops the segment.
+        val flags = IpPacketFraming.TCP_FLAG_ACK or IpPacketFraming.TCP_FLAG_PSH
+        val payload = byteArrayOf(0, 1, 0, 0, 0, 0, 0, 0)
+        var exercisedZeroCase = false
+        for (ack in 0L..4096L) {
+            val response = IpPacketFraming.buildTcpResponsePacket(
+                request = tcp(1L, ack, IpPacketFraming.TCP_FLAG_ACK),
+                seqNum = 7000L,
+                ackNum = ack + 1,
+                flags = flags,
+                tcpPayload = payload
+            )
+            val transport = response.copyOfRange(20, response.size)
+            val onWire = ((transport[16].toInt() and 0xFF) shl 8) or (transport[17].toInt() and 0xFF)
+            assertTrue("TCP checksum must never be 0x0000 (ack=$ack)", onWire != 0)
+
+            // Independently recompute: with a correct checksum in place, the ones-complement
+            // residual over pseudo-header + segment is zero.
+            assertEquals(
+                "TCP checksum over pseudo-header must validate (ack=$ack)",
+                0,
+                IpPacketFraming.computeTransportChecksum(4, dst, src, IpPacketFraming.PROTOCOL_TCP, transport)
+            )
+
+            // Confirm the loop actually reaches an input whose raw checksum is zero, so the
+            // 0x0000 exclusion above is genuinely exercised rather than assumed.
+            val withoutChecksum = transport.copyOf().also { it[16] = 0; it[17] = 0 }
+            val raw = IpPacketFraming.computeTransportChecksum(
+                4, dst, src, IpPacketFraming.PROTOCOL_TCP, withoutChecksum
+            )
+            if (raw == 0) {
+                assertEquals("a zero checksum must be sent as 0xFFFF", 0xFFFF, onWire)
+                exercisedZeroCase = true
+                break
+            }
+        }
+        assertTrue("test must exercise the zero-checksum case", exercisedZeroCase)
+    }
+
+    @Test
     fun ipFramingBuildsValidChecksumsAndRejectsFragments() {
         val request = IpPacketFraming.ParsedTransportPacket.UdpPacket(
             ipVersion = 4,
@@ -360,6 +436,21 @@ class DnsProtocolHardeningTest {
         writeU16(bytes, type)
         writeU16(bytes, DnsPacketCodec.CLASS_IN)
         return DnsPacketCodec.parseQuery(bytes.toByteArray())!!
+    }
+
+    /** Builds a wire query preserving the exact case of [name]. */
+    private fun queryBytes(id: Int, name: String): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        writeU16(bytes, id)
+        writeU16(bytes, 0x0100)
+        writeU16(bytes, 1)
+        writeU16(bytes, 0)
+        writeU16(bytes, 0)
+        writeU16(bytes, 0)
+        writeName(bytes, name)
+        writeU16(bytes, DnsPacketCodec.TYPE_A)
+        writeU16(bytes, DnsPacketCodec.CLASS_IN)
+        return bytes.toByteArray()
     }
 
     private fun response(

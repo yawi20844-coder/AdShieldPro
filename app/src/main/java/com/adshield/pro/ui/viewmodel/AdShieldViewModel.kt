@@ -797,8 +797,18 @@ class AdShieldViewModel @Inject constructor(
         if (_isUpdatingFilters.value) return
         viewModelScope.launch {
             _isUpdatingFilters.value = true
-            val res = repository.updateAllEnabledFilterLists()
-            _isUpdatingFilters.value = false
+            // The busy flag must be cleared on every exit path. An exception escaping the
+            // repository (I/O, database, cancellation of an inner scope) used to leave it `true`
+            // for the lifetime of the process, which disabled the sync button and hid the
+            // progress indicator with a message that never arrived.
+            val res = try {
+                repository.updateAllEnabledFilterLists()
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                Result.failure(t)
+            } finally {
+                _isUpdatingFilters.value = false
+            }
             res.fold(
                 onSuccess = { totalRules ->
                     upstreamDnsResolver.clearCache()

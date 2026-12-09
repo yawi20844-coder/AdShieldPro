@@ -90,7 +90,7 @@ class QnameCaseRestorationTest {
         val a = byteArrayOf(93, 184.toByte(), 216.toByte(), 34)
         val echoed = answer("EXAMPLE.COM", a = a)
         val out = StrictAnswerValidation.apply(
-            echoed, 0x1234, "example.com", 1, ByteArray(0), client.copyOfRange(12, 25)
+            echoed, 0x1234, "example.com", 1, ByteArray(0), clientQuestionNameBytes = client.copyOfRange(12, 25)
         )
         // ANCOUNT and the trailing A record are unchanged.
         assertEquals(1, out.forwardBytes[7].toInt())
@@ -106,7 +106,7 @@ class QnameCaseRestorationTest {
         val client = clientQuery("example.com")
         val echoed = answer("example.com")
         val out = StrictAnswerValidation.apply(
-            echoed, 0x1234, "example.com", 1, ByteArray(0), client.copyOfRange(12, 25)
+            echoed, 0x1234, "example.com", 1, ByteArray(0), clientQuestionNameBytes = client.copyOfRange(12, 25)
         )
         assertArrayEquals("no copy is needed when nothing differs", echoed, out.forwardBytes)
     }
@@ -116,7 +116,7 @@ class QnameCaseRestorationTest {
         // The resolver may call the adapter from a path that has no original bytes. Forwarding
         // untouched is wrong but harmless; corrupting the packet is not.
         val echoed = answer("EXAMPLE.COM")
-        val out = StrictAnswerValidation.apply(echoed, 0x1234, "example.com", 1, ByteArray(0), null)
+        val out = StrictAnswerValidation.apply(echoed, 0x1234, "example.com", 1, ByteArray(0), clientQuestionNameBytes = null)
         assertTrue(out.validated)
         assertArrayEquals(echoed, out.forwardBytes)
     }
@@ -128,7 +128,7 @@ class QnameCaseRestorationTest {
         val echoed = answer("EXAMPLE.COM")
         val wrongLength = ByteArray(5) { 0x41 }
         val out = StrictAnswerValidation.apply(
-            echoed, 0x1234, "example.com", 1, ByteArray(0), wrongLength
+            echoed, 0x1234, "example.com", 1, ByteArray(0), clientQuestionNameBytes = wrongLength
         )
         assertArrayEquals(echoed, out.forwardBytes)
     }
@@ -139,7 +139,7 @@ class QnameCaseRestorationTest {
         // Wrong transaction id: the answer is not ours.
         val spoofed = answer("EXAMPLE.COM", txId = 0xDEAD)
         val out = StrictAnswerValidation.apply(
-            spoofed, 0x1234, "example.com", 1, servfail, ByteArray(13) { 0x41 }
+            spoofed, 0x1234, "example.com", 1, servfail, clientQuestionNameBytes = ByteArray(13) { 0x41 }
         )
         assertFalse(out.validated)
         assertArrayEquals(

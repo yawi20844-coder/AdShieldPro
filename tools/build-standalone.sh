@@ -62,6 +62,7 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/RestorePlannerTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/SettingsMemoTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/AppBlockTallyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DailyChartBucketsTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/FilterRuleEngineTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/ExtendedRcodeTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/DomainUtilsTest.kt" \

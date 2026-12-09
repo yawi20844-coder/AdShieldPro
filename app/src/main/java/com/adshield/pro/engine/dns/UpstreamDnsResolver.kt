@@ -619,6 +619,7 @@ class UpstreamDnsResolver @Inject constructor(
                 expectedTxId = query.transactionId,
                 questionName = query.questionDomain.trimEnd('.').lowercase(java.util.Locale.ROOT),
                 questionType = query.qType,
+                questionClass = query.qClass,
                 servFailBytes = DnsPacketCodec.buildServFailResponse(query),
                 // The CLIENT's own QNAME bytes, not the 0x20-randomised copy we sent upstream.
                 // Forwarding the randomised echo gives the client a question it never asked,

@@ -3,6 +3,7 @@ package com.adshield.pro.data.repository
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import com.adshield.pro.core.stats.DailyChartBuckets
 import com.adshield.pro.data.local.db.AdShieldDao
 import com.adshield.pro.data.local.db.AppDailyStatEntity
 import com.adshield.pro.data.local.db.CustomRuleEntity
@@ -57,9 +58,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.net.URI
 import java.security.MessageDigest
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -218,16 +217,17 @@ class AdShieldRepository @Inject constructor(
     }
 
     fun observeDailyChartBuckets(daysCount: Int): Flow<List<TimeBucketStat>> {
-        val todayEpochDay = System.currentTimeMillis() / MILLIS_PER_DAY
-        val minDay = todayEpochDay - (daysCount - 1)
+        val todayEpochDay = DailyChartBuckets.epochDayOf(System.currentTimeMillis())
+        val minDay = DailyChartBuckets.firstEpochDay(todayEpochDay, daysCount)
         return dao.observeDailyStatsSince(minDay).map { entities ->
             val byDay = entities.associateBy { it.dateEpochDay }
-            val sdf = SimpleDateFormat(if (daysCount <= 7) "EEE" else "MM/dd", Locale.US)
             (minDay..todayEpochDay).map { day ->
                 val stat = byDay[day]
-                val epochMs = day * MILLIS_PER_DAY
+                val epochMs = DailyChartBuckets.startEpochMs(day)
                 TimeBucketStat(
-                    label = sdf.format(Date(epochMs)),
+                    // Buckets are UTC days, so the label must be rendered in UTC too: formatting
+                    // the instant in the device zone shifted every label by a day west of UTC.
+                    label = DailyChartBuckets.label(day, daysCount),
                     startEpochMs = epochMs,
                     totalQueries = stat?.totalQueries ?: 0L,
                     blockedQueries = stat?.blockedQueries ?: 0L,

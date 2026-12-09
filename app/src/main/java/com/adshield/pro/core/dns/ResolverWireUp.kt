@@ -36,6 +36,12 @@ interface AnswerValidationAdapter {
         questionType: Int,
         servFailBytes: ByteArray,
         /**
+         * QCLASS of the client's question. The question echo check is only meaningful when it
+         * compares the class the client actually asked for; a hardcoded IN (1) fails every CH/HS
+         * query (for example `TXT CH version.bind`) with a SERVFAIL that the upstream never sent.
+         */
+        questionClass: Int = 1,
+        /**
          * The question name bytes from the CLIENT's original query, exactly as the client wrote
          * them. The resolver sends upstream a case-randomised copy (RFC draft "0x20") and the
          * upstream echoes that case, so a forwarded answer would carry a QNAME the client never
@@ -63,13 +69,15 @@ object StrictAnswerValidation : AnswerValidationAdapter {
         questionName: String,
         questionType: Int,
         servFailBytes: ByteArray,
+        questionClass: Int,
         clientQuestionNameBytes: ByteArray?
     ): AnswerValidationAdapter.AdapterOutcome {
         val result = DnsResponseValidator.validate(
             response = answer,
             expectedTxId = expectedTxId,
             questionName = questionName,
-            questionType = questionType
+            questionType = questionType,
+            questionClass = questionClass
         )
         val forward = restoreClientQuestionCase(answer, result, clientQuestionNameBytes)
         return when (result.verdict) {

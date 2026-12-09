@@ -274,7 +274,10 @@ object IpPacketFraming {
             protocol = PROTOCOL_TCP,
             transportSegment = tcpSegment
         )
-        writeU16(tcpSegment, 16, tcpChecksum)
+        // RFC 793: when the computed checksum is zero it is transmitted as all ones. Unlike UDP,
+        // a zero TCP checksum is not "no checksum" — it is an invalid value, and a strict stack
+        // silently drops the segment after our client has already been acknowledged.
+        writeU16(tcpSegment, 16, if (tcpChecksum == 0) 0xFFFF else tcpChecksum)
 
         return wrapInIpHeader(
             ipVersion = request.ipVersion,
