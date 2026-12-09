@@ -173,3 +173,16 @@ files and is asserted by `codeAuditor_securityInvariantsHoldInRepository`:
 - Real-world detection rates.
 - Performance on device.
 - That the Android app builds — that requires Gradle + Android SDK and is recorded separately.
+
+## v3.2.0 correctness hardening (2026-12-08)
+
+Commit `6f33f70` passed GitHub Actions core verification run
+[`48232616423`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48232616423) with exit 0.
+The suite covers generation-safe coalescing/admission, strict IP syntax, A/AAAA DoH bootstrap,
+SERVFAIL-only encrypted failure, graceful TCP idle expiry, restore preservation, normalized
+settings persistence, wildcard deduplication, atomic update staging, adaptive exceptions, APK
+permission normalization, and the corrected detector/suffix regressions. See
+`docs/reports/V3_2_HARDENING.md` for the defect-to-test map.
+
+Android and device evidence is recorded separately; a passing core suite does not satisfy the
+production release-safety gate on its own.

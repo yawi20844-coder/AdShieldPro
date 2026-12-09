@@ -17,7 +17,7 @@ on:
       - "app/src/main/java/com/adshield/pro/engine/**"
       - "app/src/main/java/com/adshield/pro/service/**"
       - "app/src/main/AndroidManifest.xml"
-      - "app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt"
+      - "app/src/main/java/com/adshield/pro/update/**"
       - "app/src/main/assets/*.txt"
       - "app/src/test/java/com/adshield/pro/core/**"
       - "app/src/test/java/com/adshield/pro/engine/dns/**"
@@ -38,7 +38,7 @@ on:
       - "app/src/main/java/com/adshield/pro/engine/**"
       - "app/src/main/java/com/adshield/pro/service/**"
       - "app/src/main/AndroidManifest.xml"
-      - "app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt"
+      - "app/src/main/java/com/adshield/pro/update/**"
       - "app/src/main/assets/*.txt"
       - "app/src/test/java/com/adshield/pro/core/**"
       - "app/src/test/java/com/adshield/pro/engine/dns/**"
@@ -74,6 +74,9 @@ jobs:
 
       - name: Assert suite result
         run: |
+          grep 'SUMMARY ' /tmp/core-suite.log | while IFS= read -r line; do
+            echo "::notice::$line"
+          done
           if ! grep -q "failed=0" /tmp/core-suite.log; then
             echo "Core suite reported failures"
             grep -E 'FAIL|failed=' /tmp/core-suite.log | tail -80 | while IFS= read -r line; do

@@ -1,4 +1,4 @@
-# AdShield Pro v2.3.2 — Google Play Console Release Checklist
+# AdShield Pro v3.2.0 — Google Play Console Release Checklist
 
 Use this checklist before submitting the signed `AdShield-Pro-<tag>.aab` (`com.adshield.pro`) to Google Play Production or Closed Testing tracks. Create that artifact through the `production-release` workflow described in `docs/RELEASE_RUNBOOK.md`; do not upload the temporary CI-key build from `android-verification`.
 

@@ -96,3 +96,11 @@ The project is **not yet release-ready** until all of the following are complete
 4. Final performance measurements on stated hardware.
 
 The release-safety gate in `docs/audit/ACCEPTANCE_GATES.md` therefore remains **not satisfied**.
+
+## v3.2.0 follow-up
+
+The v2.3.2 candidate above is historical. The v3.2.0 audit removed the encrypted-DNS plaintext
+system fallback, made coalescing generation-safe, added strict IP and A/AAAA bootstrap validation,
+and corrected restore, TCP idle expiry, wildcard accounting, updater staging and UI error handling.
+The complete map and current CI references are in `docs/reports/V3_2_HARDENING.md`. Publication
+remains blocked until the expanded device checklist and operator-signed artifact gates pass.

@@ -1,4 +1,4 @@
-# Device smoke test — AdShield Pro v2.3.2
+# Device smoke test — AdShield Pro v3.2.0
 
 Run this checklist against the debug APK from a successful `android-verification` workflow before
 creating a production-signed release. Record device model, Android version, build fingerprint,
@@ -26,6 +26,8 @@ APK run/commit, date, tester, and result for each row.
 | Revoke VPN from system settings | Status reports permission revoked; no stale Connected state | |
 | Rapid Stop → Start | Replacement tunnel remains active; persisted active flag stays true | |
 | Change IPv6 setting while connected | Tunnel reloads and status remains correct | |
+| Change resolver/exclusions while paused | Tunnel reloads; status stays Paused; passthrough uses the new resolver | |
+| Leave an idle DNS TCP connection | Peer receives FIN; no silent flow disappearance | |
 | Add/remove app exclusion while connected | Tunnel reloads; excluded app bypasses VPN | |
 | Switch Wi-Fi ↔ mobile data | Network label updates; DNS continues working | |
 | Reboot with auto-start enabled | VPN restores if Android policy permits | |
@@ -46,6 +48,9 @@ APK run/commit, date, tester, and result for each row.
 | Restore malformed backup | Restore fails before replacing existing rules/settings | |
 | DoH, DoT, and UDP/TCP resolvers | Each configured protocol resolves successfully | |
 | Invalid custom resolver | Rejected with feedback; previous resolver remains active | |
+| Custom DoH with IPv6 literal URL | Connects without a system hostname lookup | |
+| Custom DoH with AAAA-only hostname | Bootstrap succeeds over AAAA; no plaintext DNS fallback | |
+| Block all encrypted upstreams | Query returns SERVFAIL; system plaintext DNS is never queried | |
 
 ## Browser, updater, privacy
 
@@ -55,6 +60,8 @@ APK run/commit, date, tester, and result for each row.
 | Disable cosmetic filtering | Injected CSS is removed and observer disconnects without reload | |
 | Add invalid cosmetic selector | Rejected with feedback | |
 | Check for updates | No false update prompt; failures show honest feedback | |
+| Export custom rules | Exported text appears; read/export failure is shown without closing the dialog | |
+| Import malformed rules | Import error is shown and the dialog remains open for correction | |
 | Verify package visibility | Launcher apps appear; no `QUERY_ALL_PACKAGES` permission | |
 | Disable detailed DNS logging | New detailed logs stop; aggregate counters continue | |
 
