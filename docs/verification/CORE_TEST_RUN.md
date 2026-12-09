@@ -472,3 +472,33 @@ Two failures during development, both **test-side**, one of which exposed a desi
 
 Not wired: `settingsFlow` still uses the old per-field fallbacks, and nothing renders adjustments or
 conflicts yet. No claim is made that the app currently discloses a repaired setting.
+
+## 2026-12-09 — Round 14 implementation (R14-F01, `NotificationPolicy`)
+
+```
+SUMMARY passed=660 failed=0 elapsedMs=2361
+```
+
+`core/notify/NotificationPolicy.kt` (21 tests) decides whether an event reaches the user. The app
+currently creates three channels at three call sites and posts unconditionally; this policy adds the
+missing rules: a muted channel is final and is never substituted with another channel, an explicit
+dismissal is respected for its own window, identical events are de-duplicated for 30 minutes, each
+channel has an hourly budget, and a quiet window defers instead of dropping. Only two events are
+critical (protection degraded, VPN permission revoked); those bypass the quiet window and the rate
+limit, but not the user's mute and not de-duplication. The channel is a function of the event, so a
+call site cannot route an alert into a quiet channel, and the fingerprint is the event name — there is
+no string parameter that could carry a domain.
+
+Three failures during development, all resolved by deciding what the semantics should be:
+
+1. A dismissal test hit the de-duplication branch first. Dismissal is now checked before
+   de-duplication, because the user's explicit action is the more specific explanation when both
+   apply.
+2. A critical-dismissal test expected `SHOW` and got `SUPPRESS_DUPLICATE`: an identical critical
+   notice 60 seconds old *is* de-duplicated, deliberately. The test now disables the dedup window so
+   it exercises the dismissal rule it was written for.
+3. The critical-set test asserted three events; the enum defines two, and that is the correct answer —
+   a handover retry exhaustion is a warning, not a critical alert.
+
+Not wired: the three existing call sites, `POST_NOTIFICATIONS` handling and channel creation are
+unchanged. No claim is made that the app currently honours quiet hours or de-duplication.

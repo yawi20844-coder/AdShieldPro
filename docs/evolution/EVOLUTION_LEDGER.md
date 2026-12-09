@@ -13,19 +13,19 @@ round document wins and this ledger is corrected in the same change.
 
 | Item | Value |
 |---|---|
-| Current round | **R13** |
-| Current feature | **R13-F50** (rounds 01–13 complete: 650/650 authored) |
-| Next feature to author | **R14-F01** |
-| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=639 failed=0** (2026-12-09) |
+| Current round | **R14** |
+| Current feature | **R14-F50** (rounds 01–14 complete: 700/700 authored) |
+| Next feature to author | **R15-F01** |
+| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=660 failed=0** (2026-12-09) |
 | Android build / lint / instrumentation in this sandbox | **not executable** (no Android SDK/device); CI is the gate |
 
 Counters are cumulative over the program, not per round.
 
 | Counter | Value | Notes |
 |---|---|---|
-| Features proposed | **650** | exactly 50 in each of R01–R13 |
-| Features implemented | **13** | `FX-01`…`FX-13` (see §3) — core logic only, not yet called by the app |
-| Features tested | **13** | 203 new unit tests, all green |
+| Features proposed | **700** | exactly 50 in each of R01–R14 |
+| Features implemented | **14** | `FX-01`…`FX-14` (see §3) — core logic only, not yet called by the app |
+| Features tested | **14** | 224 new unit tests, all green |
 | Features blocked | **0** | |
 | Features rejected | **0** | |
 | Rounds authored | 8 / 50 | |
@@ -75,6 +75,7 @@ re-describing the work.
 | **FX-11** (= `R11-F01`) | Rule hygiene audit with provable removal verdicts | `core/rules/RuleHygiene.kt` | `RuleHygieneTest` (22 tests, PASS) | Implemented + Tested | **not wired** — `analyzeCustomRuleConflicts()` still returns `RuleConflictReport`; no screen calls the audit |
 | **FX-12** (= `R12-F01`) | Network-handover decision for in-flight DNS work | `core/net/HandoverPolicy.kt` | `HandoverPolicyTest` (20 tests, PASS) | Implemented + Tested | **not wired** — the service still re-applies `setUnderlyingNetworks` with no policy; portal/validated capabilities are not read |
 | **FX-13** (= `R13-F01`) | Settings resolver (effective config, repairs, conflicts) | `core/settings/SettingsResolver.kt` | `SettingsResolverTest` (20 tests, PASS) | Implemented + Tested | **not wired** — `settingsFlow` still resolves with `runCatching { … }.getOrDefault(…)` |
+| **FX-14** (= `R14-F01`) | Notification decision policy (channels, dedup, quiet hours) | `core/notify/NotificationPolicy.kt` | `NotificationPolicyTest` (21 tests, PASS) | Implemented + Tested | **not wired** — three call sites still post unconditionally; no `POST_NOTIFICATIONS` flow exists |
 
 ### 3.1 What FX-01 changes, concretely
 
@@ -122,6 +123,7 @@ this policy and remain exact.
 | 2026-12-09 | Core verification (+FX-11 / R11-F01) | same | `SUMMARY passed=599 failed=0` elapsed 2,309 ms |
 | 2026-12-09 | Core verification (+FX-12 / R12-F01) | same | `SUMMARY passed=619 failed=0` elapsed 2,229 ms |
 | 2026-12-09 | Core verification (+FX-13 / R13-F01) | same | `SUMMARY passed=639 failed=0` elapsed 2,345 ms |
+| 2026-12-09 | Core verification (+FX-14 / R14-F01) | same | `SUMMARY passed=660 failed=0` elapsed 2,361 ms |
 | — | `assembleDebug`, `lintDebug`, `testDebugUnitTest` | not executable here (no Android SDK) | **not run** — must be run in CI before any "wired" claim |
 | — | instrumented tests | none exist in the repo (`app/src/androidTest` absent) | **not run** |
 
@@ -156,7 +158,7 @@ assertion that expected the wrong branch); no production logic was changed to sa
 
 ## 6. Outstanding tasks (next actions, in order)
 
-1. Author `R14` … `R50` (50 complete rounds). Authored: **R01–R13**.
+1. Author `R15` … `R50` (50 complete rounds). Authored: **R01–R14**.
 2. Wire FX-03 into `AdShieldVpnService` (mechanical: plan → `Builder`), FX-04 into
    `BootCompletedReceiver`, FX-01 into the packet loop, and FX-02 into
    `AdShieldRepository.logDnsQuery`; then run the Android gates in CI.
@@ -198,3 +200,5 @@ assertion that expected the wrong branch); no production logic was changed to sa
 | 2026-12-09 | Core suite 599 → 619 passing | `SUMMARY passed=619 failed=0` |
 | 2026-12-09 | Round 13 authored (50 settings-integrity features); F01 implemented | `rounds/ROUND_13.md`, `SettingsResolverTest` 20 tests green |
 | 2026-12-09 | Core suite 619 → 639 passing | `SUMMARY passed=639 failed=0` |
+| 2026-12-09 | Round 14 authored (50 notification features); F01 implemented | `rounds/ROUND_14.md`, `NotificationPolicyTest` 21 tests green |
+| 2026-12-09 | Core suite 639 → 660 passing | `SUMMARY passed=660 failed=0` |

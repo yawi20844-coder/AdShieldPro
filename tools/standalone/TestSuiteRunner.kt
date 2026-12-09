@@ -73,6 +73,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.RuleHygieneTest",
             "com.adshield.pro.core.HandoverPolicyTest",
             "com.adshield.pro.core.SettingsResolverTest",
+            "com.adshield.pro.core.NotificationPolicyTest",
             "com.adshield.pro.core.DnsFailureDiagnosticsTest",
             "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
             "com.adshield.pro.AiReelsFilterProfileTest",
