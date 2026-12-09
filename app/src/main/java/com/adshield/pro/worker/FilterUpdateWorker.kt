@@ -6,7 +6,10 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
+import android.os.BatteryManager
+import android.os.PowerManager
 import androidx.work.PeriodicWorkRequestBuilder
+import com.adshield.pro.core.lists.AutoUpdateSchedule
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.adshield.pro.data.repository.AdShieldRepository
@@ -49,13 +52,28 @@ class FilterUpdateWorker @AssistedInject constructor(
                 return
             }
 
+            // R6-09: the requested interval is a wish, not a schedule. Battery saver, a low
+            // battery or mobile data widen it, and charging becomes a real constraint rather
+            // than an ignored hint.
+            val battery = context.getSystemService(BatteryManager::class.java)
+            val powerManager = context.getSystemService(PowerManager::class.java)
+            val plan = AutoUpdateSchedule.plan(
+                requestedHours = intervalHours,
+                constraints = AutoUpdateSchedule.Constraints(
+                    batteryPercent = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100,
+                    charging = battery?.isCharging ?: false,
+                    powerSaveMode = powerManager?.isPowerSaveMode ?: false
+                )
+            )
+
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .setRequiresBatteryNotLow(true)
+                .setRequiresCharging(plan.requiresCharging)
                 .build()
 
             val request = PeriodicWorkRequestBuilder<FilterUpdateWorker>(
-                intervalHours.coerceIn(6, 168).toLong(),
+                plan.intervalHours.toLong(),
                 TimeUnit.HOURS
             )
                 .setConstraints(constraints)

@@ -1,6 +1,7 @@
 package com.adshield.pro.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
@@ -62,6 +63,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.adshield.pro.data.local.preferences.AppSettingsState
+import com.adshield.pro.core.browser.BrowserSessionLedger
+import com.adshield.pro.core.browser.DownloadGuard
+import com.adshield.pro.core.browser.HomographDetector
+import com.adshield.pro.core.browser.PopupPolicy
+import com.adshield.pro.core.browser.UrlSchemePolicy
 import com.adshield.pro.engine.browser.BrowserContentBlocker
 import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
@@ -86,6 +92,9 @@ fun BrowserScreen(
     var blockedPopups by remember { mutableLongStateOf(browserContentBlocker.getBlockedPopupCount()) }
     var strippedTrackers by remember { mutableLongStateOf(browserContentBlocker.getStrippedTrackerParamCount()) }
     var showBrowserShieldSheet by remember { mutableStateOf(false) }
+    // R6-06/R6-07: the address guard and the per-site ledger live for the session.
+    var addressNotice by remember { mutableStateOf("") }
+    val sessionLedger = remember { BrowserSessionLedger() }
 
     val currentHost = remember(currentPageUrl) {
         runCatching { Uri.parse(currentPageUrl).host?.lowercase()?.removePrefix("www.") }.getOrNull() ?: ""
@@ -157,6 +166,29 @@ fun BrowserScreen(
                             contentDescription = "Browser Shield Controls",
                             tint = EmeraldPrimary
                         )
+                    }
+                }
+
+                if (addressNotice.isNotBlank()) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = WarningAmber.copy(alpha = 0.18f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = addressNotice,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { addressNotice = "" }) { Text("Dismiss") }
+                        }
                     }
                 }
 
@@ -246,9 +278,17 @@ fun BrowserScreen(
                             request: WebResourceRequest?
                         ): Boolean {
                             val target = request?.url?.toString() ?: return false
-                            val sanitized = browserContentBlocker.sanitizeTrackingParameters(target)
+                            // R6-06: refuse javascript:/data:/intent: and upgrade http before
+                            // WebView ever sees the address.
+                            val guarded = UrlSchemePolicy.decide(target)
+                            if (!guarded.allowed) {
+                                addressNotice = guarded.reason
+                                return true
+                            }
+                            val sanitized = browserContentBlocker.sanitizeTrackingParameters(guarded.url)
                             strippedTrackers = browserContentBlocker.getStrippedTrackerParamCount()
-                            if (sanitized != target) {
+                            if (sanitized != target || guarded.upgraded) {
+                                if (guarded.upgraded) addressNotice = guarded.reason
                                 view?.loadUrl(sanitized, mapOf("DNT" to "1", "Sec-GPC" to "1"))
                                 return true
                             }
@@ -269,6 +309,7 @@ fun BrowserScreen(
                                 allowlistedSites = latestSettings.value.browserSiteExceptions
                             )
                             blockedSubresources = browserContentBlocker.getBlockedSubresourceCount()
+                            if (decision.shouldBlock) sessionLedger.recordBlocked(pageHost ?: "")
                             return if (decision.shouldBlock) {
                                 browserContentBlocker.createEmptyBlockedResponse()
                             } else {
@@ -281,6 +322,11 @@ fun BrowserScreen(
                             if (url != null) {
                                 currentPageUrl = url
                                 urlInput = url
+                                val verdict = HomographDetector.inspect(
+                                    UrlSchemePolicy.hostOf(url),
+                                    BrowserTrustedHosts
+                                )
+                                if (verdict.isConcerning) addressNotice = verdict.reason
                             }
                         }
 
@@ -306,6 +352,24 @@ fun BrowserScreen(
                         }
                     }
 
+                    // R6-08: nothing that installs software leaves the private browser.
+                    webView.setDownloadListener { downloadUrl, _, _, mimeType, _ ->
+                        val fileName = downloadUrl.substringAfterLast('/').substringBefore('?')
+                        val decision = DownloadGuard.decide(fileName, mimeType ?: "", downloadUrl)
+                        if (!decision.allowed) {
+                            sessionLedger.recordBlocked(latestHost.value)
+                            addressNotice = decision.reason
+                        } else {
+                            if (decision.reason.isNotBlank()) addressNotice = decision.reason
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    }
+
                     webView.webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             pageLoadProgress = newProgress
@@ -317,9 +381,20 @@ fun BrowserScreen(
                             isUserGesture: Boolean,
                             resultMsg: Message?
                         ): Boolean {
-                            if (latestSettings.value.browserPopupBlockingEnabled && !isUserGesture) {
+                            // R6-07: a gesture or a same-site dialog always passes; everything
+                            // else is a popup the user did not ask for.
+                            val decision = PopupPolicy.decide(
+                                isUserGesture = isUserGesture,
+                                isDialog = isDialog,
+                                sourceHost = latestHost.value,
+                                popupBlockingEnabled = latestSettings.value.browserPopupBlockingEnabled,
+                                allowlistedSites = latestSettings.value.browserSiteExceptions
+                            )
+                            if (decision.blocked) {
                                 browserContentBlocker.recordPopupBlocked()
+                                sessionLedger.recordPopup(latestHost.value)
                                 blockedPopups = browserContentBlocker.getBlockedPopupCount()
+                                addressNotice = decision.reason
                                 return false
                             }
                             return super.onCreateWindow(view, isDialog, isUserGesture, resultMsg)
@@ -554,3 +629,13 @@ private fun normalizeNavigationInput(raw: String): String {
         "https://duckduckgo.com/?q=${Uri.encode(trimmed)}"
     }
 }
+
+/**
+ * Names a person would recognise, used only to tell a lookalike from an unfamiliar site.
+ * A match here is never a trust signal - it is a reason to explain the difference.
+ */
+private val BrowserTrustedHosts = setOf(
+    "apple.com", "google.com", "microsoft.com", "amazon.com", "paypal.com",
+    "facebook.com", "instagram.com", "whatsapp.com", "netflix.com", "github.com",
+    "gcash.com", "bpi.com.ph", "bdo.com.ph", "metrobank.com.ph", "unionbankph.com", "landbank.com"
+)

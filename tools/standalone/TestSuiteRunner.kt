@@ -90,6 +90,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.DnsDiagnosticsSnapshotTest",
             "com.adshield.pro.core.ProbeQueryTest",
             "com.adshield.pro.core.ListPipelineTest",
+            "com.adshield.pro.core.BrowserPrivacyPolicyTest",
             "com.adshield.pro.core.RulesCiReplayTest",
             "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
             "com.adshield.pro.AiReelsFilterProfileTest",
