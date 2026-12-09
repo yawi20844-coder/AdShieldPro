@@ -1,6 +1,6 @@
 # Round 3 — Integration of Rounds 1-2 into the running app
 
-**Commit:** `1c087eca` · **Verified:** core-verification 48287712691 (success), android-build 48287712527 (success)
+**Commit:** `601162ee` · **Verified:** core-verification (635 passing, 0 failing), android-build, android-verification
 
 Rounds 1-2 added twenty tested cores that no screen called. Round 3 is the wiring round: ten
 additions, each one reachable by a user, each one backed by a presenter that already has JUnit
@@ -44,10 +44,26 @@ coverage. The composables contain no decisions - they paint a result computed in
 `ProtectionBannerModelTest`, `FilterSourceHealthPresenterTest`, `DigestPresenterTest`,
 `SettingsSearchCatalogTest` - all registered in the standalone suite and run by Gradle.
 
-- Standalone suite: **success** (`core-verification` 48287712691).
-- Android toolchain: `:app:testDebugUnitTest`, `:app:assembleDebug`, `:app:assembleRelease`, and
-  lint all passed on `android-build` 48287712527, which is also the compile check for the Compose
-  changes.
+### Final verified state on `601162ee`
+
+| Gate | What it runs | Result |
+|---|---|---|
+| `core-verification` | standalone suite, Kotlin 2.0.21 | **passed=635 failed=0** |
+| `android-build` | `testDebugUnitTest`, `assembleDebug`, `assembleRelease` | **success** |
+| `android-verification` | `testDebugUnitTest`, **`lintRelease`**, `assembleDebug`, `assembleRelease` | **success** |
+
+Two real failures were caught and fixed during this round rather than hidden:
+
+1. `DigestPresenter` declared `LinkedHashMap<Long, longArrayOf>()`, a type-name typo that broke
+   compilation of the core suite. Fixed to `LongArray` and re-verified.
+2. `lintRelease` (which only `android-verification` runs - `android-build` does not) failed on
+   `TileService#startActivityAndCollapse(Intent)` with `StartActivityAndCollapseDeprecated`.
+   The Intent overload is the only one available below API 34, so the branch is guarded by a
+   version check and carries a documented `@SuppressLint`; deleting the branch would break the
+   tile on Android 10-13, which is this app's whole supported range.
+
+Because of (2), the per-round gate for every later round is: **all three workflows green**, not
+just the two that build.
 
 ## What is still not proven
 
