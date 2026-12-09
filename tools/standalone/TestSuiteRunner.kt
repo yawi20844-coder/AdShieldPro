@@ -92,6 +92,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.ListPipelineTest",
             "com.adshield.pro.core.BrowserPrivacyPolicyTest",
             "com.adshield.pro.core.OptimizerPoliciesTest",
+            "com.adshield.pro.core.BackgroundWorkPolicyTest",
             "com.adshield.pro.core.RulesCiReplayTest",
             "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
             "com.adshield.pro.AiReelsFilterProfileTest",

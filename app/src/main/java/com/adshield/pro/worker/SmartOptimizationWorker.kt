@@ -21,6 +21,11 @@ import com.adshield.pro.MainActivity
 import com.adshield.pro.R
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.domain.model.JunkCleanMode
+import com.adshield.pro.core.eval.BackgroundWorkLog
+import com.adshield.pro.core.eval.IdleMaintenancePlan
+import com.adshield.pro.core.eval.WorkDiagnostics
+import com.adshield.pro.core.eval.WorkSchedulingAdvice
+import com.adshield.pro.core.eval.WorkWindowPolicy
 import com.adshield.pro.engine.optimizer.RuleBasedOptimizationPredictor
 import com.adshield.pro.engine.optimizer.SystemOptimizerEngine
 import dagger.assisted.Assisted
@@ -46,19 +51,28 @@ class SmartOptimizationWorker @AssistedInject constructor(
             return Result.success()
         }
 
-        // 2. Pause nonessential maintenance during low-battery or overheating conditions
-        val battery = optimizerEngine.readBatteryThermalSnapshot()
-        if ((battery.isLowBattery && !battery.isCharging) || battery.isOverheating) {
+        // 2. R8-10: one window rule for battery, heat, battery saver and connectivity.
+        val reading = applicationContext.readWorkWindow()
+        val window = WorkWindowPolicy.decide(reading, workIsHeavy = true)
+        if (!window.mayRun) {
+            BackgroundWorkLog.diagnostics.record("maintenance", WorkDiagnostics.Outcome.DEFERRED, window.reason)
             optimizerEngine.runAutoBatteryOptimize()
             return Result.success()
         }
 
-        // 3. Automatically clean only safe, AdShield-owned temporary files
-        val scanReport = optimizerEngine.scanJunkFiles(
-            mode = JunkCleanMode.DEEP_SCAN,
-            excludedPaths = settings.excludedJunkPaths
-        )
-        if (scanReport.safeAutoCleanBytes > 0L) {
+        // 3. R8-11: only the steps that fit the run's time budget are attempted.
+        val plan = IdleMaintenancePlan.plan()
+
+        // 4. Automatically clean only safe, AdShield-owned temporary files
+        val scanReport = if (IdleMaintenancePlan.Step.SAFE_JUNK_CLEAN in plan.stepsToRun) {
+            optimizerEngine.scanJunkFiles(
+                mode = JunkCleanMode.DEEP_SCAN,
+                excludedPaths = settings.excludedJunkPaths
+            )
+        } else {
+            null
+        }
+        if (scanReport != null && scanReport.safeAutoCleanBytes > 0L) {
             optimizerEngine.executeJunkClean(
                 candidates = scanReport.candidates,
                 mode = JunkCleanMode.SCHEDULED_CLEAN,
@@ -66,16 +80,22 @@ class SmartOptimizationWorker @AssistedInject constructor(
             )
         }
 
-        // 4. Trim expired DNS cache entries & expired SQLite logs safely
-        optimizerEngine.optimizeRam()
+        // 5. Trim expired DNS cache entries & expired SQLite logs safely
+        if (IdleMaintenancePlan.Step.RAM_TRIM in plan.stepsToRun ||
+            IdleMaintenancePlan.Step.RETENTION_SWEEP in plan.stepsToRun
+        ) {
+            optimizerEngine.optimizeRam()
+        }
+        BackgroundWorkLog.diagnostics.record("maintenance", WorkDiagnostics.Outcome.SUCCESS, plan.explanation)
 
         // 5. Notify user only if storage is low or large user-confirmable junk is detected
         val storage = optimizerEngine.readStorageMetrics()
-        if (storage.isLowStorage || scanReport.confirmationRequiredBytes >= 25L * 1024L * 1024L) {
+        val confirmableBytes = scanReport?.confirmationRequiredBytes ?: 0L
+        if (storage.isLowStorage || confirmableBytes >= 25L * 1024L * 1024L) {
             postMaintenanceRecommendationNotification(
                 isLowStorage = storage.isLowStorage,
                 availableStorageBytes = storage.availableBytes,
-                confirmableJunkBytes = scanReport.confirmationRequiredBytes
+                confirmableJunkBytes = confirmableBytes
             )
         }
 
@@ -125,6 +145,8 @@ class SmartOptimizationWorker @AssistedInject constructor(
             .setSmallIcon(R.drawable.ic_shield_logo)
             .setContentTitle("AdShield Smart Optimizer")
             .setContentText(message)
+            // R8-12: what background work actually did, in one line.
+            .setSubText(BackgroundWorkLog.diagnostics.summary())
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
@@ -149,8 +171,16 @@ class SmartOptimizationWorker @AssistedInject constructor(
                 return
             }
 
+            // Same mapping as filter sync, so maintenance and sync ask for the same conditions.
+            val reading = context.readWorkWindow()
+            val scheduling = WorkSchedulingAdvice.constraintsFor(
+                kind = WorkSchedulingAdvice.WorkKind.MAINTENANCE,
+                reading = reading,
+                decision = WorkWindowPolicy.decide(reading, workIsHeavy = true)
+            )
             val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(true)
+                .setRequiresBatteryNotLow(scheduling.requiresBatteryNotLow)
+                .setRequiresCharging(scheduling.requiresCharging)
                 .build()
 
             val request = PeriodicWorkRequestBuilder<SmartOptimizationWorker>(

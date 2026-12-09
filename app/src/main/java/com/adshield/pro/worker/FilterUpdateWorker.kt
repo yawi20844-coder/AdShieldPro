@@ -9,6 +9,11 @@ import androidx.work.NetworkType
 import android.os.BatteryManager
 import android.os.PowerManager
 import androidx.work.PeriodicWorkRequestBuilder
+import com.adshield.pro.core.eval.BackgroundWorkLog
+import com.adshield.pro.core.eval.WorkDiagnostics
+import com.adshield.pro.core.eval.WorkRetryPolicy
+import com.adshield.pro.core.eval.WorkSchedulingAdvice
+import com.adshield.pro.core.eval.WorkWindowPolicy
 import com.adshield.pro.core.lists.AutoUpdateSchedule
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -29,13 +34,35 @@ class FilterUpdateWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        // R8-07: one window rule decides whether this run may touch the network at all.
+        val reading = applicationContext.readWorkWindow()
+        val window = WorkWindowPolicy.decide(reading, workIsHeavy = true)
+        if (!window.mayRun) {
+            BackgroundWorkLog.diagnostics.record("filter-sync", WorkDiagnostics.Outcome.DEFERRED, window.reason)
+            return Result.retry()
+        }
+
         repository.enforceLogRetentionPolicy()
         val updateResult = repository.updateAllEnabledFilterLists()
-        return if (updateResult.isSuccess) {
-            Result.success()
-        } else {
-            Result.retry()
+        if (updateResult.isSuccess) {
+            BackgroundWorkLog.diagnostics.record(
+                "filter-sync",
+                WorkDiagnostics.Outcome.SUCCESS,
+                "${updateResult.getOrDefault(0)} source(s) updated"
+            )
+            return Result.success()
         }
+
+        // R8-08: a deleted list or a 404 must not be retried forever.
+        val message = updateResult.exceptionOrNull()?.message ?: "Unknown error"
+        val httpCode = Regex("HTTP (\\d{3})").find(message)?.groupValues?.get(1)?.toIntOrNull()
+        val retry = WorkRetryPolicy.decide(message, runAttemptCount, httpCode)
+        BackgroundWorkLog.diagnostics.record(
+            "filter-sync",
+            if (retry.action == WorkRetryPolicy.Action.RETRY) WorkDiagnostics.Outcome.RETRIED else WorkDiagnostics.Outcome.ABANDONED,
+            retry.reason
+        )
+        return if (retry.action == WorkRetryPolicy.Action.RETRY) Result.retry() else Result.failure()
     }
 
     companion object {
@@ -66,10 +93,21 @@ class FilterUpdateWorker @AssistedInject constructor(
                 )
             )
 
+            // R8-09: the same mapping the workers consult, so the request and the runtime agree.
+            val scheduling = WorkSchedulingAdvice.constraintsFor(
+                kind = WorkSchedulingAdvice.WorkKind.FILTER_SYNC,
+                reading = context.readWorkWindow(),
+                decision = WorkWindowPolicy.decide(
+                    context.readWorkWindow(),
+                    workIsHeavy = true
+                )
+            )
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .setRequiresBatteryNotLow(true)
-                .setRequiresCharging(plan.requiresCharging)
+                .setRequiredNetworkType(
+                    if (scheduling.requiresUnmeteredNetwork) NetworkType.UNMETERED else NetworkType.CONNECTED
+                )
+                .setRequiresBatteryNotLow(scheduling.requiresBatteryNotLow)
+                .setRequiresCharging(scheduling.requiresCharging)
                 .build()
 
             val request = PeriodicWorkRequestBuilder<FilterUpdateWorker>(
