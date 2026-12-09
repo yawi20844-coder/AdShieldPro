@@ -267,6 +267,14 @@ EVIDENCE = {
                "note": "Measured by counting text = \"...\" literals across screens/*.kt and <string> "
                        "entries in res/values/strings.xml. This blocks localisation and is the reason "
                        "R14 starts where it does."},
+    "EV-057": {"what": "Locale-independent normalisation is NOT universal: 44 lowercase() calls in the "
+                       "core, of which 42 omit Locale.ROOT, including FilterRuleEngine.normalizeDomain "
+                       "and DnsResponseValidator's echo comparison",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Under a Turkish default locale I lowercases to dotless i, so a hostname "
+                       "containing I normalises differently from the stored blocklist entry and the "
+                       "rule can fail to match. The two correct sites are ApkRiskAssessor "
+                       "(Locale.ROOT). This is a real filter-bypass risk, not a theoretical one."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",

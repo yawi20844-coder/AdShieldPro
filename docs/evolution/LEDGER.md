@@ -513,7 +513,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R14-F49 | Locale-safe storage of the retention setting | Proposed | — | High |
+| R14-F01 | Domain normalisation is locale-independent everywhere | Proposed | EV-057 | Critical |
+| R14-F02 | A Turkish-locale device still blocks a name containing I | Proposed | EV-057 | Critical |
+| R14-F03 | The DNS echo comparison cannot reject a valid answer under any locale | Proposed | EV-057 | Critical |
+| R14-F04 | A test fails if any normalisation omits the locale | Proposed | — | Critical |
+| R14-F05 | Punycode is decoded before a name is displayed | Proposed | — | High |
+| R14-F06 | Domain names are never translated | Proposed | — | Critical |
+| R14-F07 | Numbers in the UI are localised but stored values are not | Proposed | — | Critical |
+| R14-F08 | A comma-decimal locale does not misread a stored setting | Proposed | — | High |
+| R14-F09 | Dates are shown in the user's format, and stored as epoch time | Proposed | — | High |
+| R14-F10 | Durations use the user's unit conventions and a locale-neutral storage | Proposed | — | Medium |
+| R14-F11 | Text direction is handled by the layout, not by manual mirroring | Proposed | — | High |
+| R14-F12 | Sorting is locale-aware where it matters and byte-order where it does not | Proposed | — | Medium |
+| R14-F13 | Case-insensitive comparison never uses the default locale implicitly | Proposed | — | High |
+| R14-F14 | A locale change does not require a restart to take effect | Proposed | — | High |
+| R14-F15 | The per-app language preference is offered where the platform supports it | Proposed | — | High |
+| R14-F16 | Supported languages are declared, not inferred from existing resources | Proposed | — | High |
+| R14-F17 | A partially translated language is marked incomplete rather than shipped as finished | Proposed | — | High |
+| R14-F18 | String resources are the only source of user-facing text | Proposed | EV-056 | Critical |
+| R14-F19 | Extraction happens screen by screen with the behaviour unchanged | Proposed | — | High |
+| R14-F20 | Formatted strings use placeholders, never concatenation | Proposed | — | High |
+| R14-F21 | Plural forms use the platform's plural resources | Proposed | — | High |
+| R14-F22 | Translated text is allowed to be longer than the original | Proposed | — | High |
+| R14-F23 | A translation cannot change a technical term's meaning | Proposed | — | High |
+| R14-F24 | Right-to-left mirroring is limited to icons that mean a direction | Proposed | — | Medium |
+| R14-F25 | The app's own name is not translated | Proposed | — | Medium |
+| R14-F26 | Technical values in diagnostics are never translated | Proposed | — | High |
+| R14-F27 | Search and filtering match across case and accents as the user expects | Proposed | — | Medium |
+| R14-F28 | A language with no translation falls back to a declared default | Proposed | — | High |
+| R14-F29 | Localised copy is reviewed by a native speaker before release | Proposed | — | High |
+| R14-F30 | The fallback language is the one the copy was written in | Proposed | — | Medium |
+| R14-F31 | Localisation does not change any decision the app makes | Proposed | — | Critical |
+| R14-F32 | Every locale-dependent behaviour is covered by a locale matrix test | Proposed | — | High |
+| R14-F33 | Localised text is loaded lazily enough not to slow startup | Proposed | — | Low |
+| R14-F34 | The in-app browser's localised strings do not affect blocking | Proposed | — | High |
+| R14-F35 | An untranslatable string is reported, not silently shipped | Proposed | — | High |
+| R14-F36 | Localised error text still contains the actionable instruction | Proposed | — | High |
+| R14-F37 | The app does not use a translation service at runtime | Proposed | — | Critical |
+| R14-F38 | Localisation work is sequenced after extraction, not before | Proposed | — | Medium |
+| R14-F39 | A comma-decimal locale does not change a percentage shown to the user | Proposed | — | Medium |
+| R14-F40 | Screen-reader output is localised with the same resources | Proposed | — | High |
+| R14-F41 | A localised date does not change the stored timeline | Proposed | — | High |
+| R14-F42 | Localisation coverage is reported like test coverage | Proposed | — | Medium |
+| R14-F43 | A locale is never detected from network or device identifiers | Proposed | — | Critical |
+| R14-F44 | The platform locale is read at use, not cached at start | Proposed | — | Medium |
+| R14-F45 | Localisation does not alter the app's technical claims | Proposed | — | Critical |
+| R14-F46 | Language changes do not reset the user's protection | Proposed | — | High |
+| R14-F47 | A language switch does not lose unsaved input | Proposed | — | Medium |
+| R14-F48 | A translated string cannot introduce a new formatting placeholder | Proposed | — | High |
+| R14-F49 | A string marked non-translatable cannot be overridden by a language folder | Proposed | — | Medium |
+| R14-F50 | Untranslated text is visibly distinguishable in development builds | Proposed | — | Medium |
 
 ## Round 18 — Advanced Statistics and Analytics
 
@@ -533,4 +582,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 448.** Rounds with no qualifying records are omitted.
+**Rendered records: 497.** Rounds with no qualifying records are omitted.
