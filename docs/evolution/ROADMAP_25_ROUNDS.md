@@ -21,7 +21,7 @@ Rules for every round, without exception:
 | 4 | DNS engine hardening | ✅ done, CI green (10/10) |
 | 5 | Resolver probe, live diagnostics and list-pipeline policy | ✅ done, CI green (10/10) |
 | 6 | Privacy browser guards and honest background sync | ✅ done, CI green (10/10) |
-| 7 | Storage and optimizer | planned |
+| 7 | Storage, cleanup budgets and bounded scans | ✅ done, CI green (10/10) |
 | 8 | Background work and battery | planned |
 | 9 | Alerts, quiet hours and focus | planned |
 | 10 | Accessibility | planned |
