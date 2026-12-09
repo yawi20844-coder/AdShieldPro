@@ -88,6 +88,26 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/BypassVisibilityTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/ThreatPackTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/ShareGateTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/BatteryBudgetPlannerTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/BreakageTriageTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CaptivePortalDetectorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/CounterJournalTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DomainRiskGraderTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ExportRedactorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/FilterSourceValidatorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ListHealthScorecardTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/LocalizationGlossaryTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/NotificationDigestThrottleTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/PermissionExplainerTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ProtectionDigestTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/QueryBudgetGovernorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/QuickTileStateModelTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/QuietHoursPolicyTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/RuleLinterTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/SettingsSearchIndexTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/TtlAdvisorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/UpstreamFallbackLadderTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/VpnCoexistenceAdvisorTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/RulesCiReplayTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/engine/dns/DnsProtocolHardeningTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/AiReelsFilterProfileTest.kt" \
