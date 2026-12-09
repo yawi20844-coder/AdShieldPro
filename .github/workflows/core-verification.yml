@@ -74,4 +74,10 @@ jobs:
 
       - name: Assert suite result
         run: |
-          grep -q "failed=0" /tmp/core-suite.log || { echo "Core suite reported failures"; exit 1; }
+          if ! grep -q "failed=0" /tmp/core-suite.log; then
+            echo "Core suite reported failures"
+            grep -E 'FAIL|failed=' /tmp/core-suite.log | tail -80 | while IFS= read -r line; do
+              echo "::error::$line"
+            done || true
+            exit 1
+          fi

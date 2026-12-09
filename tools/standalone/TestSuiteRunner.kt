@@ -54,6 +54,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.ListDeltaTest",
             "com.adshield.pro.core.AppPrivacySummaryTest",
             "com.adshield.pro.core.UpdateDriftDetectorTest",
+            "com.adshield.pro.core.UpdateFileStoreTest",
             "com.adshield.pro.core.BypassVisibilityTest",
             "com.adshield.pro.core.ThreatPackTest",
             "com.adshield.pro.core.ShareGateTest",
