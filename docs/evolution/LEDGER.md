@@ -458,7 +458,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R13-F01 | TalkBack traversal audit of every screen | Proposed | — | High |
+| R13-F01 | Every icon-only control carries a meaningful description | Proposed | EV-055 | Critical |
+| R13-F02 | A description describes the action, not the picture | Proposed | — | High |
+| R13-F03 | A toggle announces its state, not just its label | Proposed | — | Critical |
+| R13-F04 | Touch targets meet the minimum size regardless of icon size | Proposed | — | Critical |
+| R13-F05 | Text scales to the largest supported setting without clipping | Proposed | — | Critical |
+| R13-F06 | Colour is never the only carrier of meaning | Proposed | — | Critical |
+| R13-F07 | Contrast meets the enhanced threshold on every text and icon | Proposed | — | High |
+| R13-F08 | A screen has a heading structure a screen reader can navigate | Proposed | — | High |
+| R13-F09 | Decorative images are excluded from the accessibility tree | Proposed | — | Medium |
+| R13-F10 | Every live value change is announced once, not repeatedly | Proposed | — | High |
+| R13-F11 | An error is announced, not only coloured | Proposed | — | Critical |
+| R13-F12 | Focus order follows the visual order | Proposed | — | High |
+| R13-F13 | Dialogs trap focus and return it on dismissal | Proposed | — | High |
+| R13-F14 | A confirmation dialog can be dismissed with the system back gesture | Proposed | — | High |
+| R13-F15 | The status is readable by a screen reader without relying on the icon | Proposed | — | Critical |
+| R13-F16 | A chart has a textual equivalent that is reachable, not hidden | Proposed | — | High |
+| R13-F17 | Horizontal scrolling lists announce their extent | Proposed | — | Medium |
+| R13-F18 | Selection state is exposed for list items | Proposed | — | High |
+| R13-F19 | Progress is announced with its value, not just as a spinner | Proposed | — | Medium |
+| R13-F20 | Form fields have labels associated, not floating above | Proposed | — | High |
+| R13-F21 | A field reports its error inline and in its semantics | Proposed | — | High |
+| R13-F22 | The keyboard focus indicator is always visible | Proposed | — | Critical |
+| R13-F23 | Switch access can reach every action | Proposed | — | High |
+| R13-F24 | Auto-advancing content can be paused | Proposed | — | Medium |
+| R13-F25 | Reduce-motion is respected | Proposed | — | Medium |
+| R13-F26 | Timeouts are extended when an accessibility service is active | Proposed | — | High |
+| R13-F27 | The app does not set a fixed font size or disable scaling | Proposed | — | Critical |
+| R13-F28 | Screen orientation is not locked against the user's setting | Proposed | — | Medium |
+| R13-F29 | The dashboard is usable in landscape without a separate layout | Proposed | — | Medium |
+| R13-F30 | Accessibility labels are read from resources, not built from concatenation | Proposed | — | High |
+| R13-F31 | Pluralisation uses the platform's plural rules | Proposed | — | High |
+| R13-F32 | A screen reader can complete the primary task unaided | Proposed | — | Critical |
+| R13-F33 | Accessibility is verified by a test that fails, not by inspection | Proposed | — | High |
+| R13-F34 | Colour palette exceeds the minimum contrast in both themes | Proposed | — | High |
+| R13-F35 | Icon meaning does not depend on direction | Proposed | — | Medium |
+| R13-F36 | Screen reader announcements do not include internal identifiers | Proposed | — | High |
+| R13-F37 | The accessibility tree does not expose more than the screen shows | Proposed | — | High |
+| R13-F38 | A disabled control is announced as disabled and explains why | Proposed | — | High |
+| R13-F39 | The app does not steal focus on launch | Proposed | — | Medium |
+| R13-F40 | Snackbars and toasts are reachable and dismissible | Proposed | — | High |
+| R13-F41 | Images of text are not used | Proposed | — | Medium |
+| R13-F42 | A long list is not a single focus stop | Proposed | — | High |
+| R13-F43 | Accessibility guidance for contributors is documented | Proposed | — | Medium |
+| R13-F44 | An accessibility regression is a release blocker | Proposed | — | High |
+| R13-F45 | A count of selected items is announced when it changes | Proposed | — | Medium |
+| R13-F46 | A destructive action is distinguishable from a routine one without colour | Proposed | — | High |
+| R13-F47 | A screen states its title as text, not only in the app bar glyph | Proposed | — | Medium |
+| R13-F48 | Reading order matches the order a sighted user would read | Proposed | — | High |
+| R13-F49 | A control that opens a sub-screen announces its role | Proposed | — | Medium |
+| R13-F50 | An empty list states that it is empty rather than rendering nothing | Proposed | — | High |
 
 ## Round 14 — Advanced Localization and Multilingual Support
 
@@ -484,4 +533,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 399.** Rounds with no qualifying records are omitted.
+**Rendered records: 448.** Rounds with no qualifying records are omitted.

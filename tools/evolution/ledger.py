@@ -257,6 +257,16 @@ EVIDENCE = {
                "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
                "note": "lastUpdatedEpochMs is rendered as a date; there is no staleness threshold and no "
                        "test, so an ancient list renders indistinguishably from a fresh one."},
+    "EV-055": {"what": "contentDescription present on icon-only controls across the Compose screens",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Roughly 85 contentDescription call sites across ten screens, including 16 in "
+                       "HomeScreen; no test asserts that icon-only controls carry one."},
+    "EV-056": {"what": "UI strings are hardcoded literals in Compose rather than string resources: 4 "
+                       "entries in strings.xml against roughly 160 literal text arguments",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Measured by counting text = \"...\" literals across screens/*.kt and <string> "
+                       "entries in res/values/strings.xml. This blocks localisation and is the reason "
+                       "R14 starts where it does."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
