@@ -614,3 +614,23 @@ Two test failures, both **test-side**:
 
 Not wired: no privacy screen renders the catalogue. No claim is made that users can currently see this
 information in the app.
+
+## 2026-12-09 — Round 20 implementation (R20-F01, `WorkerSchedulePolicy`)
+
+```
+SUMMARY passed=786 failed=0 elapsedMs=2369
+```
+
+`core/work/WorkerSchedulePolicy.kt` (23 tests). The three periodic jobs are enqueued by three separate
+builders: each clamps `6..168` hours by hand, each picks its own constraints, two use
+`ExistingPeriodicWorkPolicy.UPDATE` (which replaces the request on every settings change and therefore
+restarts the period), none applies jitter, and none bounds retries. The policy answers interval,
+deterministic bounded jitter, constraint set, keep-versus-replace, a run-now verdict with a sentence,
+a doubling backoff ladder capped at four hours, give-up at the job's attempt limit, and a daily
+wake-up count.
+
+One compile error (not a test failure) during development: `Current.fingerprint` did not exist — the
+field is `constraintsFingerprint`. Fixed in the production file; no test was weakened.
+
+Not wired: `FilterUpdateWorker` and `SmartOptimizationWorker` still clamp and enqueue by hand, and
+`GitHubUpdate` still schedules its own 24-hour request. No behaviour of the app changed.
