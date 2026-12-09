@@ -502,3 +502,27 @@ Three failures during development, all resolved by deciding what the semantics s
 
 Not wired: the three existing call sites, `POST_NOTIFICATIONS` handling and channel creation are
 unchanged. No claim is made that the app currently honours quiet hours or de-duplication.
+
+## 2026-12-09 — Round 15 implementation (R15-F01, `AppScopePlan`)
+
+```
+SUMMARY passed=681 failed=0 elapsedMs=2337
+```
+
+`core/scope/AppScopePlan.kt` (21 tests) decides which apps the tunnel covers. Today only an exclusion
+list exists, it is never checked against the device, and nothing counts coverage. The planner produces
+exactly one directive set — disallowed apps for exclude mode, allowed apps for include mode — pins the
+app's own package into whichever set is produced, drops uninstalled, protected-system, invalid and
+over-limit entries with a reason, and refuses an allow-list that would protect nothing instead of
+installing a tunnel that carries no traffic. Coverage (`filteredCount`, `coversNothing`) makes an
+exclusion hole visible rather than implied.
+
+One test failure during development, **test-side**: the test that expected "excludes everything →
+protects nothing" also excluded `com.android.systemui`, which the planner deliberately refuses to
+exclude; the protected system package therefore remained filtered and the assertion was wrong. The
+case was split into two tests: one asserting the system package survives, one reaching zero coverage
+with the protected set emptied.
+
+Not wired: `AdShieldVpnService` still maps the raw preference set to `addDisallowedApplication`, the
+allow-list path does not exist, and no screen shows coverage. No claim is made that the app currently
+supports per-app include mode.

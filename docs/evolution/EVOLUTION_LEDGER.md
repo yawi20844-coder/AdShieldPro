@@ -13,19 +13,19 @@ round document wins and this ledger is corrected in the same change.
 
 | Item | Value |
 |---|---|
-| Current round | **R14** |
-| Current feature | **R14-F50** (rounds 01–14 complete: 700/700 authored) |
-| Next feature to author | **R15-F01** |
-| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=660 failed=0** (2026-12-09) |
+| Current round | **R15** |
+| Current feature | **R15-F50** (rounds 01–15 complete: 750/750 authored) |
+| Next feature to author | **R16-F01** |
+| Last verified build gate | `tools/build-standalone.sh` → **SUMMARY passed=681 failed=0** (2026-12-09) |
 | Android build / lint / instrumentation in this sandbox | **not executable** (no Android SDK/device); CI is the gate |
 
 Counters are cumulative over the program, not per round.
 
 | Counter | Value | Notes |
 |---|---|---|
-| Features proposed | **700** | exactly 50 in each of R01–R14 |
-| Features implemented | **14** | `FX-01`…`FX-14` (see §3) — core logic only, not yet called by the app |
-| Features tested | **14** | 224 new unit tests, all green |
+| Features proposed | **750** | exactly 50 in each of R01–R15 |
+| Features implemented | **15** | `FX-01`…`FX-15` (see §3) — core logic only, not yet called by the app |
+| Features tested | **15** | 245 new unit tests, all green |
 | Features blocked | **0** | |
 | Features rejected | **0** | |
 | Rounds authored | 8 / 50 | |
@@ -76,6 +76,7 @@ re-describing the work.
 | **FX-12** (= `R12-F01`) | Network-handover decision for in-flight DNS work | `core/net/HandoverPolicy.kt` | `HandoverPolicyTest` (20 tests, PASS) | Implemented + Tested | **not wired** — the service still re-applies `setUnderlyingNetworks` with no policy; portal/validated capabilities are not read |
 | **FX-13** (= `R13-F01`) | Settings resolver (effective config, repairs, conflicts) | `core/settings/SettingsResolver.kt` | `SettingsResolverTest` (20 tests, PASS) | Implemented + Tested | **not wired** — `settingsFlow` still resolves with `runCatching { … }.getOrDefault(…)` |
 | **FX-14** (= `R14-F01`) | Notification decision policy (channels, dedup, quiet hours) | `core/notify/NotificationPolicy.kt` | `NotificationPolicyTest` (21 tests, PASS) | Implemented + Tested | **not wired** — three call sites still post unconditionally; no `POST_NOTIFICATIONS` flow exists |
+| **FX-15** (= `R15-F01`) | Per-app scope planner (include/exclude, validity, coverage) | `core/scope/AppScopePlan.kt` | `AppScopePlanTest` (21 tests, PASS) | Implemented + Tested | **not wired** — the service still feeds the raw preference list to `addDisallowedApplication`; no allow-list path exists |
 
 ### 3.1 What FX-01 changes, concretely
 
@@ -124,6 +125,7 @@ this policy and remain exact.
 | 2026-12-09 | Core verification (+FX-12 / R12-F01) | same | `SUMMARY passed=619 failed=0` elapsed 2,229 ms |
 | 2026-12-09 | Core verification (+FX-13 / R13-F01) | same | `SUMMARY passed=639 failed=0` elapsed 2,345 ms |
 | 2026-12-09 | Core verification (+FX-14 / R14-F01) | same | `SUMMARY passed=660 failed=0` elapsed 2,361 ms |
+| 2026-12-09 | Core verification (+FX-15 / R15-F01) | same | `SUMMARY passed=681 failed=0` elapsed 2,337 ms |
 | — | `assembleDebug`, `lintDebug`, `testDebugUnitTest` | not executable here (no Android SDK) | **not run** — must be run in CI before any "wired" claim |
 | — | instrumented tests | none exist in the repo (`app/src/androidTest` absent) | **not run** |
 
@@ -158,7 +160,7 @@ assertion that expected the wrong branch); no production logic was changed to sa
 
 ## 6. Outstanding tasks (next actions, in order)
 
-1. Author `R15` … `R50` (50 complete rounds). Authored: **R01–R14**.
+1. Author `R16` … `R50` (50 complete rounds). Authored: **R01–R15**.
 2. Wire FX-03 into `AdShieldVpnService` (mechanical: plan → `Builder`), FX-04 into
    `BootCompletedReceiver`, FX-01 into the packet loop, and FX-02 into
    `AdShieldRepository.logDnsQuery`; then run the Android gates in CI.
@@ -202,3 +204,5 @@ assertion that expected the wrong branch); no production logic was changed to sa
 | 2026-12-09 | Core suite 619 → 639 passing | `SUMMARY passed=639 failed=0` |
 | 2026-12-09 | Round 14 authored (50 notification features); F01 implemented | `rounds/ROUND_14.md`, `NotificationPolicyTest` 21 tests green |
 | 2026-12-09 | Core suite 639 → 660 passing | `SUMMARY passed=660 failed=0` |
+| 2026-12-09 | Round 15 authored (50 per-app scope features); F01 implemented | `rounds/ROUND_15.md`, `AppScopePlanTest` 21 tests green |
+| 2026-12-09 | Core suite 660 → 681 passing | `SUMMARY passed=681 failed=0` |
