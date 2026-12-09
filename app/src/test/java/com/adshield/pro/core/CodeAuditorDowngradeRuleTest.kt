@@ -91,4 +91,60 @@ class CodeAuditorDowngradeRuleTest {
             com.adshield.pro.core.audit.CodeAuditor.hasDohOrDotBranchReachingPlaintext(onlyUdp)
         )
     }
+
+    // ---------------------------------------------------------------- busy-flag rule (CA-8)
+
+    @Test
+    fun functionBodiesSplitsOnEachFunction() {
+        val bodies = com.adshield.pro.core.audit.CodeAuditor.functionBodies(
+            """
+            fun first() { _isBusy.value = true; _isBusy.value = false }
+            fun second() { run() }
+            """.trimIndent()
+        )
+        org.junit.Assert.assertEquals(2, bodies.size)
+        assertTrue(bodies[0].contains("_isBusy"))
+        assertFalse(bodies[1].contains("_isBusy"))
+    }
+
+    @Test
+    fun aBusyFlagClearedOnlyOnTheHappyPathIsFlagged() {
+        // The exact shape that shipped: set, work, clear — all before any exception handler.
+        val bad = com.adshield.pro.core.audit.CodeAuditor.functionBodies(
+            """
+            fun scan() {
+                viewModelScope.launch {
+                    _isScanning.value = true
+                    val report = engine.scan()
+                    _isScanning.value = false
+                }
+            }
+            """.trimIndent()
+        )
+        val hasSetAndClearWithoutFinally = bad.any { body ->
+            body.contains("_isScanning.value = true") &&
+                body.contains("_isScanning.value = false") &&
+                !body.contains("finally")
+        }
+        assertTrue("the pre-fix shape must be detectable", hasSetAndClearWithoutFinally)
+    }
+
+    @Test
+    fun aBusyFlagClearedInFinallyIsAccepted() {
+        val good = com.adshield.pro.core.audit.CodeAuditor.functionBodies(
+            """
+            fun scan() {
+                viewModelScope.launch {
+                    _isScanning.value = true
+                    try {
+                        engine.scan()
+                    } finally {
+                        _isScanning.value = false
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+        assertTrue(good.any { it.contains("_isScanning.value = true") && it.contains("finally") })
+    }
 }

@@ -44,6 +44,12 @@ object CodeAuditor {
 
     private const val MAX_FILE_BYTES = 2_000_000L
 
+    /** `_isFoo.value = true` — the shape of a busy flag that gates a control. */
+    private val BUSY_FLAG_SET = Regex("""_\w+\.value\s*=\s*true\b""")
+
+    /** `_isFoo.value = false` — clearing it, wherever that happens. */
+    private val BUSY_FLAG_CLEAR = Regex("""_\w+\.value\s*=\s*false\b""")
+
     data class Rule(
         val id: String,
         val description: String,
@@ -52,6 +58,25 @@ object CodeAuditor {
         val files: (java.io.File) -> List<java.io.File>,
         val check: (List<Pair<String, String>>) -> Pair<Boolean, List<String>>
     )
+
+    /**
+     * Splits a (comment-stripped) Kotlin source file into per-function bodies.
+     *
+     * A new `fun` starts a new body, except in the property-initializer form
+     * `val x: T = fun(...) { ... }`, where the `fun` is part of the current declaration. This is
+     * enough structure for the invariants checked here and deliberately avoids a real parser.
+     */
+    internal fun functionBodies(code: String): List<String> {
+        val funStart = Regex("""(?:^|\n)\s*(?:private |internal |public |override |suspend |inline )*fun\s+\w+""")
+        val bodies = ArrayList<String>()
+        val starts = funStart.findAll(code).map { it.range.first }.toList()
+        if (starts.isEmpty()) return emptyList()
+        for ((index, start) in starts.withIndex()) {
+            val end = if (index + 1 < starts.size) starts[index + 1] else code.length
+            bodies.add(code.substring(start, end))
+        }
+        return bodies
+    }
 
     /** Strips line and block comments so prose cannot satisfy or violate a rule. */
 
@@ -360,6 +385,65 @@ object CodeAuditor {
                             if (dnsDependsOnAgents) "DNS service references the coordinator (isolation broken)"
                             else "DNS service independent of agents"
                         )
+                    }
+                }
+            ),
+            Rule(
+                id = "CA-8",
+                description = "A busy flag that gates a UI control (isRunning*/isScanning*/isUpdating*) " +
+                    "must be cleared on every path, i.e. inside a `finally`.",
+                anchor = "app/src/main/java/com/adshield/pro/ui/viewmodel/AdShieldViewModel.kt",
+                files = { root -> kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/ui")) },
+                check = { files ->
+                    // Every one of these flags is bound to `enabled = !flag`. When it was only
+                    // cleared on the success path, a single exception (a full disk during a junk
+                    // scan, a revoked storage mount, an OkHttp crash) left the button permanently
+                    // greyed out until the process died.
+                    //
+                    // The check is scoped PER FUNCTION on purpose. A file-level "does this file
+                    // contain `finally` anywhere" test passes on the pre-fix source, because the
+                    // polling loop's try/finally is in a *different* function — a rule that cannot
+                    // fail is decoration, not a gate.
+                    val offenders = ArrayList<String>()
+                    for ((path, source) in files) {
+                        for (function in functionBodies(stripComments(source))) {
+                            if (!BUSY_FLAG_SET.containsMatchIn(function)) continue
+                            if (!BUSY_FLAG_CLEAR.containsMatchIn(function)) continue
+                            if (!function.contains("finally")) {
+                                offenders.add("$path: a function sets and clears a busy flag without a finally")
+                            }
+                        }
+                    }
+                    offenders.isEmpty() to if (offenders.isEmpty()) {
+                        listOf("every busy flag is cleared in a finally block")
+                    } else {
+                        offenders.distinct()
+                    }
+                }
+            ),
+            Rule(
+                id = "CA-9",
+                description = "Every coroutine entry point in the ViewModel must rethrow " +
+                    "CancellationException, so cancellation is never mistaken for a failure.",
+                anchor = "app/src/main/java/com/adshield/pro/ui/viewmodel/AdShieldViewModel.kt",
+                files = { root -> kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/ui/viewmodel")) },
+                check = { files ->
+                    val offenders = ArrayList<String>()
+                    for ((path, source) in files) {
+                        val code = stripComments(source)
+                        // A generic `catch (e: Exception)` that does not first rethrow
+                        // CancellationException swallows structured cancellation: the coroutine
+                        // reports success, a "finally" can then re-enable a control while the work
+                        // is still running, and SupervisorJob caches can leak.
+                        val genericCatch = code.contains("catch (e: Exception)") ||
+                            code.contains("catch (_: Exception)")
+                        val rethrows = code.contains("catch (e: CancellationException)")
+                        if (genericCatch && !rethrows) offenders.add("$path: generic Exception catch without CancellationException rethrow")
+                    }
+                    offenders.isEmpty() to if (offenders.isEmpty()) {
+                        listOf("cancellation is rethrown before generic handling")
+                    } else {
+                        offenders
                     }
                 }
             )

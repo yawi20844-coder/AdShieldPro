@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.adshield.pro.data.local.preferences.AppSettingsState
+import com.adshield.pro.data.local.preferences.ConfigurationSettingsValidator
 import com.adshield.pro.data.local.preferences.DarkThemePreference
 import com.adshield.pro.data.local.preferences.UserPreferencesRepository
 import com.adshield.pro.data.repository.AdShieldRepository
@@ -51,6 +52,7 @@ import com.adshield.pro.worker.FilterUpdateWorker
 import com.adshield.pro.worker.SmartOptimizationWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import com.adshield.pro.core.presentation.IntelligenceText
@@ -306,6 +308,11 @@ class AdShieldViewModel @Inject constructor(
     /** User-visible switch for DNS-0x20 QNAME case randomisation. Persisted like validation. */
     fun setQnameCaseRandomisationEnabled(enabled: Boolean) {
         upstreamDnsResolver.useQnameCaseRandomisation = enabled
+        // Without this refresh the resolver really was switched, but the flow the switch is bound
+        // to never emitted, so `checked` kept rendering the old value and Compose snapped the
+        // thumb back: a control that performed its action and still looked dead. Its sibling
+        // setAnswerValidationEnabled always had this line; this one did not.
+        refreshIntelligenceState()
         viewModelScope.launch { preferencesRepository.setQnameCaseRandomisationEnabled(enabled) }
         showFeedback(
             if (enabled) "QNAME case randomisation enabled"
@@ -548,38 +555,64 @@ class AdShieldViewModel @Inject constructor(
 
     // --- System Optimizer & AI Smart Boost Actions ---
 
+    /**
+     * Refreshes RAM/storage/battery/thermal telemetry.
+     *
+     * This runs on a 5-second timer for as long as the UI exists, so it MUST NOT execute on the
+     * caller's dispatcher (Main). `readBatteryThermalSnapshot()` deserialises a sticky broadcast
+     * through the ActivityManager *content provider* and `readStorageMetrics()` hits the file
+     * system — a few milliseconds of binder and disk I/O, repeated every 5 seconds, directly on
+     * the UI thread. On a phone under memory pressure the same binder call can block long enough to
+     * produce visible jank while the Home and Optimizer screens are open. `evaluateCurrentHealth`
+     * re-reads all of the same sources, so it is computed here too and the duplicate reads go away.
+     */
     fun refreshSystemTelemetry() {
-        _ramSnapshot.value = optimizerEngine.readRamSnapshot()
-        _ramUsageTrend.value = optimizerEngine.getRamUsageTrend()
-        _storageMetrics.value = optimizerEngine.readStorageMetrics()
-        _batterySnapshot.value = optimizerEngine.readBatteryThermalSnapshot()
-        _temperatureTrend.value = optimizerEngine.getTemperatureTrend()
-        _isDndPolicyGranted.value = optimizerEngine.isDoNotDisturbAccessGranted()
-        val junkBytes = _junkScanReport.value?.totalRecoverableBytes ?: 0L
-        _healthAssessment.value = optimizerEngine.evaluateCurrentHealth(junkBytes)
+        viewModelScope.launch(Dispatchers.IO) {
+            val ram = optimizerEngine.readRamSnapshot()
+            val storage = optimizerEngine.readStorageMetrics()
+            val battery = optimizerEngine.readBatteryThermalSnapshot()
+            val junkBytes = _junkScanReport.value?.totalRecoverableBytes ?: 0L
+            _ramSnapshot.value = ram
+            _ramUsageTrend.value = optimizerEngine.getRamUsageTrend()
+            _storageMetrics.value = storage
+            _batterySnapshot.value = battery
+            _temperatureTrend.value = optimizerEngine.getTemperatureTrend()
+            _isDndPolicyGranted.value = optimizerEngine.isDoNotDisturbAccessGranted()
+            _healthAssessment.value = optimizerEngine.evaluateCurrentHealth(junkBytes)
+        }
     }
 
     fun runOneTapSmartBoost() {
         if (_isRunningSmartBoost.value) return
         viewModelScope.launch {
             _isRunningSmartBoost.value = true
-            val result = optimizerEngine.runOneTapSmartBoost(forceRun = false)
-            _smartBoostResult.value = result
-            // Refresh junk scan and telemetry after boost
-            val updatedScan = optimizerEngine.scanJunkFiles(
-                mode = _junkScanReport.value?.mode ?: JunkCleanMode.QUICK_CLEAN,
-                excludedPaths = settingsState.value.excludedJunkPaths
-            )
-            _junkScanReport.value = updatedScan
-            refreshSystemTelemetry()
-            _isRunningSmartBoost.value = false
-
-            if (result.wasSkippedDueToRecentBoost) {
-                showFeedback("Device is already optimized (boosted recently).")
-            } else {
-                showFeedback(
-                    "Smart Boost complete: ${RuleBasedOptimizationPredictor.formatBytes(result.bytesRecoveredAutomatically)} cleaned, DNS & RAM caches optimized."
+            try {
+                val result = optimizerEngine.runOneTapSmartBoost(forceRun = false)
+                _smartBoostResult.value = result
+                // Refresh junk scan and telemetry after boost
+                val updatedScan = optimizerEngine.scanJunkFiles(
+                    mode = _junkScanReport.value?.mode ?: JunkCleanMode.QUICK_CLEAN,
+                    excludedPaths = preferencesRepository.getSettingsSnapshot().excludedJunkPaths
                 )
+                _junkScanReport.value = updatedScan
+                refreshSystemTelemetry()
+
+                if (result.wasSkippedDueToRecentBoost) {
+                    showFeedback("Device is already optimized (boosted recently).")
+                } else {
+                    showFeedback(
+                        "Smart Boost complete: ${RuleBasedOptimizationPredictor.formatBytes(result.bytesRecoveredAutomatically)} cleaned, DNS & RAM caches optimized."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showFeedback("Smart Boost could not finish: ${e.javaClass.simpleName}. Nothing was force-deleted.")
+            } finally {
+                // The flag is what disables the button. Clearing it only on the success path meant
+                // any I/O or storage failure permanently disabled "Smart Boost" until the process
+                // was killed: the button was present, enabled-looking and inert.
+                _isRunningSmartBoost.value = false
             }
         }
     }
@@ -588,13 +621,20 @@ class AdShieldViewModel @Inject constructor(
         if (_isScanningJunk.value) return
         viewModelScope.launch {
             _isScanningJunk.value = true
-            val report = optimizerEngine.scanJunkFiles(
-                mode = mode,
-                excludedPaths = settingsState.value.excludedJunkPaths
-            )
-            _junkScanReport.value = report
-            _healthAssessment.value = optimizerEngine.evaluateCurrentHealth(report.totalRecoverableBytes)
-            _isScanningJunk.value = false
+            try {
+                val report = optimizerEngine.scanJunkFiles(
+                    mode = mode,
+                    excludedPaths = preferencesRepository.getSettingsSnapshot().excludedJunkPaths
+                )
+                _junkScanReport.value = report
+                _healthAssessment.value = optimizerEngine.evaluateCurrentHealth(report.totalRecoverableBytes)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showFeedback("Storage scan failed: ${e.javaClass.simpleName}. Try a different scan mode.")
+            } finally {
+                _isScanningJunk.value = false
+            }
         }
     }
 
@@ -610,19 +650,28 @@ class AdShieldViewModel @Inject constructor(
         val current = _junkScanReport.value ?: return
         viewModelScope.launch {
             _isScanningJunk.value = true
-            val record = optimizerEngine.executeJunkClean(
-                candidates = current.candidates,
-                mode = current.mode,
-                autoOnly = false
-            )
-            val refreshed = optimizerEngine.scanJunkFiles(
-                mode = current.mode,
-                excludedPaths = settingsState.value.excludedJunkPaths
-            )
-            _junkScanReport.value = refreshed
-            refreshSystemTelemetry()
-            _isScanningJunk.value = false
-            showFeedback(record.summary)
+            try {
+                val record = optimizerEngine.executeJunkClean(
+                    candidates = current.candidates,
+                    mode = current.mode,
+                    autoOnly = false
+                )
+                val refreshed = optimizerEngine.scanJunkFiles(
+                    mode = current.mode,
+                    excludedPaths = preferencesRepository.getSettingsSnapshot().excludedJunkPaths
+                )
+                _junkScanReport.value = refreshed
+                refreshSystemTelemetry()
+                showFeedback(record.summary)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showFeedback("Clean-up stopped early: ${e.javaClass.simpleName}. Files already deleted stay deleted.")
+            } finally {
+                // Same stuck-busy-flag defect as scanJunk: "CLEAN NOW" never re-enabled after a
+                // failure because the flag was only cleared on the happy path.
+                _isScanningJunk.value = false
+            }
         }
     }
 
@@ -797,17 +846,27 @@ class AdShieldViewModel @Inject constructor(
         if (_isUpdatingFilters.value) return
         viewModelScope.launch {
             _isUpdatingFilters.value = true
-            val res = repository.updateAllEnabledFilterLists()
-            _isUpdatingFilters.value = false
-            res.fold(
-                onSuccess = { totalRules ->
-                    upstreamDnsResolver.clearCache()
-                    showFeedback("Filter lists synchronized: $totalRules active rules loaded.")
-                },
-                onFailure = { err ->
-                    showFeedback("Filter update rolled back safely: ${err.message}")
-                }
-            )
+            try {
+                val res = repository.updateAllEnabledFilterLists()
+                res.fold(
+                    onSuccess = { totalRules ->
+                        upstreamDnsResolver.clearCache()
+                        showFeedback("Filter lists synchronized: $totalRules active rules loaded.")
+                    },
+                    onFailure = { err ->
+                        showFeedback("Filter update rolled back safely: ${err.message}")
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showFeedback("Filter sync failed: ${e.javaClass.simpleName}. Previous lists are still active.")
+            } finally {
+                // "Sync lists" is *disabled* while this flag is set. Leaving it set on an exception
+                // meant the user's primary filter-sync button stayed greyed out for the rest of the
+                // process lifetime with no error shown.
+                _isUpdatingFilters.value = false
+            }
         }
     }
 
@@ -986,15 +1045,26 @@ class AdShieldViewModel @Inject constructor(
 
     fun loadInstalledApps() {
         viewModelScope.launch {
-            val excluded = settingsState.value.excludedAppPackages
+            // Read the fresh snapshot instead of the UI's observed state. `settingsState` lags
+            // DataStore emission by at least a frame, so using it here (as this used to) rebuilt
+            // the list from pre-toggle data: the switch the user had just flipped redrew in its
+            // old position and looked like a dead control.
+            val excluded = preferencesRepository.getSettingsSnapshot().excludedAppPackages
             _installedApps.value = repository.getInstalledApps(excluded)
         }
     }
 
     fun toggleAppExclusion(packageName: String, excluded: Boolean) {
         viewModelScope.launch {
-            preferencesRepository.toggleExcludedAppPackage(packageName, excluded)
+            val changed = preferencesRepository.toggleExcludedAppPackage(packageName, excluded)
             loadInstalledApps()
+            if (!changed && excluded) {
+                showFeedback(
+                    "Not excluded: the per-app exclusion limit " +
+                        "(${ConfigurationSettingsValidator.MAX_EXCLUDED_PACKAGES} apps) is already reached."
+                )
+                return@launch
+            }
             reloadTunnelIfConnected()
             showFeedback(
                 if (excluded) "Excluded $packageName from VPN tunnel."
@@ -1049,14 +1119,18 @@ class AdShieldViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            preferencesRepository.addCustomCosmeticSelector(selector)
-            showFeedback("Added custom CSS element-hiding selector: $selector")
+            val added = preferencesRepository.addCustomCosmeticSelector(selector)
+            showFeedback(
+                if (added) "Added custom CSS element-hiding selector: $selector"
+                else "Selector not added: it already exists or the limit is reached."
+            )
         }
     }
 
     fun removeCustomCosmeticSelector(selector: String) {
         viewModelScope.launch {
             preferencesRepository.removeCustomCosmeticSelector(selector)
+            showFeedback("Removed custom selector: $selector")
         }
     }
 

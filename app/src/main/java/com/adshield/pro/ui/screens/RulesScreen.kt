@@ -470,6 +470,11 @@ fun RulesScreen(
             },
             confirmButton = {
                 Button(
+                    // Blank or whitespace-only input is a field that has not been filled in, not a
+                    // rule. It used to be submitted anyway and the dialog closed, so "Save & Apply"
+                    // appeared to do nothing: the repository rejected it and the only trace was a
+                    // snackbar behind the dialog. Keep the dialog open and disable the action.
+                    enabled = patternInput.isNotBlank(),
                     onClick = {
                         if (initialRule == null) {
                             onAddRule(patternInput, selectedRuleType, selectedMatchType, commentInput)

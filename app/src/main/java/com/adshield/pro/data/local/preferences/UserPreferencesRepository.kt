@@ -363,17 +363,30 @@ class UserPreferencesRepository @Inject constructor(
         editSettings { it[Keys.LAST_FILTER_UPDATE_MS] = epochMs }
     }
 
-    suspend fun toggleExcludedAppPackage(packageName: String, excluded: Boolean) {
-        val normalized = ConfigurationSettingsValidator.normalizePackageName(packageName) ?: return
+    /**
+     * Adds or removes one per-app VPN exclusion.
+     *
+     * Returns true only when the stored set actually changed. The previous version returned
+     * nothing and silently *discarded* the write when the cap was reached: the settings flow never
+     * emitted, so the caller's reload rebuilt the list from the old snapshot and the switch the
+     * user had just flipped snapped back with no explanation. A refusal the caller can see is a
+     * bug report; a refusal that looks like success is a button that does nothing.
+     */
+    suspend fun toggleExcludedAppPackage(packageName: String, excluded: Boolean): Boolean {
+        val normalized = ConfigurationSettingsValidator.normalizePackageName(packageName) ?: return false
+        var changed = false
         editSettings { prefs ->
             val current = prefs[Keys.EXCLUDED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
             if (excluded) {
-                if (current.size < ConfigurationSettingsValidator.MAX_EXCLUDED_PACKAGES) current.add(normalized)
+                if (current.size < ConfigurationSettingsValidator.MAX_EXCLUDED_PACKAGES) {
+                    changed = current.add(normalized)
+                }
             } else {
-                current.remove(normalized)
+                changed = current.remove(normalized)
             }
             prefs[Keys.EXCLUDED_PACKAGES] = current
         }
+        return changed
     }
 
     suspend fun toggleBrowserSiteException(host: String, allowlisted: Boolean) {
@@ -424,20 +437,26 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
-    suspend fun addCustomCosmeticSelector(selector: String) {
+    /** Returns true when the selector was stored; false when rejected or already present. */
+    suspend fun addCustomCosmeticSelector(selector: String): Boolean {
         val trimmed = selector.trim()
-        if (!BrowserContentBlocker.isSafeCosmeticSelector(trimmed)) return
+        if (!BrowserContentBlocker.isSafeCosmeticSelector(trimmed)) return false
+        var added = false
         editSettings { prefs ->
             val current = prefs[Keys.CUSTOM_COSMETIC_SELECTORS]?.toMutableSet() ?: mutableSetOf()
-            if (current.size < MAX_CUSTOM_COSMETIC_SELECTORS) current.add(trimmed)
+            // `add` reports whether the set changed, so hitting the cap or re-adding an existing
+            // selector is visible to the caller instead of being reported as success.
+            if (current.size < MAX_CUSTOM_COSMETIC_SELECTORS) added = current.add(trimmed)
             prefs[Keys.CUSTOM_COSMETIC_SELECTORS] = current
         }
+        return added
     }
 
     suspend fun removeCustomCosmeticSelector(selector: String) {
+        val trimmed = selector.trim()
         editSettings { prefs ->
             val current = prefs[Keys.CUSTOM_COSMETIC_SELECTORS]?.toMutableSet() ?: mutableSetOf()
-            current.remove(selector)
+            current.remove(trimmed)
             prefs[Keys.CUSTOM_COSMETIC_SELECTORS] = current
         }
     }

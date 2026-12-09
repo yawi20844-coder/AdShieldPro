@@ -457,6 +457,7 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                     onToggleSiteException = viewModel::toggleBrowserSiteException,
                     onUpdateBrowserPrivacy = viewModel::updateBrowserPrivacySettings,
                     onAddCustomCosmeticSelector = viewModel::addCustomCosmeticSelector,
+                    onRemoveCustomCosmeticSelector = viewModel::removeCustomCosmeticSelector,
                     onShowFeedback = viewModel::showFeedback
                 )
 

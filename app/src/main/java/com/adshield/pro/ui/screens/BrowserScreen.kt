@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -67,6 +69,7 @@ import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldPrimary
 import com.adshield.pro.ui.theme.WarningAmber
+import kotlinx.coroutines.delay
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -76,7 +79,10 @@ fun BrowserScreen(
     onToggleSiteException: (String, Boolean) -> Unit,
     onUpdateBrowserPrivacy: (Boolean, Boolean, Boolean, Boolean) -> Unit,
     onAddCustomCosmeticSelector: (String) -> Unit,
-    onShowFeedback: (String) -> Unit
+    onShowFeedback: (String) -> Unit,
+    /** Additive: lets the user undo a selector. Trailing + defaulted so every older call site
+     *  (and any preview) keeps compiling. */
+    onRemoveCustomCosmeticSelector: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var urlInput by remember { mutableStateOf("https://example.com") }
@@ -101,6 +107,20 @@ fun BrowserScreen(
     DisposableEffect(Unit) {
         onDispose {
             webViewRef.value?.stopLoading()
+        }
+    }
+
+    // The counters above are plain Compose state fed from WebView callbacks. Requests intercepted
+    // from a background worker thread, or stripped on a redirect that never finishes a page load,
+    // updated the blocker's raw counters while this strip kept showing zeros until the next page
+    // boundary. Polling the (atomic, free) counters keeps the "Blocked Ads / Pop-ups / Params"
+    // readout honest without re-reading state during composition.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000L)
+            blockedSubresources = browserContentBlocker.getBlockedSubresourceCount()
+            blockedPopups = browserContentBlocker.getBlockedPopupCount()
+            strippedTrackers = browserContentBlocker.getStrippedTrackerParamCount()
         }
     }
 
@@ -487,6 +507,43 @@ fun BrowserScreen(
                             }
                         ) {
                             Text("Add")
+                        }
+                    }
+
+                    // Selectors could previously be added but never listed or removed: they stayed
+                    // active in every future page load with no way to undo a typo short of wiping
+                    // app data. Each active selector gets an explicit Remove action.
+                    if (settings.customCosmeticSelectors.isNotEmpty()) {
+                        Text(
+                            text = "Active custom selectors (${settings.customCosmeticSelectors.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        settings.customCosmeticSelectors.sorted().forEach { selector ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = selector,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EmeraldPrimary,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    onRemoveCustomCosmeticSelector(selector)
+                                    webViewRef.value?.reload()
+                                }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Remove selector $selector",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Remove")
+                                }
+                            }
                         }
                     }
                 }
