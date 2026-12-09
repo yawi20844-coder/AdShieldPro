@@ -301,6 +301,19 @@ fun FiltersScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            // R12-10: how much weight this list still deserves, by its own age.
+                            if (source.lastUpdatedEpochMs > 0L) {
+                                val freshness = com.adshield.pro.core.intel.IntelFreshnessWindow.evaluate(
+                                    kind = com.adshield.pro.core.intel.IntelFreshnessWindow.Kind.TRACKER,
+                                    observedAtEpochMs = source.lastUpdatedEpochMs,
+                                    nowEpochMs = System.currentTimeMillis()
+                                )
+                                Text(
+                                    text = "Freshness: ${freshness.verdict.name.lowercase()} - ${freshness.reason}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         if (!source.isBuiltIn) {

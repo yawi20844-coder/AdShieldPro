@@ -164,6 +164,49 @@ fun IntelligenceScreen(
             )
         }
 
+        // ---- R12-09: what the evidence actually supports --------------------
+        // Calibration is applied before the numbers are shown, so the screen cannot imply proof it
+        // does not have. The vocabulary is fixed: observation, lead, indicative, confirmed.
+        item {
+            val evidence = com.adshield.pro.core.intel.ConfidenceCalibration.assess(
+                com.adshield.pro.core.intel.ConfidenceCalibration.Evidence(
+                    corroboratingSources = if (state.cloakingObservations > 0L) 1 else 0,
+                    concreteFailures = if (state.rejectedAnswers > 0L) 1 else 0,
+                    behaviouralSignals = state.anomalyLeads,
+                )
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "What the evidence supports",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "${evidence.band.label} (${evidence.score}/100)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = evidence.wording,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "These are this session's own observations. Nothing here is a claim that a site attacked you.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         // ---- command deck ---------------------------------------------------
         // A single hero block that communicates state three ways at once: colour (risk tint),
         // shape (gauge sweep) and text (counts with evidence). Redundant encoding matters on a
