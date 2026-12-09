@@ -20,7 +20,7 @@ Rules for every round, without exception:
 | 3 | Wire Rounds 1-2 into the running app | ✅ done, CI green (10/10) |
 | 4 | DNS engine hardening | ✅ done, CI green (10/10) |
 | 5 | Resolver probe, live diagnostics and list-pipeline policy | ✅ done, CI green (10/10) |
-| 6 | Privacy browser and content blocking | planned |
+| 6 | Privacy browser guards and honest background sync | ✅ done, CI green (10/10) |
 | 7 | Storage and optimizer | planned |
 | 8 | Background work and battery | planned |
 | 9 | Alerts, quiet hours and focus | planned |
