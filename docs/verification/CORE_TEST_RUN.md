@@ -446,3 +446,29 @@ Not wired: `AdShieldVpnService` still applies `setUnderlyingNetworks` without co
 does not read `NET_CAPABILITY_VALIDATED` or `NET_CAPABILITY_CAPTIVE_PORTAL`, and still leaves a stale
 underlying network on `onLost` when no replacement exists (recorded as R12-F05). No claim is made that
 the app currently behaves as this policy describes.
+
+## 2026-12-09 — Round 13 implementation (R13-F01, `SettingsResolver`)
+
+```
+SUMMARY passed=639 failed=0 elapsedMs=2345
+```
+
+`core/settings/SettingsResolver.kt` (20 tests) turns whatever is stored into one effective
+configuration and reports what it had to change. The repository currently resolves enums with
+`runCatching { … }.getOrDefault(…)` and clamps numbers silently, so a value the user never chose is
+indistinguishable from a choice. The resolver emits an `Adjustment` for every unreadable value, every
+clamped number and every future settings version, and a `Conflict` for combinations that contradict
+each other (an interval stored while auto-update is off, detailed logging with a long window,
+boot-start with no active preference). It is a describer, not a writer: nothing is rewritten, so an
+inert value survives until its parent setting is re-enabled.
+
+Two failures during development, both **test-side**, one of which exposed a design question:
+
+1. A test expected exactly one conflict but the defaults (`autoStartOnBoot=true`,
+   `vpnShouldRemainActive=false`) also produced the boot-start warning. Warning about a documented
+   default on a fresh install is noise, so the rule now requires `autoStartOnBoot` to be explicitly
+   `true` — and the test suite pins that choice.
+2. The ordering test asserted two conflicts and got three for the same reason; corrected alongside it.
+
+Not wired: `settingsFlow` still uses the old per-field fallbacks, and nothing renders adjustments or
+conflicts yet. No claim is made that the app currently discloses a repaired setting.
