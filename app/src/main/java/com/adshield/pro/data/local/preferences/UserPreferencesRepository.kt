@@ -61,7 +61,7 @@ data class AppSettingsState(
     val browserBlockThirdPartyCookies: Boolean = true,
     val browserJavaScriptEnabled: Boolean = true,
     val customCosmeticSelectors: Set<String> = emptySet(),
-    // --- Phone Optimizer & AI Smart Boost Settings ---
+    // --- Phone Optimizer & Smart Boost Settings ---
     val smartAutoOptimizeEnabled: Boolean = true,
     val autoJunkCleanIntervalHours: Int = 24,
     val excludedJunkPaths: Set<String> = emptySet(),

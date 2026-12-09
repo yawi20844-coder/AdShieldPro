@@ -152,7 +152,7 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
     val uiFeedback by viewModel.uiFeedbackMessage.collectAsStateWithLifecycle()
     val isCheckingForUpdates by viewModel.isCheckingForUpdates.collectAsStateWithLifecycle()
 
-    // Phone Optimizer & AI Smart Boost states
+    // Phone Optimizer & Smart Boost states
     val ramSnapshot by viewModel.ramSnapshot.collectAsStateWithLifecycle()
     val ramUsageTrend by viewModel.ramUsageTrend.collectAsStateWithLifecycle()
     val storageMetrics by viewModel.storageMetrics.collectAsStateWithLifecycle()

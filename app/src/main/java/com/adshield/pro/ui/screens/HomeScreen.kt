@@ -628,7 +628,7 @@ fun HomeScreen(
             )
         }
 
-        // Prominent AI Smart Boost & Phone Optimization Card ("OPTIMIZE NOW")
+        // Prominent Smart Boost & Phone Optimization Card ("OPTIMIZE NOW")
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -665,7 +665,7 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "AI Smart Boost & Phone Optimizer",
+                                text = "Smart Boost & Phone Optimizer",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )

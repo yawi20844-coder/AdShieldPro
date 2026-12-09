@@ -254,7 +254,7 @@ private fun SmartBoostTabContent(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero AI Smart Boost Card
+        // Hero Smart Boost Card
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -280,7 +280,7 @@ private fun SmartBoostTabContent(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "AI smart boost",
+                        text = "Smart Boost",
                         style = MaterialTheme.typography.labelMedium,
                         color = CyberCyan,
                         fontWeight = FontWeight.Bold

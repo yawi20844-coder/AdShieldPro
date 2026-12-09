@@ -897,7 +897,7 @@ class SystemOptimizerEngine @Inject constructor(
         actions
     }
 
-    // --- 6. ONE-TAP AI SMART BOOST & DASHBOARD "OPTIMIZE NOW" PIPELINE ---
+    // --- 6. ONE-TAP SMART BOOST & DASHBOARD "OPTIMIZE NOW" PIPELINE ---
 
     suspend fun runOneTapSmartBoost(forceRun: Boolean = false): SmartBoostResult = withContext(Dispatchers.IO) {
         val settings = preferencesRepository.getSettingsSnapshot()

@@ -160,7 +160,7 @@ class AdShieldViewModel @Inject constructor(
     val sandboxTestResult: StateFlow<FilterEvaluationResult?> = _sandboxTestResult.asStateFlow()
 
 
-    // --- Phone Optimizer & AI Smart Boost Live States ---
+    // --- Phone Optimizer & Smart Boost Live States ---
     private val _ramSnapshot = MutableStateFlow(optimizerEngine.readRamSnapshot())
     val ramSnapshot: StateFlow<RamSnapshot> = _ramSnapshot.asStateFlow()
 
@@ -546,7 +546,7 @@ class AdShieldViewModel @Inject constructor(
         }
     }
 
-    // --- System Optimizer & AI Smart Boost Actions ---
+    // --- System Optimizer & Smart Boost Actions ---
 
     fun refreshSystemTelemetry() {
         _ramSnapshot.value = optimizerEngine.readRamSnapshot()

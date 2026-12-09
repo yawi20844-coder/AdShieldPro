@@ -25,7 +25,7 @@ enum class AgentId(val codename: String, val domain: String) {
     DIAGNOSTIC("DIAGNOSTIC", "Device diagnostics"),
     OPTIMIZER("OPTIMIZER", "Performance optimization"),
     RECOVERY("RECOVERY", "Recovery intelligence"),
-    PREDICTOR("PREDICTOR", "Threat prediction"),
+    PREDICTOR("PREDICTOR", "Trend-based risk estimation"),
     AUDITOR("AUDITOR", "Security auditing"),
     ARCHITECT("ARCHITECT", "Architecture analysis"),
     CODE_AUDITOR("CODE AUDITOR", "Source code analysis"),
@@ -433,7 +433,7 @@ class AgentCoordinator(
                 ),
                 AgentSpec(
                     AgentId.PREDICTOR,
-                    "Predicts near-term risk from trends with explicit uncertainty and alternatives.",
+                    "Estimates near-term risk from observed trends with explicit uncertainty. Deterministic statistics, not machine learning.",
                     AgentCapabilities(canReadDnsMetadata = true),
                     minSeverityToNotify = Severity.MEDIUM
                 ),
