@@ -23,7 +23,7 @@ Rules for every round, without exception:
 | 6 | Privacy browser guards and honest background sync | ✅ done, CI green (10/10) |
 | 7 | Storage, cleanup budgets and bounded scans | ✅ done, CI green (10/10) |
 | 8 | Background work and battery | ✅ done, CI green (10/10) |
-| 9 | Alerts, quiet hours and focus | planned |
+| 9 | Alerts, quiet hours and focus | ✅ done, CI green (10/10) |
 | 10 | Accessibility | planned |
 | 11 | Localization | planned |
 | 12 | Threat intelligence | planned |
