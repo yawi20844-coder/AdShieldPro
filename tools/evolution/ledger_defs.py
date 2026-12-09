@@ -1,0 +1,62 @@
+"""Shared definitions for the evolution ledger generator (no data, no I/O)."""
+
+R = "round marker"
+
+STATUSES = {"Proposed", "Planned", "Implemented", "Tested", "Blocked", "Rejected"}
+FEASIBILITY = {"Verified", "Conditional", "Experimental", "Unsupported"}
+PRIORITIES = {"Critical", "High", "Medium", "Low"}
+FIELDS = ["name", "purpose", "functionality", "benefit", "tech", "dependencies",
+          "resource", "privacy", "testing", "priority", "status", "feasibility", "evidence"]
+
+ROUND_TITLES = [
+    "Complete Application Architecture Improvements",
+    "Advanced Code Quality and Refactoring",
+    "Modular Architecture and Component Independence",
+    "Application Reliability and Stability",
+    "Advanced Error Detection and Automatic Recovery",
+    "Intelligent Resource and Memory Management",
+    "Advanced Performance Optimization",
+    "Battery Efficiency and Power Management",
+    "Storage Management and Data Efficiency",
+    "Device Compatibility and Android Integration",
+    "Advanced Dashboard and System Monitoring",
+    "Intelligent UI and User Experience Improvements",
+    "Accessibility and Inclusive Design",
+    "Advanced Localization and Multilingual Support",
+    "Intelligent Notifications and Alerts",
+    "Personalization and User-Controlled Profiles",
+    "Interactive Monitoring and Visualization",
+    "Advanced Statistics and Analytics",
+    "Comprehensive Activity History",
+    "Professional Reports and Export Systems",
+    "Advanced Privacy Protection",
+    "Application Permission Intelligence",
+    "Installed Application Security Analysis",
+    "APK and File Safety Analysis",
+    "Malware and Suspicious Behavior Detection",
+    "Phishing and Fraud Protection",
+    "Scam and Dangerous Link Detection",
+    "Download and File Integrity Protection",
+    "Security Events and Incident Management",
+    "Security Intelligence and Threat Awareness",
+    "Advanced Network Diagnostics",
+    "Wi-Fi Health and Connectivity Analysis",
+    "Device Health Monitoring",
+    "Battery and Power Diagnostics",
+    "Thermal and Resource Monitoring",
+    "Intelligent Network Performance Analysis",
+    "Offline Security and Emergency Capabilities",
+    "Automated Maintenance and Optimization",
+    "Advanced Configuration and Rule Management",
+    "Backup, Restore, and Data Protection",
+    "Local AI Intelligence",
+    "Context-Aware Decision Support",
+    "Intelligent Security Recommendations",
+    "Adaptive Learning and Personalization",
+    "False-Positive Detection and Improvement",
+    "Predictive Diagnostics and Risk Assessment",
+    "Advanced Automation and Workflow Intelligence",
+    "Future Android Technology Integration",
+    "Autonomous Quality Improvement and Evolution",
+    "Ultimate Application Intelligence and Long-Term Evolution",
+]

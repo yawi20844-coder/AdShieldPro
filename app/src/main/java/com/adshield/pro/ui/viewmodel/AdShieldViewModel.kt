@@ -140,6 +140,16 @@ class AdShieldViewModel @Inject constructor(
 
     val dnsDiagnostic: StateFlow<String?> = upstreamDnsResolver.lastDnsDiagnostic
 
+    /**
+     * EV-002: one honest line about the configured resolver's observed health.
+     *
+     * Derived from the resolver's observer tracker; reads only counters. Emitted on demand (when
+     * the Settings panel is shown) rather than continuously, because a query-rate-driven flow
+     * would wake the UI hundreds of times per minute for information the user reads rarely.
+     */
+    fun providerHealthLine(): String? =
+        com.adshield.pro.core.dns.ProviderHealth.settingsLine(upstreamDnsResolver.providerHealth)
+
     private val _isCheckingForUpdates = MutableStateFlow(false)
     val isCheckingForUpdates: StateFlow<Boolean> = _isCheckingForUpdates.asStateFlow()
 
