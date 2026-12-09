@@ -133,6 +133,65 @@ object CodeAuditor {
         return false
     }
 
+    /**
+     * Detects the Kotlin shape `fun name(...) = synchronized(...) { ... }` (or `= <expr> {`) whose
+     * body uses `return` to exit early.
+     *
+     * Why this is a rule and not a style opinion: Kotlin forbids `return` inside a function that has
+     * an expression body and no explicit return type, because the value type cannot be inferred. The
+     * project's pinned compiler (Kotlin 2.0.21, K2) accepted this shape; the newer frontends reject
+     * it with "returns are prohibited in functions with expression body". That means the source
+     * would silently stop compiling on the next toolchain bump - exactly the kind of latent defect
+     * that only appears when someone unrelated is upgrading the build. This was a real defect in
+     * `core/dns/QueryDispatcher.release` (fixed), and this rule exists so a new one cannot appear.
+     *
+     * The heuristic is deliberately narrow so it cannot be fooled by prose or comments:
+     *  - operates on comment-stripped source,
+     *  - requires a top-level declaration line whose header ends with `) =`,
+     *  - then scans only until the braces balance for a `return` token that starts a statement.
+     */
+    fun expressionBodyWithReturn(source: String): List<String> {
+        val code = stripComments(source)
+        val offenders = ArrayList<String>()
+        val header = Regex(
+            "^\\s*(?:public |internal |private |protected |override |suspend |inline )*" +
+                "fun\\s+`?[A-Za-z0-9_$]+`?\\s*\\([^)]*(?:\\)[^=\\n]*)?\\)\\s*=\\s*\\S",
+            RegexOption.MULTILINE
+        )
+        for (match in header.findAll(code)) {
+            val declStart = match.range.first
+            val declEnd = match.range.last
+            // Locate the assignment that starts this expression body.
+            val eq = code.indexOf('=', code.indexOf('(', declStart).coerceAtLeast(declStart) +
+                (code.substring(declStart, declEnd).lastIndexOf(')')))
+            if (eq < 0) continue
+            // Walk only the balanced expression that IS the body. Newlines end the expression when
+            // nothing is open, so the scan can never run into the next declaration - the first
+            // version of this function did exactly that and produced two false positives.
+            var depth = 0
+            var i = eq + 1
+            while (i < code.length) {
+                when (code[i]) {
+                    '(', '[', '{' -> depth++
+                    ')', ']', '}' -> {
+                        depth--
+                        if (depth < 0) break
+                    }
+                    '\n' -> if (depth == 0) break
+                }
+                i++
+            }
+            val body = code.substring(eq + 1, i.coerceAtMost(code.length))
+            // A bare `return` statement (not `return@label`, and not an identifier like returnValue).
+            if (Regex("(^|[^A-Za-z0-9_.])return(?![A-Za-z0-9_@])").containsMatchIn(body)) {
+                val lineNumber = code.take(declStart).count { it == '\n' } + 1
+                val signature = code.substring(declStart, declEnd + 1).trim().take(90)
+                offenders.add("line $lineNumber: $signature")
+            }
+        }
+        return offenders
+    }
+
     fun stripComments(source: String): String {
         val out = StringBuilder(source.length)
         var index = 0
@@ -361,6 +420,23 @@ object CodeAuditor {
                             else "DNS service independent of agents"
                         )
                     }
+                }
+            ),
+            Rule(
+                id = "CA-8",
+                description = "The platform-free core must compile on current and future Kotlin frontends: " +
+                    "no expression-bodied function may contain a `return` (rejected by K2 successors).",
+                anchor = "app/src/main/java/com/adshield/pro/core",
+                files = { root -> kotlinFilesUnder(java.io.File(root, "app/src/main/java/com/adshield/pro/core")) },
+                check = { files ->
+                    // Only files an expression-bodied function can legally live in are scanned; the
+                    // rule is about source shape, so every core file is in scope.
+                    val offenders = files.flatMap { (path, source) ->
+                        expressionBodyWithReturn(source).map { "$path -> $it" }
+                    }
+                    offenders.isEmpty() to (if (offenders.isEmpty())
+                        listOf("no expression-body `return` in ${files.size} core files")
+                    else offenders)
                 }
             )
         )

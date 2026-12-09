@@ -91,7 +91,9 @@ fun SettingsScreen(
     onToggleBypassVisibility: (Boolean) -> Unit = {},
     onAdaptiveConsent: (String, Boolean) -> Unit = { _, _ -> },
     onAdaptiveBreakage: (String) -> Unit = {},
-    dnsDiagnostic: String? = null
+    dnsDiagnostic: String? = null,
+    /** EV-002 provider health line; null when no endpoint has reached a verdict. */
+    providerHealthLine: String? = null
 ) {
     if (showAboutScreen) {
         AboutScreen(onBack = onCloseAbout)
@@ -392,6 +394,21 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = diagnostic,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    providerHealthLine?.let { health ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = health,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(12.dp)

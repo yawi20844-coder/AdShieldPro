@@ -3,6 +3,7 @@ package com.adshield.pro.engine.dns
 import android.util.LruCache
 import com.adshield.pro.core.dns.DnsResponseValidator
 import com.adshield.pro.core.dns.DnsFailureDiagnostics
+import com.adshield.pro.core.dns.ProviderHealth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +61,15 @@ class UpstreamDnsResolver @Inject constructor(
     private val _lastDnsDiagnostic = MutableStateFlow<String?>(null)
     /** Most recent query outcome, safe to display in DNS settings; contains no raw error messages. */
     val lastDnsDiagnostic: StateFlow<String?> = _lastDnsDiagnostic.asStateFlow()
+
+    /**
+     * EV-002 provider health observer.
+     *
+     * Purely informational: it is written next to the diagnostic update and never read by the
+     * resolution path. It cannot reorder, disable, or switch a provider — the user's configured
+     * protocol and failover chain are exactly what they were before this feature existed.
+     */
+    val providerHealth = ProviderHealth.Tracker()
 
     data class UpstreamResult(
         val responseBytes: ByteArray,
@@ -704,6 +714,7 @@ class UpstreamDnsResolver @Inject constructor(
             }
         }
 
+        recordProviderOutcome(config, usedProtocol, latency, attempts)
         _lastDnsDiagnostic.value = when {
             usedProtocol.startsWith("SERVFAIL") -> DnsFailureDiagnostics.failure(shortProtocolName(config.protocol), attempts)
             Edns0.fullRcode(body) == 2 -> "DNS upstream $usedProtocol returned SERVFAIL. The name could not be resolved; try another resolver."
@@ -718,6 +729,42 @@ class UpstreamDnsResolver @Inject constructor(
             validation = validation,
             validationDetail = validationDetail
         )
+    }
+
+    /**
+     * Feeds one completed query into the provider-health observer.
+     *
+     * The endpoint identity is the public resolver the user configured (DoH URL or DoT hostname),
+     * never the queried name, client IP, or any per-user value. Failure text is reduced to the same
+     * fixed categories [DnsFailureDiagnostics] already produces so a raw exception message can
+     * never reach the stored record.
+     */
+    private fun recordProviderOutcome(
+        config: DnsResolverConfig,
+        usedProtocol: String,
+        latencyMs: Int,
+        attempts: List<DnsFailureDiagnostics.Attempt>
+    ) {
+        runCatching {
+            val now = System.currentTimeMillis()
+            // "DoH (Cloudflare)" -> "DoH"; "(cache)" and suffixes are irrelevant to health.
+            val protocolTag = usedProtocol.substringBefore(' ').trim()
+            val endpoint = when {
+                protocolTag.startsWith("DoT") || protocolTag.startsWith("DOT") -> config.activeDotHost
+                protocolTag.startsWith("UDP") -> config.activePrimaryIpv4
+                else -> config.activeDohUrl
+            }
+            if (endpoint.isBlank()) return@runCatching
+            if (usedProtocol.startsWith("SERVFAIL")) {
+                val category = attempts.lastOrNull()?.let {
+                    DnsFailureDiagnostics.categorize(it.error).name
+                } ?: "UNKNOWN"
+                providerHealth.recordFailure(endpoint, protocolTag, category, now)
+            } else {
+                // A provider-returned SERVFAIL RCODE is a successful round-trip, so latency is real.
+                providerHealth.recordSuccess(endpoint, protocolTag, latencyMs.coerceAtLeast(0), now)
+            }
+        }
     }
 
     private fun encryptedFailoverChain(protocol: DnsProtocol): List<DnsProtocol> = when (protocol) {
