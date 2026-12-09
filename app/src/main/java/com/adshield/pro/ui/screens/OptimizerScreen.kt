@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.adshield.pro.core.optimizer.CleanHistoryDigest
 import com.adshield.pro.data.local.preferences.AppSettingsState
 import com.adshield.pro.domain.model.BatteryMode
 import com.adshield.pro.domain.model.BatteryThermalSnapshot
@@ -811,6 +812,19 @@ private fun JunkCleanerTabContent(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
+                        // R7-08: the history existed but nothing summarised it.
+                        val digest = CleanHistoryDigest.of(
+                            settings.cleanHistoryRecords.map {
+                                CleanHistoryDigest.Entry(it.timestampEpochMs, it.bytesRecovered, it.filesDeletedCount)
+                            }
+                        )
+                        CleanHistoryDigest.lines(digest).forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         settings.cleanHistoryRecords.take(6).forEach { rec ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

@@ -79,7 +79,9 @@ data class JunkScanReport(
     val safeAutoCleanBytes: Long,
     val confirmationRequiredBytes: Long,
     val scanDurationMs: Long,
-    val scannedAtEpochMs: Long
+    val scannedAtEpochMs: Long,
+    /** R7-09: the walk hit the scan budget, so the totals are a lower bound. */
+    val scanTruncated: Boolean = false
 )
 
 @Serializable

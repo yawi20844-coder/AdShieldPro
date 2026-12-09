@@ -608,6 +608,13 @@ class AdShieldViewModel @Inject constructor(
             _junkScanReport.value = report
             _healthAssessment.value = optimizerEngine.evaluateCurrentHealth(report.totalRecoverableBytes)
             _isScanningJunk.value = false
+            // R7-10: if the bounded walk stopped early, say so instead of presenting a partial
+            // total as if it were complete.
+            if (report.scanTruncated) {
+                showFeedback(
+                    "Scan stopped after ${com.adshield.pro.core.optimizer.ScanBudget.MAX_FILES} files to stay quick. Run Deep Scan again to look further."
+                )
+            }
         }
     }
 

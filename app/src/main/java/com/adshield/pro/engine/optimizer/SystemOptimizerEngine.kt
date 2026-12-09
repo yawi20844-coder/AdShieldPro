@@ -23,6 +23,10 @@ import com.adshield.pro.domain.model.DeviceHealthAssessment
 import com.adshield.pro.domain.model.GameAppInfo
 import com.adshield.pro.domain.model.GameSessionRecord
 import com.adshield.pro.domain.model.GamingProfile
+import com.adshield.pro.core.optimizer.CleanupBudgetGuard
+import com.adshield.pro.core.optimizer.CleanupValueScore
+import com.adshield.pro.core.optimizer.RamPressureAdvice
+import com.adshield.pro.core.optimizer.ScanBudget
 import com.adshield.pro.domain.model.JunkCandidateItem
 import com.adshield.pro.domain.model.JunkCategory
 import com.adshield.pro.domain.model.JunkCleanMode
@@ -372,6 +376,8 @@ class SystemOptimizerEngine @Inject constructor(
     ): JunkScanReport = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
         val candidates = mutableListOf<JunkCandidateItem>()
+        // R7-09: one scan, one bounded walk - a huge Downloads folder must not stall the UI.
+        val scanBudget = ScanBudget()
 
         fun isExcluded(file: File): Boolean {
             if (isProtectedFromCleaning(file)) return true
@@ -390,7 +396,9 @@ class SystemOptimizerEngine @Inject constructor(
 
         safeCacheDirs.forEach { rootDir ->
             if (rootDir.exists() && rootDir.isDirectory) {
-                rootDir.walkTopDown().maxDepth(5).forEach { file ->
+                rootDir.walkTopDown().maxDepth(5).takeWhile { !scanBudget.exhausted }.forEach { file ->
+                    if (file.isDirectory) { scanBudget.visitDirectory(); return@forEach }
+                    if (!scanBudget.visitFile()) return@forEach
                     if (file.isFile && file.length() > 0L && !isExcluded(file)) {
                         candidates.add(
                             JunkCandidateItem(
@@ -447,7 +455,9 @@ class SystemOptimizerEngine @Inject constructor(
             val thirtyDaysAgoMs = System.currentTimeMillis() - (30L * 24L * 3600L * 1000L)
 
             deepDirs.forEach { dir ->
-                dir.walkTopDown().maxDepth(4).forEach { file ->
+                dir.walkTopDown().maxDepth(4).takeWhile { !scanBudget.exhausted }.forEach { file ->
+                    if (file.isDirectory) { scanBudget.visitDirectory(); return@forEach }
+                    if (!scanBudget.visitFile()) return@forEach
                     if (file.isFile && file.canRead() && file.length() > 0L && !isExcluded(file)) {
                         val lowerName = file.name.lowercase(Locale.US)
                         when {
@@ -523,8 +533,20 @@ class SystemOptimizerEngine @Inject constructor(
             }
         }
 
+        // R7-04: order by what removal is worth - size, age and safety - not size alone, so the
+        // top of the list is the part a person can accept without reading every row.
+        val nowMs = System.currentTimeMillis()
         val distinctCandidates = candidates.distinctBy { it.absolutePath }
-            .sortedByDescending { it.sizeBytes }
+            .sortedWith(
+                compareByDescending<JunkCandidateItem> { item ->
+                    CleanupValueScore.score(
+                        sizeBytes = item.sizeBytes,
+                        ageHours = ((nowMs - item.lastModifiedEpochMs) / 3_600_000L).coerceAtLeast(0L),
+                        requiresConfirmation = item.requiresUserConfirmation,
+                        categoryAutoDeleteSafe = item.category.autoDeleteSafe
+                    )
+                }.thenByDescending { it.sizeBytes }
+            )
 
         val totalBytes = distinctCandidates.sumOf { it.sizeBytes }
         val safeAutoBytes = distinctCandidates.filter { !it.requiresUserConfirmation }.sumOf { it.sizeBytes }
@@ -538,7 +560,8 @@ class SystemOptimizerEngine @Inject constructor(
             safeAutoCleanBytes = safeAutoBytes,
             confirmationRequiredBytes = confirmBytes,
             scanDurationMs = elapsed,
-            scannedAtEpochMs = System.currentTimeMillis()
+            scannedAtEpochMs = System.currentTimeMillis(),
+            scanTruncated = scanBudget.exhausted
         )
     }
 
@@ -629,10 +652,32 @@ class SystemOptimizerEngine @Inject constructor(
             candidates.filter { it.isSelected }
         }
 
+        // R7-02: a run that suddenly covers thousands of files is a scan problem, not a chore.
+        val budgetReview = CleanupBudgetGuard.review(
+            selectedFiles = eligible.size,
+            selectedBytes = eligible.sumOf { it.sizeBytes },
+            automatic = autoOnly
+        )
+        if (!budgetReview.canDeleteAnything) {
+            return@withContext CleanHistoryRecord(
+                id = System.currentTimeMillis(),
+                timestampEpochMs = System.currentTimeMillis(),
+                modeName = mode.title,
+                bytesRecovered = 0L,
+                filesDeletedCount = 0,
+                summary = budgetReview.reason
+            )
+        }
+        val toProcess = if (budgetReview.action == CleanupBudgetGuard.Action.LIMIT_TO_BUDGET) {
+            eligible.take(budgetReview.allowedFiles)
+        } else {
+            eligible
+        }
+
         var recoveredBytes = 0L
         var deletedCount = 0
 
-        for (item in eligible) {
+        for (item in toProcess) {
             val file = File(item.absolutePath)
             // Re-check protection and root containment at delete time: candidate lists can be stale or hand-edited.
             if (isProtectedFromCleaning(file) || !isWithinCleanableRoots(file)) continue
@@ -652,10 +697,15 @@ class SystemOptimizerEngine @Inject constructor(
             modeName = mode.title,
             bytesRecovered = recoveredBytes,
             filesDeletedCount = deletedCount,
-            summary = if (deletedCount > 0) {
-                "Cleaned $deletedCount file(s) (${RuleBasedOptimizationPredictor.formatBytes(recoveredBytes)} recovered)"
-            } else {
-                "Storage already clean (0 redundant files to remove)"
+            summary = buildString {
+                if (deletedCount > 0) {
+                    append("Cleaned $deletedCount file(s) (${RuleBasedOptimizationPredictor.formatBytes(recoveredBytes)} recovered)")
+                } else {
+                    append("Storage already clean (0 redundant files to remove)")
+                }
+                if (budgetReview.action == CleanupBudgetGuard.Action.LIMIT_TO_BUDGET) {
+                    append(". ").append(budgetReview.reason)
+                }
             }
         )
 
@@ -705,6 +755,14 @@ class SystemOptimizerEngine @Inject constructor(
             if (isEmpty()) {
                 add("AdShield Pro memory footprint is healthy (${RuleBasedOptimizationPredictor.formatBytes(after.adShieldJavaHeapUsedBytes)} Java heap). Active VPN protection was preserved without interruption.")
             }
+            // R7-06: graded, honest advice instead of a single generic line.
+            val memoryAdvice = RamPressureAdvice.assess(
+                availableBytes = after.availableRamBytes,
+                totalBytes = after.totalRamBytes,
+                isLowMemory = after.isLowMemoryCondition
+            )
+            add(memoryAdvice.headline)
+            memoryAdvice.suggestions.forEach { add(it) }
         }
 
         RamOptimizationResult(
