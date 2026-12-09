@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,7 +94,10 @@ fun SettingsScreen(
     onAdaptiveConsent: (String, Boolean) -> Unit = { _, _ -> },
     onAdaptiveBreakage: (String) -> Unit = {},
     // --- R5-03: redacted DNS-engine diagnostics for the About screen ---
-    dnsDiagnostics: String = ""
+    dnsDiagnostics: String = "",
+    // --- R10-11: quiet hours ---
+    onToggleQuietHours: (Boolean) -> Unit = {},
+    onChangeQuietHoursWindow: (Int, Int) -> Unit = { _, _ -> }
 ) {
     if (showAboutScreen) {
         AboutScreen(onBack = onCloseAbout, diagnostics = dnsDiagnostics)
@@ -625,6 +629,65 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    // R10-11: quiet hours, previously policy-only with no control.
+                    Text(
+                        text = "Quiet hours",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "Alerts about list updates and housekeeping wait until morning. " +
+                            "Protection-critical alerts - protection stopped or the resolver unreachable - always arrive.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Silence routine alerts at night",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Switch(
+                            checked = settings.quietHoursEnabled,
+                            onCheckedChange = onToggleQuietHours
+                        )
+                    }
+                    if (settings.quietHoursEnabled) {
+                        Text(
+                            text = String.format(
+                                java.util.Locale.ROOT,
+                                "Quiet from %02d:%02d to %02d:%02d.",
+                                settings.quietHoursStartMinute / 60,
+                                settings.quietHoursStartMinute % 60,
+                                settings.quietHoursEndMinute / 60,
+                                settings.quietHoursEndMinute % 60
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            QuietWindowPreset(
+                                label = "22:00–07:00",
+                                selected = settings.quietHoursStartMinute == 22 * 60 && settings.quietHoursEndMinute == 7 * 60,
+                                onClick = { onChangeQuietHoursWindow(22 * 60, 7 * 60) }
+                            )
+                            QuietWindowPreset(
+                                label = "23:00–08:00",
+                                selected = settings.quietHoursStartMinute == 23 * 60 && settings.quietHoursEndMinute == 8 * 60,
+                                onClick = { onChangeQuietHoursWindow(23 * 60, 8 * 60) }
+                            )
+                            QuietWindowPreset(
+                                label = "21:00–06:00",
+                                selected = settings.quietHoursStartMinute == 21 * 60 && settings.quietHoursEndMinute == 6 * 60,
+                                onClick = { onChangeQuietHoursWindow(21 * 60, 6 * 60) }
+                            )
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "Report bypass coverage",
@@ -906,5 +969,27 @@ private fun SettingsSummaryRow(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+/** Small preset chip for the quiet-hours window; keeps three windows one tap apart. */
+@Composable
+private fun QuietWindowPreset(label: String, selected: Boolean, onClick: () -> Unit) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = container
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

@@ -68,6 +68,8 @@ import com.adshield.pro.core.browser.DownloadGuard
 import com.adshield.pro.core.browser.HomographDetector
 import com.adshield.pro.core.browser.PopupPolicy
 import com.adshield.pro.core.browser.UrlSchemePolicy
+import com.adshield.pro.core.presentation.FontScaleLayoutPolicy
+import com.adshield.pro.core.presentation.TouchTargetPolicy
 import com.adshield.pro.engine.browser.BrowserContentBlocker
 import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
@@ -94,6 +96,10 @@ fun BrowserScreen(
     var showBrowserShieldSheet by remember { mutableStateOf(false) }
     // R6-06/R6-07: the address guard and the per-site ledger live for the session.
     var addressNotice by remember { mutableStateOf("") }
+    // R10-09 / R10-10: layout and hit sizes follow the user's font scale.
+    val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    val counterArrangement = FontScaleLayoutPolicy.forCounters(fontScale, count = 3)
+    val iconTarget = TouchTargetPolicy.targetDp(fontScale).dp
     val sessionLedger = remember { BrowserSessionLedger() }
 
     val currentHost = remember(currentPageUrl) {
@@ -125,10 +131,10 @@ fun BrowserScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { webViewRef.value?.goBack() }) {
+                    IconButton(modifier = Modifier.size(iconTarget), onClick = { webViewRef.value?.goBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                    IconButton(onClick = { webViewRef.value?.goForward() }) {
+                    IconButton(modifier = Modifier.size(iconTarget), onClick = { webViewRef.value?.goForward() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
                     }
 
@@ -156,11 +162,11 @@ fun BrowserScreen(
                         modifier = Modifier.weight(1f)
                     )
 
-                    IconButton(onClick = { webViewRef.value?.reload() }) {
+                    IconButton(modifier = Modifier.size(iconTarget), onClick = { webViewRef.value?.reload() }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Reload")
                     }
 
-                    IconButton(onClick = { showBrowserShieldSheet = true }) {
+                    IconButton(modifier = Modifier.size(iconTarget), onClick = { showBrowserShieldSheet = true }) {
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = "Browser Shield Controls",
@@ -200,7 +206,7 @@ fun BrowserScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val counters: @Composable () -> Unit = {
                         Text(
                             text = "Blocked Ads: $blockedSubresources",
                             style = MaterialTheme.typography.labelMedium,
@@ -217,6 +223,12 @@ fun BrowserScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = CyberCyan
                         )
+                    }
+
+                    if (counterArrangement == FontScaleLayoutPolicy.Arrangement.STACKED) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { counters() }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { counters() }
                     }
 
                     if (currentHost.isNotEmpty()) {

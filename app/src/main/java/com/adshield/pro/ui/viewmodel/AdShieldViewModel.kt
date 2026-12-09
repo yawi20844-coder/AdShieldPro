@@ -1014,6 +1014,29 @@ class AdShieldViewModel @Inject constructor(
         }
     }
 
+    // --- R9-06 / R10-11: quiet hours, now reachable from Settings ---
+    fun setQuietHoursEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = settingsState.value
+            preferencesRepository.updateQuietHours(
+                enabled = enabled,
+                startMinuteOfDay = current.quietHoursStartMinute,
+                endMinuteOfDay = current.quietHoursEndMinute
+            )
+        }
+    }
+
+    fun setQuietHoursWindow(startMinuteOfDay: Int, endMinuteOfDay: Int) {
+        viewModelScope.launch {
+            val current = settingsState.value
+            preferencesRepository.updateQuietHours(
+                enabled = current.quietHoursEnabled,
+                startMinuteOfDay = startMinuteOfDay,
+                endMinuteOfDay = endMinuteOfDay
+            )
+        }
+    }
+
     fun setDarkThemePreference(pref: DarkThemePreference) {
         viewModelScope.launch {
             preferencesRepository.setDarkThemePreference(pref)

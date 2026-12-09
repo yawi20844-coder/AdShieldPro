@@ -37,6 +37,16 @@ import com.adshield.pro.core.presentation.ProtectionBannerModel
 import com.adshield.pro.core.presentation.SettingsSearchCatalog
 import com.adshield.pro.domain.model.TimeBucketStat
 import com.adshield.pro.ui.theme.AlertRed
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.adshield.pro.core.presentation.AnnouncementPolicy
+import com.adshield.pro.core.presentation.ContrastCalculator
+import com.adshield.pro.core.presentation.ScreenReaderLabels
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldPrimary
 import com.adshield.pro.ui.theme.WarningAmber
@@ -61,13 +71,46 @@ fun ProtectionBannerCard(
         ProtectionBannerModel.Tone.INFO -> CyberCyan
         ProtectionBannerModel.Tone.OK -> EmeraldPrimary
     }
+    // R10-07: the palette is a starting point, not a guarantee. Amber on a light surface fails
+    // WCAG AA, so the title colour is pushed until it passes.
+    val surface = MaterialTheme.colorScheme.surface
+    val surfaceIsLight = surface.luminance() > 0.5f
+    val accentText = Color(
+        ContrastCalculator.ensureRatio(
+            color = accent.toArgb(),
+            background = surface.toArgb(),
+            target = ContrastCalculator.AA_NORMAL,
+            towardWhite = !surfaceIsLight
+        )
+    )
+    // R10-08: a screen reader must announce a protection change immediately, and must not repeat
+    // a banner it has already read.
+    val announcement = AnnouncementPolicy.modeFor(
+        if (banner.tone == ProtectionBannerModel.Tone.CRITICAL) {
+            AnnouncementPolicy.Event.PROTECTION_STOPPED
+        } else {
+            AnnouncementPolicy.Event.COUNTER_CHANGED
+        }
+    )
+    val spoken = ScreenReaderLabels.protectionStatus(banner.title, banner.detail)
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = spoken
+                if (announcement != AnnouncementPolicy.Mode.NONE) {
+                    liveRegion = if (announcement == AnnouncementPolicy.Mode.ASSERTIVE) {
+                        LiveRegionMode.Assertive
+                    } else {
+                        LiveRegionMode.Polite
+                    }
+                }
+            },
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.12f)),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(text = banner.title, style = MaterialTheme.typography.titleSmall, color = accent, fontWeight = FontWeight.Bold)
+            Text(text = banner.title, style = MaterialTheme.typography.titleSmall, color = accentText, fontWeight = FontWeight.Bold)
             if (banner.detail.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
