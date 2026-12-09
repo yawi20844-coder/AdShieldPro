@@ -304,6 +304,22 @@ EVIDENCE = {
                "note": "Both actions fire a broadcast and change state immediately. A mis-tap on a "
                        "notification is easy, and the only recovery is reopening the app. Related to "
                        "EV-060."},
+    "EV-063": {"what": "Three parallel profile concepts: ProtectionMode (persisted, drives the UI), "
+                       "AetherPlaybook.Profile (tested, defaults to BALANCED, never receives user state) and "
+                       "GamingProfile (persisted separately); the user's chosen mode never reaches the "
+                       "profile logic that decides what is blocked",
+               "test": "AetherPlaybook.Profile is exercised by a unit test, but no test asserts the persisted "
+                       "ProtectionMode reaches it", "commit": "pre-329a997", "state": "Implemented",
+               "note": "allowedUnderProfile and suggestBlockRules are called with the default BALANCED "
+                       "argument from the only call sites, so a user on a stricter mode is evaluated as "
+                       "balanced in the playbook path. This is the split-brain shape: real tested logic, "
+                       "never connected to the setting the user changes."},
+    "EV-064": {"what": "No personalisation concept exists: 45 preference keys are one flat global scope, so "
+                       "every setting applies to every app and every situation equally",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "The only granularity is EXCLUDED_PACKAGES, a set of bypassed packages. There is no "
+                       "per-app mode, no per-situation setting, no named configuration the user can switch "
+                       "between or share."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",

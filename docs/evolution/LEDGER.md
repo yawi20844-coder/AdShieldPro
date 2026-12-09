@@ -716,6 +716,61 @@ rejected and counted in the status assessment, not rendered here.
 | R15-F49 | The alert's tone and wording do not panic | Proposed | — | Medium |
 | R15-F50 | A notification's claim about blocking is bounded like every other claim | Proposed | — | Critical |
 
+## Round 16 — Personalization and User-Controlled Profiles
+
+| ID | Feature | Status | Evidence | Priority |
+|---|---|---|---|---|
+| R16-F01 | The chosen protection mode actually reaches the profile logic | Proposed | EV-063 | Critical |
+| R16-F02 | The three profile concepts collapse into one | Proposed | EV-063 | Critical |
+| R16-F03 | A test asserts every setting the UI offers is read by the engine | Proposed | EV-063 | Critical |
+| R16-F04 | A setting that does nothing is removed or marked unfinished | Proposed | — | Critical |
+| R16-F05 | A protection profile is a named, shareable configuration | Proposed | EV-064 | High |
+| R16-F06 | An imported profile is previewed and never silently applied | Proposed | — | High |
+| R16-F07 | A profile cannot be imported from an untrusted source without a warning | Proposed | — | High |
+| R16-F08 | Per-app mode overrides exist where they are meaningful | Proposed | EV-064 | High |
+| R16-F09 | An override states which app it applies to in every list it appears | Proposed | — | High |
+| R16-F10 | The number of overrides is always visible | Proposed | — | Medium |
+| R16-F11 | A profile change is one action with an undo | Proposed | EV-060 | High |
+| R16-F12 | Personalisation never weakens protection without saying so | Proposed | EV-064 | Critical |
+| R16-F13 | A default is one the user would choose if they read it | Proposed | — | High |
+| R16-F14 | A user can return to the default in one action | Proposed | — | High |
+| R16-F15 | A profile records what it changed so the user can learn from it | Proposed | — | Medium |
+| R16-F16 | Settings are organised around situations rather than keys | Proposed | — | Medium |
+| R16-F17 | A situation bundle never hides a setting that contradicts it | Proposed | — | High |
+| R16-F18 | Personalisation does not extend to identifying the user | Proposed | — | Critical |
+| R16-F19 | An exported profile contains no data about the user | Proposed | — | Critical |
+| R16-F20 | An export is named with the date and the app version | Proposed | — | Medium |
+| R16-F21 | An older export imports with its unknown keys reported | Proposed | — | High |
+| R16-F22 | A profile change does not restart the tunnel | Proposed | — | High |
+| R16-F23 | Profiles are covered by the same claim checks as the rest of the app | Proposed | — | Critical |
+| R16-F24 | A profile cannot enable a setting the platform cannot support | Proposed | EV-052 | High |
+| R16-F25 | The user can see which profile they are on from any screen | Proposed | — | Medium |
+| R16-F26 | Customisation is reachable but not required | Proposed | — | High |
+| R16-F27 | A change to a profile is logged with what it changed | Proposed | — | High |
+| R16-F28 | A profile can be duplicated before editing | Proposed | — | Medium |
+| R16-F29 | Per-app overrides are listed in one place | Proposed | — | High |
+| R16-F30 | Removing an override states what the app returns to | Proposed | — | High |
+| R16-F31 | A profile's effect on blocking is measurable before it is kept | Proposed | — | High |
+| R16-F32 | Personalisation settings are included in the backup rules deliberately | Proposed | — | Medium |
+| R16-F33 | A profile cannot lower protection while the dashboard claims otherwise | Proposed | EV-064 | Critical |
+| R16-F34 | Import is a pure function so the diff can be tested without the UI | Proposed | — | High |
+| R16-F35 | A malformed import changes nothing | Proposed | — | Critical |
+| R16-F36 | The profile list states each profile's intended trade | Proposed | — | High |
+| R16-F37 | Personalisation is disabled where the algorithm cannot honour it | Proposed | EV-063 | Critical |
+| R16-F38 | A user's customisation survives an app update | Proposed | — | Critical |
+| R16-F39 | A profile can be described in one sentence to support | Proposed | — | Medium |
+| R16-F40 | The default configuration is a test fixture, not an accident | Proposed | — | High |
+| R16-F41 | A profile cannot be applied while a conflicting operation is running | Proposed | — | Medium |
+| R16-F42 | The user is told which settings a profile left alone | Proposed | — | Medium |
+| R16-F43 | Personalisation has no effect on the privacy of the user's data | Proposed | — | Critical |
+| R16-F44 | The interface states when a profile is not the source of a setting | Proposed | — | High |
+| R16-F45 | A profile that cannot be fully applied is refused rather than partly applied | Proposed | EV-052 | High |
+| R16-F46 | The number of customisable keys is not presented as a feature | Proposed | — | Medium |
+| R16-F47 | A customisation is reversible from where it was made | Proposed | — | High |
+| R16-F48 | The profile concept is documented before it is built | Proposed | EV-063 | High |
+| R16-F49 | A user can compare two profiles before choosing | Proposed | — | High |
+| R16-F50 | A customisation that reduces protection requires a confirmation naming the trade | Proposed | — | High |
+
 ## Round 18 — Advanced Statistics and Analytics
 
 | ID | Feature | Status | Evidence | Priority |
@@ -734,4 +789,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 639.** Rounds with no qualifying records are omitted.
+**Rendered records: 689.** Rounds with no qualifying records are omitted.
