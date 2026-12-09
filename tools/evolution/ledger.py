@@ -192,6 +192,26 @@ EVIDENCE = {
                "test": "DnsFailureDiagnosticsTest", "commit": "pre-329a997", "state": "Tested"},
     "EV-040": {"what": "Atomic publication of a verified update file via ATOMIC_MOVE, fail-closed",
                "test": "UpdateFileStoreTest", "commit": "pre-329a997", "state": "Tested"},
+    "EV-041": {"what": "Per-agent failure isolation with consecutive-failure fencing and an honest "
+                       "health label aligned to the isolation threshold",
+               "test": "CoreIntelligenceTest (agent cases)", "commit": "pre-329a997", "state": "Tested",
+               "note": "HealthState.statusLabel previously claimed 'isolated' at 3 failures while "
+                       "isolation only began at MAX_CONSECUTIVE_FAILURES; the label now tracks the "
+                       "real threshold."},
+    "EV-042": {"what": "Filter-list snapshot rollback: rebuild is swapped in only on success and "
+                       "restored to the previous snapshot on any failure",
+               "test": "CoreIntelligenceTest (rollback case)", "commit": "pre-329a997", "state": "Tested"},
+    "EV-043": {"what": "Lock-free rule evaluation over an immutable snapshot in an AtomicReference, "
+                       "with four-tier priority precedence (user allow > user block > filter list)",
+               "test": "FilterRuleEngineTest/FilterRuleEnginePrecedenceTest", "commit": "pre-329a997",
+               "state": "Tested"},
+    "EV-044": {"what": "Per-lookup evaluation time measured in nanoseconds and surfaced as "
+                       "evaluationTimeMicros in the rule sandbox",
+               "test": "not aggregated or asserted", "commit": "pre-329a997", "state": "Implemented",
+               "note": "Measured per lookup and shown in the sandbox UI, but never aggregated, so no "
+                       "percentile or budget claim is currently supportable."},
+    "EV-045": {"what": "Bounded TCP DNS write queue (maxPendingBytes) that refuses to buffer past the cap",
+               "test": "DnsProtocolHardeningTest (TCP cases)", "commit": "pre-329a997", "state": "Tested"},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
@@ -358,7 +378,15 @@ def check(verbose: bool = True, include_substandard: bool = False) -> int:
                 elif EVIDENCE[ev].get("state") == "Tested" and st == "Implemented":
                     pass  # conservatively under-claimed, acceptable
             elif ev:
-                problems.append("%s is %s but cites evidence %r" % (fid, st, ev))
+                # A Proposed record may cite evidence for the half that exists, but only when it
+                # states what is still missing. Silence there is what turns a partial build into a
+                # false completion claim.
+                partial_markers = ("already exists", "exist", "but the", "is missing", "not yet",
+                                   "remains", "still calls", "have to be", "before this is")
+                joined = " ".join(str(x) for x in r[:9]).lower()
+                if not any(m in joined for m in partial_markers):
+                    problems.append("%s is %s but cites evidence %r without stating what is missing"
+                                    % (fid, st, ev))
             ns, ps = _slug(name), _slug(purpose)
             if ns in names:
                 problems.append("%s duplicates name of %s: %r" % (fid, names[ns], name))

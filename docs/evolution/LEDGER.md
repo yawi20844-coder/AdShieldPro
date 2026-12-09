@@ -118,31 +118,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R05-F01 | Typed failure taxonomy for the service start path | Proposed | — | High |
-| R05-F02 | Exponential restart backoff with a hard cap | Proposed | — | High |
-| R05-F03 | Post-boot restore verification with an honest outcome | Proposed | — | High |
-| R05-F04 | Database corruption recovery instead of a crash loop | Proposed | — | High |
-| R05-F05 | Single-flight protection against concurrent recovery | Proposed | — | High |
-| R05-F06 | Resolver circuit breaker driven by measured health | Proposed | — | High |
-| R05-F07 | Fail-closed resolution when every endpoint is broken | Proposed | — | Critical |
-| R05-F08 | Partial statistics write recovery across process death | Proposed | — | Medium |
-| R05-F10 | Tunnel rebuild on network transition instead of restart | Proposed | — | High |
-| R05-F11 | Watchdog for a stalled tunnel read loop | Proposed | — | High |
-| R05-F12 | Wait-free bounded error ring for recovery evidence | Proposed | — | Medium |
-| R05-F13 | Explicit total deadline per DNS query | Proposed | — | High |
-| R05-F14 | Answer replay protection using the in-flight set | Proposed | — | High |
-| R05-F15 | Time-skew detection with actionable guidance | Proposed | — | Medium |
-| R05-F16 | Corrupt filter-list recovery on start | Proposed | — | High |
-| R05-F19 | Upstream answer sanity floor | Proposed | — | High |
-| R05-F21 | Last-known-good resolver configuration | Proposed | — | High |
-| R05-F22 | Self-healing rule index rebuild | Proposed | — | High |
-| R05-F26 | Preserve user rules through every failure recovery | Proposed | — | Critical |
-| R05-F27 | Escape hatch for a failing resolver without losing history | Proposed | — | High |
-| R05-F28 | Failure-path coverage requirement for new public functions | Proposed | — | Medium |
-| R05-F29 | Diagnostic preview before any share | Proposed | — | High |
-| R05-F43 | Notification permission denial is handled, not ignored | Implemented | EV-026 | High |
-| R05-F49 | Recovery from a partially written settings snapshot | Proposed | — | Medium |
-| R05-F50 | Guarded degradation when the analysis pipeline throws | Proposed | — | High |
+| R05-F01 | Adaptive rules revert on a user breakage report without waiting for probation to expire | Implemented | EV-006 | Critical |
+| R05-F02 | A rule that causes repeated resolution failures is reverted, not extended | Implemented | EV-006 | Critical |
+| R05-F03 | Probation extensions are capped so a noisy rule cannot live forever | Implemented | EV-006 | High |
+| R05-F04 | Consent is required before an adaptive rule can be active | Proposed | — | Critical |
+| R05-F05 | Withdrawing consent revokes the rule immediately | Proposed | — | Critical |
+| R05-F06 | A reverted rule can never re-block without a fresh consent | Proposed | — | Critical |
+| R05-F07 | Rule history is bounded so recovery records cannot exhaust storage | Proposed | — | Medium |
+| R05-F08 | A failed rule-engine rebuild restores the previous snapshot | Implemented | EV-042 | Critical |
+| R05-F09 | Recovery from a corrupt list cache falls back to the backup copy | Implemented | EV-025 | Critical |
+| R05-F10 | Recovery never replaces a good list with an empty one | Proposed | — | Critical |
+| R05-F11 | An agent that fails repeatedly is fenced off rather than retried forever | Implemented | EV-041 | High |
+| R05-F12 | The agent health label matches the actual isolation threshold | Implemented | EV-041 | High |
+| R05-F13 | An agent failure never propagates into the DNS path | Implemented | EV-017 | Critical |
+| R05-F14 | A pooled query that keeps failing is demoted rather than retried first | Proposed | — | High |
+| R05-F15 | A provider that recovers is promoted back without a restart | Proposed | — | High |
+| R05-F16 | Recovery state survives a process restart | Proposed | — | Medium |
+| R05-F17 | A recovery action is recorded so it can be explained later | Proposed | — | High |
+| R05-F18 | A repeated identical failure is reported once, not once per query | Proposed | — | Medium |
+| R05-F19 | A failure that clears is closed, not left open forever | Proposed | — | High |
+| R05-F20 | The app distinguishes recoverable from permanent failures | Proposed | — | High |
+| R05-F21 | Backoff is bounded and never exceeds the user's patience | Proposed | — | High |
+| R05-F22 | Recovery attempts never block the query path | Proposed | — | High |
+| R05-F23 | A stale success never outranks a recent failure | Proposed | — | High |
+| R05-F24 | Recovery respects the user's pause | Proposed | — | Critical |
+| R05-F25 | A recovery that changes persisted state offers an undo | Proposed | — | High |
+| R05-F26 | The tunnel recovers from a dropped interface without user action | Proposed | — | Critical |
+| R05-F27 | A rebuild uses the current settings, not the ones captured at start | Proposed | — | High |
+| R05-F28 | Repeated rebuilds back off instead of thrashing | Proposed | — | High |
+| R05-F29 | Recovery gives up and reports rather than looping forever | Proposed | — | Critical |
+| R05-F30 | A recovered component clears its failure indicator | Proposed | — | High |
+| R05-F31 | Recovery never fabricates a success to clear an error | Proposed | — | Critical |
+| R05-F32 | An unhandled exception during recovery is caught and reported | Proposed | — | Critical |
+| R05-F33 | Recovery work is cancelled when the service stops | Proposed | — | High |
+| R05-F34 | A rule revert is visible in the UI, not just in the log | Proposed | — | High |
+| R05-F35 | The adaptive engine can be switched off entirely | Proposed | — | High |
+| R05-F36 | Recovery is attempted at most once per failure event | Proposed | — | High |
+| R05-F37 | A partial recovery reports what is still broken | Proposed | — | High |
+| R05-F38 | Recovery from a failed update leaves the running app untouched | Proposed | — | Critical |
+| R05-F39 | A cancelled operation is never recorded as a failure | Proposed | — | High |
+| R05-F40 | Recovery does not change which provider the user chose | Proposed | — | Critical |
+| R05-F41 | Cross-provider rescue is reported when it happens | Proposed | — | Medium |
+| R05-F42 | A rescue that also fails reports both attempts | Proposed | — | High |
+| R05-F43 | Recovery never runs while the device is in a low-battery state | Proposed | — | Medium |
+| R05-F44 | Recovery history is bounded like rule history | Proposed | — | Medium |
+| R05-F45 | A recovery that would disable blocking requires confirmation | Proposed | — | Critical |
+| R05-F46 | The recovery path is exercised by tests, not assumed | Proposed | — | High |
+| R05-F47 | A user can force a recovery when the automatic path has given up | Proposed | — | High |
+| R05-F48 | Recovery outcomes are counted so a persistent problem is visible | Proposed | — | Medium |
+| R05-F49 | Automatic changes are listed in one place the user can review | Proposed | — | High |
+| R05-F50 | Every automatic change can be undone from that same surface | Proposed | — | High |
 
 ## Round 06 — Intelligent Resource and Memory Management
 
@@ -158,8 +183,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R07-F46 | Verify wildcard matching is linear | Proposed | — | High |
-| R07-F47 | Bound analysis work per query | Proposed | — | High |
+| R07-F01 | Rule evaluation exposes a real latency distribution, not a single sample | Proposed | — | High |
+| R07-F02 | A latency budget is enforced in the test suite | Proposed | — | High |
+| R07-F03 | Evaluation does not allocate a list per lookup | Proposed | — | Medium |
+| R07-F04 | Precedence order is proven, not assumed | Implemented | EV-043 | Critical |
+| R07-F05 | Rule lookup never blocks a reader during an update | Implemented | EV-043 | High |
+| R07-F06 | A snapshot swap is a single memory publication | Proposed | — | High |
+| R07-F07 | Settings reads stay off the per-query path | Proposed | EV-027 | High |
+| R07-F08 | The settings memo invalidates on every write without enumerating write sites | Implemented | EV-027 | High |
+| R07-F09 | The cache is checked before the rule engine is consulted | Proposed | — | High |
+| R07-F10 | Coalescing happens before upstream work, not after | Implemented | EV-037 | High |
+| R07-F11 | A warm cache makes cold-start cost irrelevant to the first screen | Proposed | — | Medium |
+| R07-F12 | Persistence of cache entries is off by default | Proposed | — | Critical |
+| R07-F13 | TCP DNS write buffering is bounded and refuses rather than growing | Implemented | EV-045 | Critical |
+| R07-F14 | Reliable delivery is never confused with delivery that has not happened | Proposed | — | High |
+| R07-F15 | Expiring idle connections is cheap and does not walk a live connection | Proposed | — | Medium |
+| R07-F16 | Upstream latency feeds the health model without re-measuring | Implemented | EV-002 | High |
+| R07-F17 | Health statistics are computed from a bounded sample | Implemented | EV-002 | High |
+| R07-F18 | A latency percentile is never reported from fewer than the floor | Implemented | EV-002 | Critical |
+| R07-F19 | Rule parsing cost is paid once, at load, and never per query | Proposed | — | High |
+| R07-F20 | Duplicate rules are collapsed at load rather than compared at query time | Proposed | — | Medium |
+| R07-F21 | A large list is loaded off the main thread | Proposed | — | High |
+| R07-F22 | Cold start does not parse every list before showing the screen | Proposed | — | High |
+| R07-F23 | The agent cadence is bounded so analysis cannot dominate the CPU | Proposed | — | High |
+| R07-F24 | Agent work has a wall-clock budget and reports when it exceeds it | Implemented | EV-041 | Medium |
+| R07-F25 | Statistics writes are batched off the query path | Proposed | — | High |
+| R07-F26 | A flush interval is short enough that a crash does not lose the day | Proposed | — | High |
+| R07-F27 | The dashboard does not recompute aggregates on every frame | Proposed | — | Medium |
+| R07-F28 | List updates do not pause filtering | Proposed | — | Critical |
+| R07-F29 | Evaluation results carry their own timing for the sandbox only | Proposed | — | High |
+| R07-F30 | Name resolution cost is measured end to end, not per component | Proposed | — | High |
+| R07-F31 | Slow queries are counted, not individually logged | Proposed | — | Critical |
+| R07-F32 | Query concurrency is capped below what would saturate the radio | Proposed | — | Medium |
+| R07-F33 | The rule sandbox does not run on the query path | Proposed | — | Medium |
+| R07-F34 | Memory held by the rule engine is reported before it becomes a problem | Proposed | — | Medium |
+| R07-F35 | A snapshot is released promptly after it is replaced | Proposed | — | High |
+| R07-F36 | Loading a new list does not double peak memory | Proposed | — | High |
+| R07-F37 | The resolver does not construct diagnostics strings unless they are read | Proposed | — | Medium |
+| R07-F38 | Cold and warm paths are measured separately | Proposed | — | High |
+| R07-F39 | Percentiles are used instead of averages for latency | Proposed | — | High |
+| R07-F40 | A performance claim must cite a measurement in this repository | Proposed | — | High |
+| R07-F41 | The timing instrument itself is budgeted and cannot dominate | Proposed | — | Medium |
+| R07-F42 | Debug builds may instrument, release builds do not slow down for it | Proposed | — | Medium |
+| R07-F43 | A regression between two builds is detectable by comparing the same corpus | Proposed | — | High |
+| R07-F44 | List update cost is measured and bounded | Proposed | — | Medium |
+| R07-F45 | The app reports what it does not measure | Proposed | — | High |
+| R07-F46 | No performance figure is synthesised from a model | Proposed | — | Critical |
+| R07-F47 | The performance work is staged so a regression can be reverted alone | Proposed | — | High |
+| R07-F48 | A performance change that cannot be measured is not shipped | Proposed | — | Critical |
+| R07-F49 | The blocking decision does not wait on the statistics writer | Proposed | — | Critical |
+| R07-F50 | Repeated evaluation of the same name in one window is cheap and idempotent | Proposed | — | Medium |
 
 ## Round 08 — Battery Efficiency and Power Management
 
@@ -220,4 +293,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 135.** Rounds with no qualifying records are omitted.
+**Rendered records: 208.** Rounds with no qualifying records are omitted.
