@@ -164,6 +164,14 @@ ksp {
     arg("room.incremental", "true")
 }
 
+// Room exports the same schema file from every variant. Debug and release KSP tasks can run in
+// parallel during lint/build verification, which intermittently produces an "Empty schema file"
+// failure when one variant reads the file while the other is writing it. Serialize release KSP
+// after debug KSP without disabling Gradle's parallel execution for unrelated tasks.
+tasks.matching { it.name.startsWith("kspRelease") }.configureEach {
+    mustRunAfter(tasks.matching { it.name.startsWith("kspDebug") })
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
