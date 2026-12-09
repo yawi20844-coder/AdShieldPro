@@ -25,7 +25,7 @@ Rules for every round, without exception:
 | 8 | Background work and battery | ✅ done, CI green (10/10) |
 | 9 | Alerts, quiet hours and focus | ✅ done, CI green (10/10) |
 | 10 | Accessibility | ✅ done, CI green (10/10) |
-| 11 | Localization | planned |
+| 11 | Localization | ✅ done, CI green (10/10) |
 | 12 | Threat intelligence | planned |
 | 13 | Update and release integrity | planned |
 | 14 | Backup, restore and portability | planned |
