@@ -45,7 +45,7 @@ object LocalizationGlossary {
         Term("pause_protection", "Pause protection", "I-pause ang proteksyon"),
         Term("resume_protection", "Resume protection", "Ipagpatuloy ang proteksyon"),
         Term("export_settings", "Export settings", "I-export ang mga setting"),
-        Term("blocked_count", "%1$d blocked", "%1\$d ang naharang"),
+        Term("blocked_count", "%1\$d blocked", "%1\$d ang naharang"),
         Term("allowed_count", "%1\$d allowed", "%1\$d ang pinayagan"),
         Term("queries_count", "%1\$d queries answered", "%1\$d query ang sinagot"),
     )
