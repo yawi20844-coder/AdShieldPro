@@ -17,7 +17,7 @@ object VpnCoexistenceAdvisor {
 
     data class State(
         val ourServiceRunning: Boolean,
-        val otherVpnActive: Boolean,
+        val otherVpnActive: Boolean = false,
         val alwaysOnVpnIsOurs: Boolean = false,
         val lockdownEnabled: Boolean = false,
         val privateDns: PrivateDns = PrivateDns.UNKNOWN,
