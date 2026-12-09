@@ -50,6 +50,9 @@ on:
       - "tools/**"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   core-suite:
     runs-on: ubuntu-latest
@@ -73,6 +76,19 @@ jobs:
         # stderr is merged so a compile error is captured in the log this workflow can report on.
         run: tools/build-standalone.sh 2>&1 | tee /tmp/core-suite.log
 
+      - name: Assert suite result
+        run: |
+          grep 'SUMMARY ' /tmp/core-suite.log | while IFS= read -r line; do
+            echo "::notice::$line"
+          done
+          if ! grep -q "failed=0" /tmp/core-suite.log; then
+            echo "Core suite reported failures"
+            grep -E 'FAIL|failed=' /tmp/core-suite.log | tail -80 | while IFS= read -r line; do
+              echo "::error::$line"
+            done || true
+            exit 1
+          fi
+
       - name: Report failure details where they can be read
         if: failure()
         env:
@@ -87,15 +103,3 @@ jobs:
           gh api --method POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
             -F body=@/tmp/report.md > /dev/null || echo "could not post commit comment"
 
-      - name: Assert suite result
-        run: |
-          grep 'SUMMARY ' /tmp/core-suite.log | while IFS= read -r line; do
-            echo "::notice::$line"
-          done
-          if ! grep -q "failed=0" /tmp/core-suite.log; then
-            echo "Core suite reported failures"
-            grep -E 'FAIL|failed=' /tmp/core-suite.log | tail -80 | while IFS= read -r line; do
-              echo "::error::$line"
-            done || true
-            exit 1
-          fi
