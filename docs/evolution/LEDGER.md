@@ -992,7 +992,56 @@ rejected and counted in the status assessment, not rendered here.
 
 | ID | Feature | Status | Evidence | Priority |
 |---|---|---|---|---|
-| R21-F01 | Privacy budget per feature | Proposed | — | High |
+| R21-F01 | A fresh install does not send every hostname to a third party by default | Proposed | EV-069 | Critical |
+| R21-F02 | The upstream choice states who can see which names | Proposed | EV-069 | Critical |
+| R21-F03 | An on-device resolution path exists for users who cannot accept an upstream | Proposed | EV-069 | Critical |
+| R21-F04 | A custom upstream cannot be set to a plaintext endpoint | Proposed | — | Critical |
+| R21-F05 | A custom upstream cannot point at a bare IP address | Proposed | — | High |
+| R21-F06 | Certificate validation is never disabled for any upstream | Proposed | — | Critical |
+| R21-F07 | The app states whether it observes queries and where they go | Proposed | EV-069 | Critical |
+| R21-F08 | Query logging is off unless enabled, and the setting is separate from resolution | Proposed | — | Critical |
+| R21-F09 | A bypass exception does not silently leak the name to an upstream | Proposed | — | High |
+| R21-F10 | The app makes no request of its own unless the user asks for one | Proposed | — | Critical |
+| R21-F11 | Every outbound request is listed in one place in the app | Proposed | — | High |
+| R21-F12 | A request the user did not enable cannot be triggered by a remote response | Proposed | — | Critical |
+| R21-F13 | A downloaded list cannot instruct the app to change a setting | Proposed | — | Critical |
+| R21-F14 | A download is verified against a signature or a pinned digest before use | Proposed | — | High |
+| R21-F15 | A failed list update never leaves the app with no rules | Proposed | — | Critical |
+| R21-F16 | The app does not use a device identifier in any request | Proposed | — | Critical |
+| R21-F17 | A user can see what the app has sent and when | Proposed | — | High |
+| R21-F18 | A DNS response cannot redirect the app to another upstream | Proposed | — | High |
+| R21-F19 | The app does not resolve a name it has blocked | Proposed | — | Critical |
+| R21-F20 | A cache hit does not reach the upstream | Proposed | — | High |
+| R21-F21 | The cache does not outlive the retention the user chose | Proposed | EV-049 | High |
+| R21-F22 | The cache is not usable by another app | Proposed | — | High |
+| R21-F23 | Traffic that bypasses the resolver is stated | Proposed | — | High |
+| R21-F24 | A screenshot of any privacy screen leaks nothing specific | Proposed | — | High |
+| R21-F25 | Opening the app does not reveal the previous screen to a shoulder | Proposed | — | Medium |
+| R21-F26 | The privacy screen states what the app cannot do | Proposed | — | High |
+| R21-F27 | A privacy claim is backed by a fact the user can check | Proposed | — | High |
+| R21-F28 | The manifest requests no permission that could collect more than the feature needs | Proposed | — | Critical |
+| R21-F29 | The app does not read the advertising identifier | Proposed | — | Critical |
+| R21-F30 | The app does not use an analytics SDK | Proposed | — | Critical |
+| R21-F31 | Filter lists are fetched only over encrypted transport from pinned hosts | Proposed | — | Critical |
+| R21-F32 | An update check does not disclose the installed version to a third party | Proposed | — | High |
+| R21-F33 | The app can run with no network permission granted at all | Proposed | — | High |
+| R21-F34 | A name is never written to a location another app can read | Proposed | — | Critical |
+| R21-F35 | The privacy settings are auditable in one place | Proposed | — | High |
+| R21-F36 | A change that reduces privacy is confirmed with what it exposes | Proposed | — | High |
+| R21-F37 | The app's own diagnostics do not contain names unless asked | Proposed | EV-068 | Critical |
+| R21-F38 | A user can verify the app is not observing them by turning it off | Proposed | — | High |
+| R21-F39 | The on-device claim is stated as a boundary, not as a guarantee | Proposed | EV-069 | Critical |
+| R21-F40 | A resolver outage does not cause the app to fall back to a plaintext upstream | Proposed | — | Critical |
+| R21-F41 | A cross-provider fallback does not multiply who sees a name | Proposed | — | High |
+| R21-F42 | The app does not fingerprint the device to persist a setting | Proposed | — | Critical |
+| R21-F43 | A privacy regression is a release blocker | Proposed | — | Critical |
+| R21-F44 | The privacy promise is written as what the code does | Proposed | — | High |
+| R21-F45 | A user can compare the default configuration against a stricter one | Proposed | — | High |
+| R21-F46 | The app does not require an account, an email or a sign-in | Proposed | — | Critical |
+| R21-F47 | Deleting app data restores a genuine default state | Proposed | — | High |
+| R21-F48 | The app's stated purpose does not include anything it does not do | Proposed | — | Medium |
+| R21-F49 | The resolver's upstream is visible from the main screen | Proposed | EV-069 | High |
+| R21-F50 | A privacy-relevant default cannot be changed silently by an update | Proposed | — | Critical |
 
 ## Round 29 — Security Events and Incident Management
 
@@ -1000,4 +1049,4 @@ rejected and counted in the status assessment, not rendered here.
 |---|---|---|---|---|
 | R29-F01 | Incident model with an explicit lifecycle | Proposed | — | High |
 
-**Rendered records: 885.** Rounds with no qualifying records are omitted.
+**Rendered records: 934.** Rounds with no qualifying records are omitted.

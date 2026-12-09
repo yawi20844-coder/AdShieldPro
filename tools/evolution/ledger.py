@@ -351,6 +351,13 @@ EVIDENCE = {
                "note": "The only FileOutputStream uses are the tunnel interface descriptor and a filter-list "
                        "download to cache. Nothing the user can produce leaves the app, so every record in "
                        "this round is new work rather than a correction."},
+    "EV-069": {"what": "The default upstream is https://cloudflare-dns.com/dns-query, so a fresh install sends "
+                       "every hostname it resolves to a third party, and no on-device or system-resolver "
+                       "upstream option exists",
+               "test": "not asserted in a test", "commit": "pre-329a997", "state": "Implemented",
+               "note": "DohEndpoint validates custom URLs carefully - https only, hostname or IP literal, no "
+                       "user info, no fragment, no whitespace - so the plumbing is good. The gap is the "
+                       "default itself and the absence of any upstream that keeps names off the network."},
     "BASE-DNS": {"what": "Wire-format DNS engine, DoH/DoH3/DoT/UDP-TCP, fail-closed",
                  "test": "DnsProtocolHardeningTest", "commit": "pre-329a997", "state": "Tested"},
     "BASE-RULES": {"what": "Lock-free filter rule engine with 4 priority tiers",
