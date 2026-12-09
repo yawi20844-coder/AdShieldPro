@@ -228,7 +228,9 @@ class AdShieldVpnService : VpnService() {
             tunnelJob = null
             previousInterface = vpnInterface
             vpnInterface = null
-            repository.updateVpnStatus(VpnStatus.STARTING)
+            // Reloading DNS/exclusions must not briefly advertise protection as active while the
+            // user deliberately paused filtering. The new tunnel retains the paused state below.
+            repository.updateVpnStatus(if (isPaused) VpnStatus.PAUSED else VpnStatus.STARTING)
         }
         runCatching { previousInterface?.close() }
 
@@ -434,20 +436,20 @@ class AdShieldVpnService : VpnService() {
             return DnsPacketCodec.buildServFailResponse(query)
         }
         return try {
-            when (val role = coalescer.begin(key)) {
+            when (val role = coalescer.begin(key, admission.token)) {
                 is InFlightCoalescer.Role.Leader -> {
                     try {
                         val answer = processDnsQuery(query, app)
-                        coalescer.finish(key, answer)
+                        coalescer.finish(role.key, role.token, answer)
                         answer
                     } catch (t: Throwable) {
-                        coalescer.finish(key, null)
+                        coalescer.finish(role.key, role.token, null)
                         throw t
                     }
                 }
                 is InFlightCoalescer.Role.Follower -> {
                     val shared = withContext(Dispatchers.IO) {
-                        coalescer.await(key, InFlightCoalescer.DEFAULT_AWAIT_TIMEOUT_MS)
+                        coalescer.await(role.key, role.token, InFlightCoalescer.DEFAULT_AWAIT_TIMEOUT_MS)
                     }
                     if (shared != null) {
                         val rewritten = DnsPacketCodec.rewriteTransactionId(shared, query.transactionId)
@@ -463,7 +465,11 @@ class AdShieldVpnService : VpnService() {
             logDnsPathError(query, t)
             DnsPacketCodec.buildServFailResponse(query)
         } finally {
-            queryDispatcher.release(key)
+            // Only START owns a dispatcher slot. JOIN_EXISTING followers must never release the
+            // leader's admission; token checking also protects a replacement for an aged-out key.
+            if (admission.admission == QueryDispatcher.Admission.START) {
+                queryDispatcher.release(key, admission.token)
+            }
         }
     }
 
@@ -547,7 +553,11 @@ class AdShieldVpnService : VpnService() {
     private fun maintainTcpFlows(nowMs: Long, loopState: PacketLoopState) {
         for (entry in loopState.tcpFlows.entries) {
             val state = entry.value
-            if (nowMs - state.connection.lastUsedEpochMs > TCP_FLOW_IDLE_TIMEOUT_MS) {
+            // Never silently drop an idle connection: send FIN and keep its FIN/ACK state until
+            // the peer acknowledges it or retransmission exhausts and the state machine resets it.
+            val expired = state.connection.expireIdle(nowMs, TCP_FLOW_IDLE_TIMEOUT_MS)
+            writeTcpSegments(state.outputStream, state.request, expired.outbound)
+            if (expired.reset || expired.closed) {
                 loopState.tcpFlows.remove(entry.key, state)
                 continue
             }
@@ -878,9 +888,9 @@ class AdShieldVpnService : VpnService() {
 
     private fun updateConnectedStatusIfActive() {
         synchronized(tunnelStateLock) {
-            if (vpnInterface != null && tunnelJob?.isActive == true && !isPaused) {
+            if (vpnInterface != null && tunnelJob?.isActive == true) {
                 repository.updateVpnStatus(
-                    VpnStatus.CONNECTED,
+                    if (isPaused) VpnStatus.PAUSED else VpnStatus.CONNECTED,
                     networkLabel = detectCurrentNetworkLabel()
                 )
             }

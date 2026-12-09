@@ -41,6 +41,20 @@ class ApkRiskAssessorTest {
     }
 
     @Test
+    fun casingAndWhitespaceCannotHideOrDuplicateAPermission() {
+        val risks = ApkRiskAssessor.permissionRisks(listOf(
+            " android.permission.READ_SMS ",
+            "ANDROID.PERMISSION.READ_SMS",
+            "Android.Permission.System_Alert_Window"
+        ))
+        assertEquals(2, risks.size)
+        assertEquals(ApkRiskAssessor.PermissionRisk.Level.DANGEROUS,
+            risks.first { it.permission.trim() == "android.permission.READ_SMS" }.level)
+        assertEquals(ApkRiskAssessor.PermissionRisk.Level.SPECIAL,
+            risks.first { it.permission.contains("System_Alert_Window") }.level)
+    }
+
+    @Test
     fun specialPermissionsOutrankTheDangerousTable() {
         // SYSTEM_ALERT_WINDOW is in both tables; SPECIAL is the higher classification.
         val risks = levels("android.permission.SYSTEM_ALERT_WINDOW")

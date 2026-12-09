@@ -897,7 +897,7 @@ class AdShieldRepository @Inject constructor(
                 // Validate every portable setting before replacing Room rows. DataStore and
                 // Room cannot share a transaction, so malformed input must never reach the
                 // database mutation/rollback path.
-                ConfigurationSettingsValidator.validate(
+                val portableSettings = ConfigurationSettingsValidator.validate(
                     resolverConfig = backup.resolverConfig,
                     browserSiteExceptions = backup.browserSiteExceptions,
                     excludedAppPackages = backup.excludedAppPackages
@@ -917,9 +917,9 @@ class AdShieldRepository @Inject constructor(
                     filterEngine.updateProtectionMode(backup.protectionMode)
                     prefs.restoreConfigurationSettings(
                         protectionMode = backup.protectionMode,
-                        resolverConfig = backup.resolverConfig,
-                        browserSiteExceptions = backup.browserSiteExceptions,
-                        excludedAppPackages = backup.excludedAppPackages
+                        resolverConfig = portableSettings.resolverConfig,
+                        browserSiteExceptions = portableSettings.browserSiteExceptions,
+                        excludedAppPackages = portableSettings.excludedAppPackages
                     )
                 } catch (e: Exception) {
                     // DataStore and Room cannot share one transaction. Roll the database/engine

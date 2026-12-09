@@ -4,6 +4,7 @@ import com.adshield.pro.core.intel.DnsAnomalyDetector
 import com.adshield.pro.core.intel.DnsAnomalyDetector.DnsEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,7 +68,9 @@ class DnsAnomalyDetectorTest {
 
     @Test
     fun jitterSuppressesBeaconing() {
-        val jittered = (0 until 10).map { DnsEvent(it * 60_000L + (it * 37_777L), "rand-{}-example.net".replace("{}", "$it")) }
+        // Same host, deliberately irregular 84s/36s intervals (40% jitter). Using a different
+        // host per event would test nothing because D1 measures intervals within each host.
+        val jittered = (0 until 10).map { DnsEvent(it * 60_000L + if (it % 2 == 0) 0L else 24_000L, "rand.example.net") }
         assertFalse(
             "random intervals must not be called beaconing",
             "D1-REGULAR-INTERVAL" in detectors(jittered)
@@ -89,13 +92,12 @@ class DnsAnomalyDetectorTest {
         // Rate-only trigger: 30 queries inside a sub-minute window, ordinary name, no TXT.
         val events = (0 until 30).map { DnsEvent(it * 100L, "www.example.com") }
         val d2 = DnsAnomalyDetector.analyze(events, 10_000L).firstOrNull { it.detector.startsWith("D2") }
-        if (d2 != null) {
-            val detail = d2.evidence.first().detail
-            assertFalse("must not claim high-entropy subdomains that were never observed: $detail",
-                detail.contains("high-entropy"))
-            assertFalse("must not claim TXT queries that were never observed: $detail",
-                detail.contains("TXT/NULL/CNAME"))
-        }
+        assertNotNull("rate alone must trigger the D2 report", d2)
+        val detail = d2!!.evidence.first().detail
+        assertFalse("must not claim high-entropy subdomains that were never observed: $detail",
+            detail.contains("high-entropy"))
+        assertFalse("must not claim TXT queries that were never observed: $detail",
+            detail.contains("TXT/NULL/CNAME"))
     }
 
     @Test

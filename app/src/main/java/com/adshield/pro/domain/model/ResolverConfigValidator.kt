@@ -19,7 +19,10 @@ object ResolverConfigValidator {
                     uri.rawUserInfo != null -> "DoH endpoint must not contain user information."
                     uri.rawFragment != null -> "DoH endpoint must not contain a fragment."
                     uri.port !in -1..65535 -> "DoH endpoint has an invalid port."
-                    !DomainUtils.isIpv4Literal(config.customPrimaryIpv4.trim()) ->
+                    !com.adshield.pro.core.dns.DohEndpoint.isValidUrl(raw) ->
+                        "DoH endpoint must have a valid HTTPS hostname or IP literal."
+                    !com.adshield.pro.core.dns.DohEndpoint.hostIsIpLiteral(raw) &&
+                        !DomainUtils.isIpv4Literal(config.customPrimaryIpv4.trim()) ->
                         "Enter a valid primary IPv4 address for protected DoH hostname bootstrap."
                     !hasValidOptionalSecondary(config) -> "Secondary IPv4 must be empty or a valid IPv4 address."
                     else -> null

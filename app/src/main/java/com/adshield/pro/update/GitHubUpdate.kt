@@ -29,7 +29,6 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -190,9 +189,8 @@ object GitHubApkDownload {
         }
 
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val part = File(dir, "adshield-" + release.code + ".apk.part")
+        val part = UpdateFileStore.createStagingFile(dir, release.code)
         val apk = File(dir, "adshield-" + release.code + ".apk")
-        part.delete()
         try {
             val request = Request.Builder().url(release.apk)
                 .header("User-Agent", "AdShieldPro-Android-Updater").get().build()
@@ -229,16 +227,7 @@ object GitHubApkDownload {
                 }
             }
 
-            try {
-                Files.move(
-                    part.toPath(),
-                    apk.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(part.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
+            UpdateFileStore.publishAtomically(part, apk)
             apk
         } catch (error: Exception) {
             part.delete()

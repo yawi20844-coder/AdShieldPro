@@ -21,6 +21,27 @@ class ConfigurationSettingsValidatorTest {
     }
 
     @Test
+    fun resolverWhitespaceIsNormalizedInTheValidatedSnapshot() {
+        val result = ConfigurationSettingsValidator.validate(
+            resolverConfig = DnsResolverConfig(
+                preset = DnsProviderPreset.CUSTOM,
+                protocol = DnsProtocol.DOH,
+                customDohUrl = "  https://dns.example/dns-query  ",
+                customDotHost = "  dns.example  ",
+                customPrimaryIpv4 = "  1.1.1.1  ",
+                customSecondaryIpv4 = "  1.0.0.1  "
+            ),
+            browserSiteExceptions = emptySet(),
+            excludedAppPackages = emptySet()
+        ).getOrThrow()
+        val resolver = result.resolverConfig!!
+        assertEquals("https://dns.example/dns-query", resolver.customDohUrl)
+        assertEquals("dns.example", resolver.customDotHost)
+        assertEquals("1.1.1.1", resolver.customPrimaryIpv4)
+        assertEquals("1.0.0.1", resolver.customSecondaryIpv4)
+    }
+
+    @Test
     fun malformedSitesAndPackagesAreRejected() {
         assertTrue(
             ConfigurationSettingsValidator.validate(

@@ -906,22 +906,28 @@ class AdShieldViewModel @Inject constructor(
         }
     }
 
-    fun importRulesText(text: String) {
-        viewModelScope.launch {
-            repository.importRulesFromText(text).fold(
-                onSuccess = { count ->
-                    upstreamDnsResolver.clearCache()
-                    refreshRuleConflicts()
-                    showFeedback("Imported $count valid domain rule(s).")
-                },
-                onFailure = { error ->
-                    showFeedback("Import failed: ${error.message ?: "Invalid rule data"}")
-                }
-            )
+    suspend fun importRulesText(text: String): Result<Int> = try {
+        val result = repository.importRulesFromText(text)
+        result.onSuccess { count ->
+            upstreamDnsResolver.clearCache()
+            refreshRuleConflicts()
+            showFeedback("Imported $count valid domain rule(s).")
+        }.onFailure { error ->
+            showFeedback("Import failed: ${error.message ?: "Invalid rule data"}")
         }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
-    suspend fun exportRulesText(): String = repository.exportRulesAsText()
+    suspend fun exportRulesText(): Result<String> = try {
+        Result.success(repository.exportRulesAsText())
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
 
     fun testDomainInSandbox(domainInput: String) {
         _sandboxTestResult.value = filterRuleEngine.evaluate(domainInput)

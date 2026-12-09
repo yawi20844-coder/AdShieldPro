@@ -26,6 +26,8 @@ data class RestorePlan(
     val protectionMode: String? = null,
     /** Rules the engine accepted, in file order. */
     val validRules: List<RuleInput> = emptyList(),
+    /** False for legacy/settings-only files that did not contain customRules: preserve existing rules. */
+    val replaceCustomRules: Boolean = true,
     /** Human-readable descriptions of rules that will be dropped, with their index. */
     val rejectedRules: List<String> = emptyList(),
     val browserSiteExceptions: Set<String> = emptySet(),

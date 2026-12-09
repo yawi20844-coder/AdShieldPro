@@ -71,9 +71,10 @@ class QueryDispatcherTest {
     @Test
     fun releasingASlotLetsTheNextQueryIn() {
         val d = dispatcher(max = 1)
-        assertEquals(Admission.START, d.admit("a.example.com:1:1", 1_000L).admission)
+        val first = d.admit("a.example.com:1:1", 1_000L)
+        assertEquals(Admission.START, first.admission)
         assertEquals(Admission.REJECTED, d.admit("b.example.com:1:1", 1_000L).admission)
-        d.release("a.example.com:1:1")
+        d.release("a.example.com:1:1", first.token)
         assertEquals(Admission.START, d.admit("b.example.com:1:1", 1_100L).admission)
     }
 
@@ -82,11 +83,11 @@ class QueryDispatcherTest {
         // The resolve path has several early returns and a cancellation point. A double release
         // must not free a slot that belongs to someone else.
         val d = dispatcher(max = 2)
-        d.admit("a.example.com:1:1", 1_000L)
+        val first = d.admit("a.example.com:1:1", 1_000L)
         d.admit("b.example.com:1:1", 1_000L)
-        d.release("a.example.com:1:1")
-        d.release("a.example.com:1:1")
-        d.release("never-was-admitted")
+        d.release("a.example.com:1:1", first.token)
+        d.release("a.example.com:1:1", first.token)
+        d.release("never-was-admitted", first.token)
         assertEquals(1, d.inFlight(1_000L))
         assertEquals("the freed slot is still available", Admission.START, d.admit("c.example.com:1:1", 1_000L).admission)
     }
@@ -134,6 +135,53 @@ class QueryDispatcherTest {
         d.clear()
         assertEquals(0, d.inFlight(1_000L))
         assertEquals(Admission.START, d.admit("a.example.com:1:1", 1_000L).admission)
+    }
+
+    @Test
+    fun joiningQueriesShareTheAdmissionGeneration() {
+        val d = dispatcher(max = 1)
+        val leader = d.admit("same.example.com:1:1", 1_000L)
+        val follower = d.admit("same.example.com:1:1", 1_100L)
+        assertEquals(Admission.JOIN_EXISTING, follower.admission)
+        assertEquals(leader.token, follower.token)
+
+        // The service releases in `finally` only when its role is Leader/START. The token alone
+        // cannot distinguish roles because both deliberately identify the same generation.
+        assertEquals(Admission.START, leader.admission)
+        assertEquals(Admission.JOIN_EXISTING, follower.admission)
+        assertEquals("the generation remains tracked until the START caller finishes", 1, d.inFlight(1_100L))
+        assertEquals(Admission.REJECTED, d.admit("other.example.com:1:1", 1_100L).admission)
+
+        d.release("same.example.com:1:1", leader.token)
+        assertEquals(0, d.inFlight(1_100L))
+    }
+
+    @Test
+    fun anExpiredLeaderCannotReleaseAReplacementSlot() {
+        val d = dispatcher(max = 1, window = 1_000L)
+        val oldLeader = d.admit("same.example.com:1:1", 0L)
+        val replacement = d.admit("same.example.com:1:1", 1_000L)
+        assertEquals(Admission.START, replacement.admission)
+        assertTrue(oldLeader.token != replacement.token)
+
+        d.release("same.example.com:1:1", oldLeader.token)
+        assertEquals("the replacement's slot must survive the stale release", 1, d.inFlight(1_000L))
+        assertEquals(Admission.REJECTED, d.admit("other.example.com:1:1", 1_000L).admission)
+    }
+
+    @Test
+    fun invalidLimitsAreRejectedInsteadOfDisablingAdmissionControl() {
+        listOf(0, -1).forEach { max ->
+            runCatching { QueryDispatcher(maxInFlight = max) }.also {
+                assertTrue("maxInFlight=$max must be rejected", it.isFailure)
+            }
+        }
+        runCatching { QueryDispatcher(duplicateWindowMs = 0L) }.also {
+            assertTrue("a zero duplicate window must be rejected", it.isFailure)
+        }
+        runCatching { QueryDispatcher(maxTrackedKeys = 0) }.also {
+            assertTrue("a non-positive key ceiling must be rejected", it.isFailure)
+        }
     }
 
     @Test

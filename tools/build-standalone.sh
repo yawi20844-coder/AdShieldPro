@@ -46,7 +46,8 @@ if [ -f "$COROUTINES" ]; then CP_EXTRA="$COROUTINES"; else echo "WARNING: corout
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/IpPacketFraming.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/TcpDnsConnectionState.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/engine/dns/TcpDnsFlowTracker.kt" \
-  "$ROOT/app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt"
+  "$ROOT/app/src/main/java/com/adshield/pro/update/UpdateSecurity.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/update/UpdateFileStore.kt"
 
 echo "[3/4] Compiling verification suite + runner"
 "$KOTLINC" -nowarn -Xfriend-paths="$OUT/classes" -cp "$OUT/classes:$CP_EXTRA" -d "$OUT/classes" \
@@ -83,6 +84,7 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/ListDeltaTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/AppPrivacySummaryTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/UpdateDriftDetectorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/UpdateFileStoreTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/BypassVisibilityTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/ThreatPackTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/ShareGateTest.kt" \

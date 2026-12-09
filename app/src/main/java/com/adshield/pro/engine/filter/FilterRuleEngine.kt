@@ -403,6 +403,7 @@ class FilterRuleEngine @Inject constructor() {
         val subdomainMap = HashMap<String, FilterListEntry>()
         val exactMap = HashMap<String, FilterListEntry>()
         val wildcardList = ArrayList<WildcardEntry>()
+        val wildcardSet = HashSet<String>()
         val allowSet = HashSet<String>()
         var duplicates = 0
         var activeCategory = defaultCategory
@@ -476,9 +477,11 @@ class FilterRuleEngine @Inject constructor() {
                 )
                 if (clean.contains('*')) {
                     if (isValidWildcardPattern(clean)) {
-                        wildcardList.add(
-                            WildcardEntry(clean, RuleType.BLOCK, activeCategory, sourceName, 50)
-                        )
+                        if (wildcardSet.add(clean)) {
+                            wildcardList.add(WildcardEntry(clean, RuleType.BLOCK, activeCategory, sourceName, 50))
+                        } else {
+                            duplicates++
+                        }
                     }
                 } else if (isValidDomainStructure(clean, false)) {
                     val prev = subdomainMap.putIfAbsent(
@@ -494,9 +497,11 @@ class FilterRuleEngine @Inject constructor() {
             val clean = normalizeDomain(withoutComment.substringBefore('^').substringBefore('$'))
             if (clean.contains('*')) {
                 if (isValidWildcardPattern(clean)) {
-                    wildcardList.add(
-                        WildcardEntry(clean, RuleType.BLOCK, activeCategory, sourceName, 50)
-                    )
+                    if (wildcardSet.add(clean)) {
+                        wildcardList.add(WildcardEntry(clean, RuleType.BLOCK, activeCategory, sourceName, 50))
+                    } else {
+                        duplicates++
+                    }
                 }
             } else if (isValidDomainStructure(clean, false)) {
                 val prev = subdomainMap.putIfAbsent(

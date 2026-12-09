@@ -1,7 +1,5 @@
 package com.adshield.pro.engine.dns
 
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.util.LruCache
 import com.adshield.pro.core.dns.DnsResponseValidator
 import com.adshield.pro.core.intel.DomainUtils
@@ -30,7 +28,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.net.URI
 import java.net.UnknownHostException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
@@ -213,8 +210,10 @@ class UpstreamDnsResolver @Inject constructor(
 
     private fun requireEndpointConfig(config: DnsResolverConfig) {
         val hasValidEndpoint = when (config.protocol) {
-            DnsProtocol.DOH, DnsProtocol.DOH3 -> validateDohUrl(config.activeDohUrl) &&
-                (config.preset != DnsProviderPreset.CUSTOM || parseIpv4Literal(config.activePrimaryIpv4) != null)
+            DnsProtocol.DOH, DnsProtocol.DOH3 -> com.adshield.pro.core.dns.DohEndpoint.isValidUrl(config.activeDohUrl) &&
+                (config.preset != DnsProviderPreset.CUSTOM ||
+                    com.adshield.pro.core.dns.DohEndpoint.hostIsIpLiteral(config.activeDohUrl) ||
+                    parseIpv4Literal(config.activePrimaryIpv4) != null)
             DnsProtocol.DOT -> DomainUtils.isValidHostname(config.activeDotHost) &&
                 parseIpv4Literal(config.activePrimaryIpv4) != null &&
                 config.preset.dotPort in 1..65535 &&
@@ -224,17 +223,6 @@ class UpstreamDnsResolver @Inject constructor(
         }
         if (!hasValidEndpoint) throw IOException("Incomplete DNS resolver configuration")
     }
-
-    private fun validateDohUrl(rawUrl: String): Boolean = runCatching {
-        val uri = URI(rawUrl)
-        val host = uri.host
-        uri.scheme.equals("https", ignoreCase = true) &&
-            host != null && host.isNotBlank() &&
-            (DomainUtils.isValidHostname(host) || DomainUtils.isIpv4Literal(host)) &&
-            uri.rawUserInfo == null &&
-            uri.rawFragment == null &&
-            uri.port in -1..65535
-    }.getOrDefault(false)
 
     private val protectedSocketFactory = object : SocketFactory() {
         private val delegate = getDefault()
@@ -279,7 +267,7 @@ class UpstreamDnsResolver @Inject constructor(
             if (presetIps.isNotEmpty()) {
                 return presetIps.mapNotNull { ip -> runCatching { InetAddress.getByName(ip) }.getOrNull() }
             }
-            if (DomainUtils.isIpv4Literal(lower) || lower.contains(':')) {
+            if (DomainUtils.isIpLiteral(lower)) {
                 return runCatching { InetAddress.getByName(lower) }.getOrNull()
                     ?.let { listOf(it) }
                     ?: throw UnknownHostException("Invalid IP-literal DoH host: $lower")
@@ -292,87 +280,59 @@ class UpstreamDnsResolver @Inject constructor(
         if (!DomainUtils.isValidHostname(hostname)) throw UnknownHostException("Invalid DoH hostname: $hostname")
         val servers = listOf(config.activePrimaryIpv4, config.activeSecondaryIpv4)
             .filter { parseIpv4Literal(it) != null }
+            .map { it.trim() }
             .distinct()
         if (servers.isEmpty()) throw UnknownHostException("No bootstrap DNS server configured for $hostname")
 
-        val rawQuery = buildBootstrapQuery(hostname)
         var lastError: Exception? = null
-        for (server in servers) {
-            var response: ByteArray? = null
-            try {
-                val udpResponse = querySingleUdpServer(rawQuery, server)
-                val flags = ((udpResponse[2].toInt() and 0xFF) shl 8) or (udpResponse[3].toInt() and 0xFF)
-                response = if ((flags and 0x0200) != 0) {
-                    querySingleTcpServer(rawQuery, server)
-                } else {
-                    udpResponse
-                }
-                val addresses = extractIpv4Addresses(rawQuery, response)
-                if (addresses.isNotEmpty()) return addresses
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-            }
-            if (response == null) {
+        // A first, then AAAA. Keep whichever answers succeeded so a v4-only or v6-only network
+        // can still connect; an AAAA failure must never discard valid A addresses (and vice versa).
+        for (qType in listOf(DnsPacketCodec.TYPE_A, DnsPacketCodec.TYPE_AAAA)) {
+            val rawQuery = com.adshield.pro.core.dns.DohBootstrap.buildQuery(
+                hostname, BOOTSTRAP_TRANSACTION_ID.getAndIncrement(), qType
+            )
+            val addresses = mutableListOf<InetAddress>()
+            for (server in servers) {
                 try {
-                    return extractIpv4Addresses(rawQuery, querySingleTcpServer(rawQuery, server))
+                    val udpResponse = querySingleUdpServer(rawQuery, server)
+                    val flags = ((udpResponse[2].toInt() and 0xFF) shl 8) or (udpResponse[3].toInt() and 0xFF)
+                    val response = if ((flags and 0x0200) != 0) {
+                        querySingleTcpServer(rawQuery, server)
+                    } else {
+                        udpResponse
+                    }
+                    val literals = com.adshield.pro.core.dns.DohBootstrap.extractAddresses(rawQuery, response, qType)
+                    if (literals.isNotEmpty()) {
+                        addresses.addAll(literals.mapNotNull { runCatching { InetAddress.getByName(it) }.getOrNull() })
+                        break
+                    }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    // Try the next configured bootstrap server.
+                } catch (e: Exception) {
+                    lastError = e
+                    // Retry this same qType over TCP: UDP may be filtered even when DNS TCP works.
+                    try {
+                        val response = querySingleTcpServer(rawQuery, server)
+                        val literals = com.adshield.pro.core.dns.DohBootstrap.extractAddresses(rawQuery, response, qType)
+                        if (literals.isNotEmpty()) {
+                            addresses.addAll(literals.mapNotNull { runCatching { InetAddress.getByName(it) }.getOrNull() })
+                            break
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (tcpError: Exception) {
+                        lastError = tcpError
+                    }
                 }
             }
+            if (addresses.isNotEmpty()) return addresses
         }
-        throw UnknownHostException("Could not bootstrap $hostname: ${lastError?.message ?: "no A records"}")
-    }
-
-    private fun buildBootstrapQuery(hostname: String): ByteArray {
-        val out = ByteArrayOutputStream(64 + hostname.length)
-        val txId = BOOTSTRAP_TRANSACTION_ID.getAndIncrement() and 0xFFFF
-        writeU16(out, txId)
-        writeU16(out, 0x0100) // RD=1
-        writeU16(out, 1) // QDCOUNT
-        writeU16(out, 0)
-        writeU16(out, 0)
-        writeU16(out, 0)
-        for (label in hostname.split('.')) {
-            val bytes = label.toByteArray(Charsets.US_ASCII)
-            if (bytes.isEmpty() || bytes.size > 63 || bytes.any { (it.toInt() and 0xFF) !in 0x21..0x7E }) {
-                throw UnknownHostException("Invalid label in DoH hostname: $hostname")
-            }
-            out.write(bytes.size)
-            out.write(bytes)
-        }
-        out.write(0)
-        writeU16(out, DnsPacketCodec.TYPE_A)
-        writeU16(out, DnsPacketCodec.CLASS_IN)
-        return out.toByteArray()
-    }
-
-    private fun extractIpv4Addresses(rawQuery: ByteArray, response: ByteArray): List<InetAddress> {
-        val query = DnsPacketCodec.parseQuery(rawQuery)
-            ?: throw IOException("Malformed bootstrap DNS query")
-        val result = DnsResponseValidator.validate(
-            response = response,
-            expectedTxId = query.transactionId,
-            questionName = query.questionDomain,
-            questionType = query.qType,
-            questionClass = query.qClass
-        )
-        if (!result.accepted) throw IOException("Bootstrap DNS response rejected: ${result.details}")
-        return result.answers.filter { it.type == DnsPacketCodec.TYPE_A }
-            .mapNotNull { answer -> runCatching { InetAddress.getByName(answer.data) }.getOrNull() }
+        throw UnknownHostException("Could not bootstrap $hostname: ${lastError?.message ?: "no A or AAAA records"}")
     }
 
     private fun parseIpv4Literal(rawIp: String): InetAddress? {
         if (!DomainUtils.isIpv4Literal(rawIp.trim())) return null
         return runCatching { InetAddress.getByName(rawIp.trim()) }.getOrNull()
-    }
-
-    private fun writeU16(out: ByteArrayOutputStream, value: Int) {
-        out.write((value ushr 8) and 0xFF)
-        out.write(value and 0xFF)
     }
 
     private fun dohClient(config: DnsResolverConfig): OkHttpClient {
@@ -525,13 +485,6 @@ class UpstreamDnsResolver @Inject constructor(
                             }
                         }
                     }
-                    // 3) Last resort: the network's own resolvers over protected sockets —
-                    //    the same ones the device uses with protection off, so name
-                    //    resolution can never die completely while the VPN is up.
-                    add {
-                        val bytes = systemDnsFallback(wireQuery) ?: return@add null
-                        bytes to "System DNS fallback (plaintext)"
-                    }
                 }) ?: (DnsPacketCodec.buildServFailResponse(query) to
                     "SERVFAIL (${shortProtocolName(config.protocol)} unavailable)")
             }
@@ -540,8 +493,7 @@ class UpstreamDnsResolver @Inject constructor(
                 if (udpRes != null) {
                     udpRes to "UDP/53 (${config.activePrimaryIpv4})"
                 } else {
-                    // Plain UDP failed: try the encrypted providers, then the network's own
-                    // resolvers, before giving up on the query.
+                    // Plain UDP failed: try encrypted providers before giving up on the query.
                     val rescued = raceUpstreamCandidates(buildList<() -> Pair<ByteArray, String>?> {
                         if (config.preset != DnsProviderPreset.CUSTOM) {
                             CROSS_PROVIDER_DOH.forEach { (label, dohUrl) ->
@@ -551,10 +503,6 @@ class UpstreamDnsResolver @Inject constructor(
                                     bytes to "DoH ($label) (fallback)"
                                 }
                             }
-                        }
-                        add {
-                            val bytes = systemDnsFallback(wireQuery) ?: return@add null
-                            bytes to "System DNS fallback (plaintext)"
                         }
                     })
                     rescued ?: DnsPacketCodec.buildServFailResponse(query) to "SERVFAIL"
@@ -773,58 +721,6 @@ class UpstreamDnsResolver @Inject constructor(
     }
 
     /**
-     * The active non-VPN network's own DNS servers, queried over protected sockets.
-     * Only reached when every encrypted candidate failed: this is the same resolver the
-     * device uses with protection off, so name resolution cannot end up completely dead
-     * while the VPN is up — the failure mode behind "every website: address not found".
-     */
-    private fun systemDnsFallback(wireQuery: ByteArray): ByteArray? {
-        for (serverIp in systemDnsServerIps()) {
-            try {
-                val udpResponse = querySingleUdpServer(wireQuery, serverIp)
-                val flags = ((udpResponse[2].toInt() and 0xFF) shl 8) or (udpResponse[3].toInt() and 0xFF)
-                if ((flags and 0x0200) != 0) return querySingleTcpServer(wireQuery, serverIp)
-                return udpResponse
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Try the next resolver in the list.
-            }
-        }
-        return null
-    }
-
-    /**
-     * IPv4/IPv6 literals of the underlying (non-VPN) network's resolvers. The VPN's own
-     * fake DNS addresses are filtered out so a fallback can never point back into the
-     * tunnel that is waiting on this very call.
-     */
-    private fun systemDnsServerIps(): List<String> {
-        return try {
-            val connectivityManager = appContext
-                .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return emptyList()
-            (connectivityManager.allNetworks ?: emptyArray<android.net.Network>())
-                .filter { network ->
-                    connectivityManager.getNetworkCapabilities(network)
-                        ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
-                }
-                .flatMap { network ->
-                    connectivityManager.getLinkProperties(network)?.dnsServers ?: emptyList()
-                }
-                .mapNotNull { address -> address.hostAddress?.substringBefore('%') }
-                .filter { ip ->
-                    ip.isNotBlank() &&
-                        ip != "10.215.173.2" &&                          // VPN fake DNS v4
-                        !ip.equals("fd00:ad5:1e1d::2", ignoreCase = true) // VPN fake DNS v6
-                }
-                .distinct()
-        } catch (t: Throwable) {
-            emptyList()
-        }
-    }
-
-    /**
      * Runs one encrypted attempt on [wireQuery]; returns null on failure so the caller can fail over.
      * The caller passes the case-randomised, EDNS0-extended bytes, so a failover attempt is defended
      * exactly like the first attempt rather than silently reverting to the raw client payload.
@@ -863,7 +759,7 @@ class UpstreamDnsResolver @Inject constructor(
 
     /** Executes an RFC 8484 DNS-over-HTTPS wireformat POST query. */
     fun queryDoh(rawDnsQuery: ByteArray, config: DnsResolverConfig): ByteArray {
-        if (!validateDohUrl(config.activeDohUrl)) throw IOException("Invalid HTTPS DoH endpoint")
+        if (!com.adshield.pro.core.dns.DohEndpoint.isValidUrl(config.activeDohUrl)) throw IOException("Invalid HTTPS DoH endpoint")
         val requestBody = rawDnsQuery.toRequestBody(DNS_MESSAGE_MEDIA_TYPE)
         val request = Request.Builder()
             .url(config.activeDohUrl)
@@ -902,7 +798,7 @@ class UpstreamDnsResolver @Inject constructor(
 
     /** Cross-provider DoH fallback for well-known encrypted endpoints. */
     fun queryDoh(rawDnsQuery: ByteArray, dohUrl: String): ByteArray {
-        if (!validateDohUrl(dohUrl)) throw IOException("Invalid HTTPS DoH endpoint")
+        if (!com.adshield.pro.core.dns.DohEndpoint.isValidUrl(dohUrl)) throw IOException("Invalid HTTPS DoH endpoint")
         val request = Request.Builder()
             .url(dohUrl)
             .header("Accept", "application/dns-message")
@@ -1115,15 +1011,10 @@ class UpstreamDnsResolver @Inject constructor(
         else throw IllegalArgumentException("Upstream address must be an IP literal, got '$literal'")
     }
 
-    private fun isIpLiteral(value: String): Boolean {
-        if (value.contains(':')) return true            // IPv6 literal
-        val parts = value.split('.')
-        if (parts.size != 4) return false
-        return parts.all { part ->
-            part.isNotEmpty() && part.length <= 3 && part.all { it in '0'..'9' } &&
-                part.toIntOrNull()?.let { it in 0..255 } == true
-        }
-    }
+    private fun isIpLiteral(value: String): Boolean =
+        DomainUtils.isIpLiteral(value) && runCatching {
+            InetAddress.getByName(value).hostAddress?.contains(':') == value.contains(':')
+        }.getOrDefault(false)
 
     private fun readTransactionId(message: ByteArray): Int =
         ((message[0].toInt() and 0xFF) shl 8) or (message[1].toInt() and 0xFF)

@@ -21,6 +21,11 @@ package com.adshield.pro.core.dns
  *     multiplies upstream traffic for identical answers. A duplicate inside the window is told to
  *     wait for the owner rather than start a second lookup.
  *
+ * Every admission carries a monotonically increasing [Decision.token]. Only the START caller owns
+ * a slot and may release it. Token-checked release is essential: a query that aged out can finish
+ * after a replacement query for the same key was admitted, and a key-only release would silently
+ * remove the replacement's slot and corrupt the ceiling.
+ *
  * Deliberately clock-free: the caller supplies `nowMs`, so the same inputs always give the same
  * verdict and the rules can be executed in tests.
  */
@@ -30,8 +35,14 @@ class QueryDispatcher(
     private val maxTrackedKeys: Int = DEFAULT_MAX_TRACKED_KEYS
 ) {
 
+    init {
+        require(maxInFlight > 0) { "maxInFlight must be positive" }
+        require(duplicateWindowMs > 0L) { "duplicateWindowMs must be positive" }
+        require(maxTrackedKeys > 0) { "maxTrackedKeys must be positive" }
+    }
+
     enum class Admission {
-        /** Caller may resolve this query now. */
+        /** Caller may resolve this query now and owns one slot until [release]. */
         START,
 
         /** An identical query is already in flight; wait for it instead of duplicating it. */
@@ -48,13 +59,16 @@ class QueryDispatcher(
     data class Decision(
         val admission: Admission,
         val reason: String,
-        val inFlight: Int
+        val inFlight: Int,
+        /** Generation of the tracked query; null only for REJECTED. */
+        val token: Long? = null
     )
 
-    private data class InFlight(val startedAtMs: Long)
+    private data class InFlight(val token: Long, val startedAtMs: Long)
 
     private val inFlightByKey = LinkedHashMap<String, InFlight>()
     private var inFlightCount = 0
+    private var nextToken = 0L
 
     /** Number of queries currently believed to be running. */
     fun inFlight(nowMs: Long): Int = synchronized(this) {
@@ -64,8 +78,8 @@ class QueryDispatcher(
 
     /**
      * Asks permission to resolve [key] (typically the cache key: name + qtype + qclass).
-     * A caller that receives [Admission.START] or [Admission.JOIN_EXISTING] must call [release]
-     * exactly once when it is done, or the slot leaks.
+     * A caller that receives [Admission.START] must call [release] exactly once with the returned
+     * token. JOIN_EXISTING callers do not own a slot and must not release the leader's admission.
      */
     fun admit(key: String, nowMs: Long): Decision = synchronized(this) {
         evictStaleLocked(nowMs)
@@ -75,7 +89,8 @@ class QueryDispatcher(
             return Decision(
                 Admission.JOIN_EXISTING,
                 "an identical query for '$key' started ${nowMs - existing.startedAtMs}ms ago",
-                inFlightCount
+                inFlightCount,
+                existing.token
             )
         }
         if (inFlightCount >= maxInFlight) {
@@ -85,19 +100,21 @@ class QueryDispatcher(
                 inFlightCount
             )
         }
-        inFlightByKey[key] = InFlight(nowMs)
+        val token = ++nextToken
+        inFlightByKey[key] = InFlight(token, nowMs)
         inFlightCount++
-        Decision(Admission.START, "admitted", inFlightCount)
+        Decision(Admission.START, "admitted", inFlightCount, token)
     }
 
     /**
-     * Releases a slot. Safe to call for a key that was never admitted or already released, because
-     * the resolve path has several early returns and a leaked slot would slowly close the service.
+     * Releases the slot owned by a START admission. Safe to call more than once, and harmless for
+     * an expired/cleared admission, but it can never release a newer admission for the same key.
      */
-    fun release(key: String) = synchronized(this) {
-        if (inFlightByKey.remove(key) != null) {
-            inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
-        }
+    fun release(key: String, token: Long?) = synchronized(this) {
+        val current = inFlightByKey[key] ?: return
+        if (token == null || current.token != token) return
+        inFlightByKey.remove(key)
+        inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
     }
 
     /** Drops every tracked query, e.g. when the upstream configuration changes. */
@@ -109,10 +126,9 @@ class QueryDispatcher(
     /**
      * Removes entries older than the duplicate window.
      *
-     * This is not just housekeeping: `release` is skipped if a coroutine is cancelled between the
-     * upstream call and its `finally`, and a stuck key would otherwise make every later query for
-     * that name "join" a lookup that no longer exists. Ageing them out bounds that damage to one
-     * window instead of the life of the process.
+     * This is not just housekeeping: a process-level cancellation or OEM bug can otherwise leave a
+     * key tracked forever. Ageing entries out bounds that damage to one window. Token-checked
+     * release ensures the expired query's later `finally` cannot delete a replacement admission.
      */
     private fun evictStaleLocked(nowMs: Long) {
         if (inFlightByKey.isEmpty()) return
@@ -124,8 +140,8 @@ class QueryDispatcher(
                 inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
             }
         }
-        // Absolute ceiling on tracked keys so a flood of distinct names cannot grow the map
-        // without bound. Oldest first, since LinkedHashMap preserves insertion order.
+        // Defensive ceiling. A deliberately smaller key ceiling simply lowers the effective
+        // admission limit; either way the map must remain bounded.
         while (inFlightByKey.size > maxTrackedKeys) {
             val oldest = inFlightByKey.keys.iterator().next()
             inFlightByKey.remove(oldest)

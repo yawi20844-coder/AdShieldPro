@@ -3,66 +3,60 @@ package com.adshield.pro.core.dns
 /**
  * Collapses concurrent identical DNS lookups into one upstream query.
  *
- * [QueryDispatcher] decides *whether* a lookup may start; this decides *whether the work is
- * already happening*. They are separate because the failure modes are separate: the dispatcher
- * protects against a stalled upstream, this protects against the same question being asked a dozen
- * times at once. A page load repeats every subresource name, and several apps routinely ask for
- * the same tracker name within the same second, so without this N identical queries cost N round
- * trips for one answer.
+ * [QueryDispatcher] decides whether a lookup may start; this decides whether the work is already
+ * happening. Every registration receives a generation token. A late completion from an older
+ * leader must never complete a newer lookup for the same name, so every waiter/publisher operation
+ * is scoped to the token returned by [begin].
  *
- * The contract has exactly three parts:
- *
- *  - **[begin]** returns LEADER (this caller performs the lookup) or FOLLOWER (it waits for the
- *    leader's answer and must never call upstream itself).
- *  - **[await]** blocks a follower until the leader publishes, with a bounded timeout. Waiting
- *    forever is worse than a duplicate lookup, so a timeout means "go do it yourself".
- *  - **[finish]** publishes and wakes every follower. It must be called in a `finally`, it is
- *    idempotent, and a null argument means "the leader failed" - followers then retry rather than
- *    being handed an error the leader could not resolve.
- *
- * Kept free of coroutines and Android types so the ordering rules are executable on the JVM. The
- * service adapts this onto its own concurrency primitive.
+ * Kept free of coroutines and Android types so the ordering rules are executable on the JVM.
  */
 class InFlightCoalescer(
     private val maxTrackedKeys: Int = DEFAULT_MAX_TRACKED_KEYS
 ) {
 
-    sealed class Role {
-        /** Perform the lookup, then call [finish]. */
-        data class Leader(val key: String) : Role()
-
-        /** Do not perform the lookup; wait for the leader. */
-        data class Follower(val key: String) : Role()
+    init {
+        require(maxTrackedKeys > 0) { "maxTrackedKeys must be positive" }
     }
 
-    /** Published outcome of a leader's lookup. */
-    private class Entry {
-        /** Waiters handed a wake callback. Invoked exactly once by finish(). */
+    sealed class Role {
+        /** Perform the lookup, then call [finish] with this role's key and token. */
+        data class Leader(val key: String, val token: Long) : Role()
+
+        /** Do not perform the lookup; wait using this role's key and token. */
+        data class Follower(val key: String, val token: Long) : Role()
+    }
+
+    private class Entry(val token: Long) {
         val waiters: MutableList<(ByteArray?) -> Unit> = ArrayList()
-
-        /**
-         * Dedicated monitor. Java's wait/notifyAll live on Object, and Kotlin does not surface them
-         * on an arbitrary class, so they are reached through this explicitly typed handle. Holding
-         * the monitor separately also keeps the map lock (the coalescer itself) out of the wait.
-         */
         val monitor: Any = Any()
-
         var completed = false
         var outcome: ByteArray? = null
     }
 
     private val entries = LinkedHashMap<String, Entry>()
+    private var nextToken = 0L
 
-    /** Number of lookups currently in flight. Diagnostics and tests. */
+    /** Number of lookups currently tracked, including just-completed entries. */
     fun inFlight(): Int = synchronized(this) { entries.size }
 
     /**
-     * Registers this caller for [key]. The role is final for this caller. A FOLLOWER must call
-     * [await] (or [onCompleted]) and must never resolve the query itself.
+     * Registers this caller for [key]. The returned role is final for this caller.
+     *
+     * When [admissionToken] is supplied by QueryDispatcher, a matching completed entry remains
+     * joinable for that admission generation. This closes the race where the leader has published
+     * its answer but has not yet released its dispatcher slot: the next caller must receive that
+     * answer, not become a new leader that does not own the slot.
      */
-    fun begin(key: String): Role = synchronized(this) {
+    fun begin(key: String, admissionToken: Long? = null): Role = synchronized(this) {
         val existing = entries[key]
-        if (existing != null && !existing.completed) return Role.Follower(key)
+        if (existing != null) {
+            if (admissionToken != null && existing.token == admissionToken) {
+                return Role.Follower(key, existing.token)
+            }
+            if (admissionToken == null && !existing.completed) {
+                return Role.Follower(key, existing.token)
+            }
+        }
 
         // Bound the map before inserting: drop finished entries first, then the oldest.
         if (entries.size >= maxTrackedKeys) {
@@ -71,18 +65,23 @@ class InFlightCoalescer(
                 entries.remove(entries.keys.iterator().next())
             }
         }
-        entries[key] = Entry()
-        Role.Leader(key)
+        val token = admissionToken ?: ++nextToken
+        if (admissionToken != null) nextToken = maxOf(nextToken, admissionToken)
+        entries[key] = Entry(token)
+        Role.Leader(key, token)
     }
 
     /**
-     * Waits for the leader of [key] to publish.
+     * Waits for the leader generation identified by [token].
      *
-     * @return the shared answer bytes, or null when the leader failed, timed out, or never existed.
-     *         A null result means the caller should run its own lookup.
+     * @return the shared answer bytes, or null when the leader failed, timed out, was cleared, or
+     *         no longer owns this generation. A null result means the caller should run its own
+     *         lookup rather than share a failure or an obsolete result.
      */
-    fun await(key: String, timeoutMs: Long, pollMs: Long = 5L): ByteArray? {
-        val entry: Entry = synchronized(this) { entries[key] } ?: return null
+    fun await(key: String, token: Long, timeoutMs: Long, pollMs: Long = 5L): ByteArray? {
+        val entry: Entry = synchronized(this) {
+            entries[key]?.takeIf { it.token == token }
+        } ?: return null
         val deadline = System.currentTimeMillis() + timeoutMs
         synchronized(entry.monitor) {
             while (!entry.completed) {
@@ -100,55 +99,62 @@ class InFlightCoalescer(
     }
 
     /**
-     * Publishes [answer] and wakes every follower. Call from a `finally`.
+     * Publishes [answer] for exactly one leader generation and wakes its followers.
      *
-     * A null [answer] deliberately means "the leader failed": followers retry instead of sharing a
-     * failure, because one cancelled coroutine should not fail a lookup it never attempted.
+     * Idempotent for the same token; a stale token cannot complete a replacement lookup. A null
+     * [answer] deliberately means "the leader failed", so followers retry instead of sharing one
+     * cancelled caller's failure.
      */
-    fun finish(key: String, answer: ByteArray?) {
+    fun finish(key: String, token: Long, answer: ByteArray?) {
+        val callbacks: List<(ByteArray?) -> Unit>
         synchronized(this) {
-            val entry = entries[key] ?: return
+            val entry = entries[key]?.takeIf { it.token == token } ?: return
             if (entry.completed) return
             entry.completed = true
             entry.outcome = answer
-            val waiters = entry.waiters.toList()
+            callbacks = entry.waiters.toList()
             entry.waiters.clear()
             synchronized(entry.monitor) { (entry.monitor as java.lang.Object).notifyAll() }
-            waiters.forEach { it(answer) }
         }
+        // Never execute caller code while holding the map monitor.
+        callbacks.forEach { it(answer) }
     }
 
     /**
-     * Callback form of [await], for a caller that cannot block the thread it is on.
-     * Invoked immediately when the leader has already finished. Returns true when the callback was
-     * registered or invoked, false when there is no tracked leader for [key].
+     * Callback form of [await]. Returns false when the requested generation is no longer tracked.
+     * The callback is invoked immediately when that generation has already finished.
      */
-    fun onCompleted(key: String, callback: (ByteArray?) -> Unit): Boolean {
+    fun onCompleted(key: String, token: Long, callback: (ByteArray?) -> Unit): Boolean {
+        val invokeNow: ByteArray?
         synchronized(this) {
-            val entry = entries[key] ?: return false
+            val entry = entries[key]?.takeIf { it.token == token } ?: return false
             if (entry.completed) {
-                callback(entry.outcome)
+                invokeNow = entry.outcome
+            } else {
+                entry.waiters.add(callback)
                 return true
             }
-            entry.waiters.add(callback)
-            return true
         }
+        callback(invokeNow)
+        return true
     }
 
-    /** Drops all state. Safe at any time: existing waiters simply see no result and retry. */
+    /** Drops all state and releases every waiter with a retryable null result. */
     fun clear() {
+        val callbacks = ArrayList<(ByteArray?) -> Unit>()
         synchronized(this) {
-            val all = entries.values.toList()
-            entries.clear()
-            all.forEach { entry ->
+            for (entry in entries.values) {
                 synchronized(entry.monitor) {
                     entry.completed = true
                     entry.outcome = null
                     (entry.monitor as java.lang.Object).notifyAll()
                 }
-                entry.waiters.forEach { it(null) }
+                callbacks.addAll(entry.waiters)
+                entry.waiters.clear()
             }
+            entries.clear()
         }
+        callbacks.forEach { it(null) }
     }
 
     companion object {

@@ -55,6 +55,23 @@ class CodeAuditorDowngradeRuleTest {
     }
 
     @Test
+    fun aSystemDnsHelperFallbackInsideTheEncryptedBranchIsCaught() {
+        val indirect = """
+            when (config.protocol) {
+                DnsProtocol.DOH, DnsProtocol.DOH3, DnsProtocol.DOT -> {
+                    val encrypted = tryEncryptedProtocol(config, wireQuery)
+                    encrypted ?: systemDnsFallback(wireQuery)
+                }
+                DnsProtocol.UDP_TCP -> queryUdpOrTcp(wireQuery)
+            }
+        """.trimIndent()
+        org.junit.Assert.assertTrue(
+            "a helper that reads system DNS is still a plaintext downgrade",
+            com.adshield.pro.core.audit.CodeAuditor.hasDohOrDotBranchReachingPlaintext(indirect)
+        )
+    }
+
+    @Test
     fun thePlaintextBranchAloneIsFine() {
         val onlyUdp = "DnsProtocol.UDP_TCP -> queryUdpOrTcp(w)"
         org.junit.Assert.assertFalse(

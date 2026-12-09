@@ -335,7 +335,7 @@ class UserPreferencesRepository @Inject constructor(
 
         editSettings { prefs ->
             prefs[Keys.PROTECTION_MODE] = protectionMode.name
-            if (resolverConfig != null) writeResolverConfig(prefs, resolverConfig)
+            if (portable.resolverConfig != null) writeResolverConfig(prefs, portable.resolverConfig)
             prefs[Keys.BROWSER_EXCEPTIONS] = portable.browserSiteExceptions
             prefs[Keys.EXCLUDED_PACKAGES] = portable.excludedAppPackages
         }

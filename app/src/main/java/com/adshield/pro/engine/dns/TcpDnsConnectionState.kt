@@ -199,34 +199,50 @@ internal class TcpDnsConnectionState(
             )
         }
 
-        if (finReceived && pending.size() == 0 && !finSent) {
-            val sequence = serverNextSequence
-            unacked.add(
-                UnackedSegment(
-                    sequence = sequence,
-                    flags = IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK,
-                    payload = ByteArray(0),
-                    sentAtEpochMs = nowMs,
-                    retransmits = 0
-                )
-            )
-            serverNextSequence += 1L
-            finSent = true
-            outbound.add(
-                OutboundSegment(
-                    sequence = sequence,
-                    acknowledgment = currentClientAck,
-                    flags = IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK
-                )
-            )
-        }
+        if (finReceived && pending.size() == 0 && !finSent) outbound.add(sendFin(nowMs))
         return outbound
+    }
+
+    private fun sendFin(nowMs: Long): OutboundSegment {
+        val sequence = serverNextSequence
+        unacked.add(
+            UnackedSegment(
+                sequence = sequence,
+                flags = IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK,
+                payload = ByteArray(0),
+                sentAtEpochMs = nowMs,
+                retransmits = 0
+            )
+        )
+        serverNextSequence += 1L
+        finSent = true
+        return OutboundSegment(
+            sequence = sequence,
+            acknowledgment = currentClientAck,
+            flags = IpPacketFraming.TCP_FLAG_FIN or IpPacketFraming.TCP_FLAG_ACK
+        )
     }
 
     fun drainQueries(): DrainResult {
         if (closed) return DrainResult()
         val result = tracker.drainCompleteMessages()
         return DrainResult(result.queries, result.failed, result.failureReason)
+    }
+
+    /**
+     * Gracefully closes an idle, fully-established connection with FIN instead of letting the
+     * caller delete it silently. Unflushed responses and unacknowledged data are never abandoned;
+     * their retransmission path remains owned by [maintain]. The FIN remains tracked until ACKed
+     * or exhausts its retransmit budget (then a RST is emitted).
+     */
+    fun expireIdle(nowMs: Long, idleTimeoutMs: Long): MaintenanceResult {
+        require(idleTimeoutMs >= 0L) { "idleTimeoutMs must not be negative" }
+        if (closed) return MaintenanceResult(closed = true)
+        if (!established || nowMs - lastUsedEpochMs < idleTimeoutMs || pending.size() > 0 ||
+            unacked.any { it.payload.isNotEmpty() } || finSent || finReceived
+        ) return MaintenanceResult()
+        lastUsedEpochMs = nowMs
+        return MaintenanceResult(outbound = listOf(sendFin(nowMs)))
     }
 
     /** Retransmits only the oldest unacknowledged segment, as required by TCP. */

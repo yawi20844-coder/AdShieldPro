@@ -77,7 +77,7 @@ object CodeAuditor {
         }
         // if/else style: a DoH or DoT condition whose body calls the plaintext path.
         return Regex(
-            "if\\s*\\([^)]*\\b(DOH|DOT)\\b[^)]*\\)[^{]{0,40}\\{[^}]{0,240}?query(?:Single)?Udp"
+            "if\\s*\\([^)]*\\b(DOH|DOT)\\b[^)]*\\)[^{]{0,40}\\{[^}]{0,240}?(?:query(?:Single)?Udp|systemDnsFallback)"
         ).containsMatchIn(code.replace(Regex("\\s+"), " "))
     }
 
@@ -117,7 +117,7 @@ object CodeAuditor {
         val branchStarts = Regex("->").findAll(flat).map { it.range.first }.toList()
         if (branchStarts.isEmpty()) return false
         val encryptedHead = Regex("\\b(DOH|DOT)\\b")
-        val plaintextCall = Regex("query(?:Single)?Udp")
+        val plaintextCall = Regex("query(?:Single)?Udp|systemDnsFallback")
         branchStarts.forEachIndexed { index, start ->
             val head = flat.substring(maxOf(0, start - 40), start)
             if (!encryptedHead.containsMatchIn(head)) return@forEachIndexed

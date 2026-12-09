@@ -101,6 +101,24 @@ class RestorePlannerTest {
         )
         assertTrue("a settings-only backup must be applicable", plan.applicable)
         assertTrue(plan.validRules.isEmpty())
+        assertFalse("a missing rules array must never clear existing rules", plan.replaceCustomRules)
+        assertTrue(plan.notes.any { it.contains("preserved") })
+    }
+
+    @Test
+    fun anExplicitEmptyRulesArrayIsAnIntentionalReplacement() {
+        val plan = RestorePlanner.plan(incoming(rules = emptyList(), rulesArrayPresent = true), acceptAll, modes)
+        assertTrue(plan.applicable)
+        assertTrue(plan.replaceCustomRules)
+    }
+
+    @Test
+    fun nonpositiveBackupVersionsAreRefused() {
+        listOf(0, -1, Int.MIN_VALUE).forEach { version ->
+            val plan = RestorePlanner.plan(incoming(version = version), acceptAll, modes)
+            assertFalse("version $version must be refused", plan.applicable)
+            assertTrue(plan.fatalReason!!.contains("invalid"))
+        }
     }
 
     @Test

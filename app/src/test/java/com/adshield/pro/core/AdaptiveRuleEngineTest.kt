@@ -129,6 +129,18 @@ class AdaptiveRuleEngineTest {
     }
 
     @Test
+    fun anAllowlistedSiteAlsoProtectsItsSubdomains() {
+        val e = engine(allowlist = setOf("Example.COM."))
+        val id = (e.propose("AdsRUs", listOf("cdn.example.com", "notexample.com"), "beacon", now) as ProposalResult.Accepted).ruleId
+        val rule = e.ruleSnapshot(id)!!
+        assertFalse("subdomains of an allowed site must be stripped", "cdn.example.com" in rule.domains)
+        assertTrue("a lookalike suffix is not covered", "notexample.com" in rule.domains)
+        e.activate(id, consent = true, now)
+        assertTrue(e.decide("cdn.example.com", now) is AdaptiveDecision.Allowed)
+        assertTrue(e.decide("notexample.com", now) is AdaptiveDecision.Blocked)
+    }
+
+    @Test
     fun duplicateProposalsAreRefusedUntilReverted() {
         val e = engine()
         val first = e.propose("AdsRUs", listOf("ads.adsrus.example"), "beacon", now) as ProposalResult.Accepted

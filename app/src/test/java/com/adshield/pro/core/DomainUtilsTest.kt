@@ -40,9 +40,21 @@ class DomainUtilsTest {
     fun theSuffixItselfIsNotASubdomainOfItself() {
         // "co.uk" is a public suffix: it has no registrable name, and a host equal to a
         // suffix must not claim a subdomain relationship with itself.
-        assertEquals(emptyList<String>(), DomainUtils.subdomainLabels("co.uk").take(0))
+        assertEquals(emptyList<String>(), DomainUtils.subdomainLabels("co.uk"))
         assertEquals("co.uk", DomainUtils.registrableDomain("co.uk"))
         assertEquals("www.co.uk", DomainUtils.registrableDomain("www.co.uk"))
+    }
+
+    @Test
+    fun onlyCanonicalAddressLiteralsAreAccepted() {
+        listOf("1.2.3", "1.2.3.4.5", "256.1.1.1", "01.2.3.4", "1..2.3", "1.2.3.-1", "0x1.2.3.4")
+            .forEach { assertFalse("invalid IPv4: $it", DomainUtils.isIpLiteral(it)) }
+        listOf("1:2:3", "::::", "2001:db8::g", "[2001:db8::1]", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8::")
+            .forEach { assertFalse("invalid IPv6: $it", DomainUtils.isIpLiteral(it)) }
+        assertTrue(DomainUtils.isIpLiteral("0.0.0.0"))
+        assertTrue(DomainUtils.isIpLiteral("255.255.255.255"))
+        assertTrue(DomainUtils.isIpLiteral("2001:db8::1"))
+        assertTrue(DomainUtils.isIpLiteral("::ffff:192.0.2.1"))
     }
 
     @Test

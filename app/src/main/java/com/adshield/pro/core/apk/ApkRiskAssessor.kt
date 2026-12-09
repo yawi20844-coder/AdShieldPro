@@ -89,12 +89,15 @@ object ApkRiskAssessor {
         // emitted one PermissionRisk per occurrence: an app declaring two risky permissions
         // reported three, with the duplicate shown as a separate finding. distinct() is on the
         // normalised name so a case difference cannot smuggle a second entry through.
-        permissions.distinctBy { it.trim() }.map { perm ->
-            val dangerous = DANGEROUS_PERMISSIONS[perm]
+        permissions.map { it.trim() }.distinctBy { it.lowercase(java.util.Locale.ROOT) }.map { perm ->
+            val canonical = if (perm.startsWith("android.permission.", ignoreCase = true)) {
+                perm.lowercase(java.util.Locale.ROOT)
+            } else perm
+            val dangerous = DANGEROUS_PERMISSIONS[canonical]
             when {
-                // SPECIAL is checked once; the redundant `dangerous != null && perm in
-                // SPECIAL_PERMISSIONS` clause that used to sit here could never change the result.
-                perm in SPECIAL_PERMISSIONS ->
+                // Android permission names are case-sensitive on the platform, but analysis must
+                // not let casing differences hide a dangerous declaration from classification.
+                canonical in SPECIAL_PERMISSIONS ->
                     PermissionRisk(
                         perm,
                         PermissionRisk.Level.SPECIAL,
@@ -102,7 +105,7 @@ object ApkRiskAssessor {
                         dangerous?.second ?: "Requires special user grant or privileged install."
                     )
                 dangerous != null -> PermissionRisk(perm, PermissionRisk.Level.DANGEROUS, dangerous.first, dangerous.second)
-                perm.startsWith("android.permission.") -> PermissionRisk(perm, PermissionRisk.Level.NORMAL, "Platform", "Normal platform permission.")
+                canonical.startsWith("android.permission.") -> PermissionRisk(perm, PermissionRisk.Level.NORMAL, "Platform", "Normal platform permission.")
                 else -> PermissionRisk(perm, PermissionRisk.Level.SIGNATURE, "Custom", "Custom permission; level depends on declaring app's protectionLevel.")
             }
         }

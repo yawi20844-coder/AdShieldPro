@@ -1,6 +1,8 @@
 package com.adshield.pro.engine.dns
 
 import com.adshield.pro.core.dns.DnsResponseValidator
+import com.adshield.pro.core.dns.DohBootstrap
+import com.adshield.pro.core.dns.DohEndpoint
 import com.adshield.pro.domain.model.DnsProtocol
 import com.adshield.pro.domain.model.DnsProviderPreset
 import com.adshield.pro.domain.model.DnsResolverConfig
@@ -62,6 +64,31 @@ class DnsProtocolHardeningTest {
         val finalAck = state.onPacket(tcp(1002L + frame.size, fin.sequence + 1L, IpPacketFraming.TCP_FLAG_ACK), 6L)
         assertTrue(finalAck.closed)
         assertTrue(state.closed)
+    }
+
+    @Test
+    fun idleTcpFlowSendsFinAndStaysTrackedUntilAcknowledged() {
+        val state = TcpDnsConnectionState(tcp(100L, 0L, IpPacketFraming.TCP_FLAG_SYN), 500L, 0L)
+        state.onPacket(tcp(100L, 0L, IpPacketFraming.TCP_FLAG_SYN), 0L)
+        state.onPacket(tcp(101L, 501L, IpPacketFraming.TCP_FLAG_ACK), 1L)
+        assertTrue(state.expireIdle(3_000L, 2_500L).outbound.isEmpty())
+        val fin = state.expireIdle(2_501L, 2_500L).outbound.single()
+        assertTrue((fin.flags and IpPacketFraming.TCP_FLAG_FIN) != 0)
+        assertTrue((fin.flags and IpPacketFraming.TCP_FLAG_RST) == 0)
+        assertFalse("the FIN must remain tracked for ACK/retransmission", state.closed)
+        assertTrue(state.expireIdle(2_502L, 2_500L).outbound.isEmpty())
+        assertTrue(state.onPacket(tcp(101L, fin.sequence + 1L, IpPacketFraming.TCP_FLAG_ACK), 2_600L).closed)
+    }
+
+    @Test
+    fun idleTcpFlowNeverAbandonsAnUnacknowledgedAnswer() {
+        val state = TcpDnsConnectionState(tcp(100L, 0L, IpPacketFraming.TCP_FLAG_SYN), 500L, 0L)
+        state.onPacket(tcp(100L, 0L, IpPacketFraming.TCP_FLAG_SYN), 0L)
+        state.onPacket(tcp(101L, 501L, IpPacketFraming.TCP_FLAG_ACK), 1L)
+        assertTrue(state.enqueueResponse(ByteArray(40) { 1 }))
+        state.flush(2L)
+        assertTrue(state.expireIdle(20_000L, 2_500L).outbound.isEmpty())
+        assertEquals(40, state.maintain(3_002L).outbound.single().payload.size)
     }
 
     @Test
@@ -238,6 +265,28 @@ class DnsProtocolHardeningTest {
     }
 
     @Test
+    fun dohBootstrapSupportsBothAddressFamiliesAndRejectsForgedAnswers() {
+        val aQuery = DohBootstrap.buildQuery("dns.example.com", 0x1234, DnsPacketCodec.TYPE_A)
+        val aAnswer = response(0x1234, "dns.example.com", DnsPacketCodec.TYPE_A, 1,
+            answer = true, rdata = byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34))
+        assertEquals(listOf("93.184.216.34"), DohBootstrap.extractAddresses(aQuery, aAnswer, DnsPacketCodec.TYPE_A))
+
+        val aaaaQuery = DohBootstrap.buildQuery("dns.example.com", 0x4321, DnsPacketCodec.TYPE_AAAA)
+        val aaaaAnswer = response(0x4321, "dns.example.com", DnsPacketCodec.TYPE_AAAA, 1,
+            answer = true, rdata = java.net.InetAddress.getByName("2001:db8::1").address)
+        assertEquals(listOf("2001:db8:0:0:0:0:0:1"), DohBootstrap.extractAddresses(aaaaQuery, aaaaAnswer, DnsPacketCodec.TYPE_AAAA))
+
+        assertTrue(runCatching {
+            DohBootstrap.extractAddresses(aQuery, response(0x9999, "dns.example.com", 1, 1,
+                answer = true, rdata = aAnswer.copyOfRange(aAnswer.size - 4, aAnswer.size)), 1)
+        }.isFailure)
+        assertTrue(DohEndpoint.isValidUrl("https://[2001:db8::1]/dns-query"))
+        assertTrue(DohEndpoint.hostIsIpLiteral("https://[2001:db8::1]/dns-query"))
+        assertFalse(DohEndpoint.isValidUrl("https://1:2:3/dns-query"))
+        assertFalse(DohEndpoint.isValidUrl("https://dns.example.com/dns-query\n"))
+    }
+
+    @Test
     fun resolverValidationRejectsDowngradesAndMalformedBootstrap() {
         val base = DnsResolverConfig(DnsProviderPreset.CUSTOM, DnsProtocol.DOH)
         assertNull(ResolverConfigValidator.validate(base))
@@ -247,6 +296,12 @@ class DnsProtocolHardeningTest {
         assertNotNull(ResolverConfigValidator.validate(base.copy(customSecondaryIpv4 = "not-an-ip")))
         assertNotNull(ResolverConfigValidator.validate(base.copy(protocol = DnsProtocol.DOT, customDotHost = "dns.example:853")))
         assertNull(ResolverConfigValidator.validate(base.copy(protocol = DnsProtocol.UDP_TCP, customPrimaryIpv4 = "9.9.9.9")))
+        assertNull(ResolverConfigValidator.validate(base.copy(
+            customDohUrl = "https://[2001:db8::1]/dns-query",
+            customPrimaryIpv4 = "not-needed-for-literal",
+            customSecondaryIpv4 = ""
+        )))
+        assertNotNull(ResolverConfigValidator.validate(base.copy(customDohUrl = "https://1:2:3/dns-query")))
     }
 
     @Test
@@ -308,7 +363,8 @@ class DnsProtocolHardeningTest {
         klass: Int,
         owner: String = name,
         answer: Boolean,
-        txt: ByteArray? = null
+        txt: ByteArray? = null,
+        rdata: ByteArray? = null
     ): ByteArray {
         val bytes = ByteArrayOutputStream()
         writeU16(bytes, id)
@@ -322,7 +378,7 @@ class DnsProtocolHardeningTest {
         writeU16(bytes, klass)
         if (answer) {
             writeName(bytes, owner)
-            writeU16(bytes, if (txt == null) DnsPacketCodec.TYPE_A else DnsPacketCodec.TYPE_TXT)
+            writeU16(bytes, if (txt != null) DnsPacketCodec.TYPE_TXT else type)
             writeU16(bytes, DnsPacketCodec.CLASS_IN)
             writeU16(bytes, 60)
             writeU16(bytes, 0)

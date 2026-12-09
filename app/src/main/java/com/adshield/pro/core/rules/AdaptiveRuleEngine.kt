@@ -96,7 +96,7 @@ class AdaptiveRuleEngine(
         val cleaned = domains.map { normalize(it) }
             .filter { it.isNotBlank() }
             .toSortedSet()
-            .filter { it !in allow }
+            .filter { domain -> allow.none { covers(it, domain) } }
             .toSortedSet()
         if (vendor.isBlank()) return reject("", "blank vendor", nowMs)
         if (cleaned.isEmpty()) return reject("", "no domains left after allowlist/normalisation", nowMs)
@@ -221,7 +221,9 @@ class AdaptiveRuleEngine(
         if (!enabled) return AdaptiveDecision.Allowed("adaptive rules disabled")
         val d = normalize(domain)
         if (d.isBlank()) return AdaptiveDecision.Allowed("blank domain")
-        if (d in allowlistProvider().map { normalize(it) }) return AdaptiveDecision.Allowed("user allowlist wins")
+        if (allowlistProvider().map { normalize(it) }.any { covers(it, d) }) {
+            return AdaptiveDecision.Allowed("user allowlist wins")
+        }
         advance(nowMs)
         val hit = rules.values.firstOrNull {
             (it.state == RuleState.PROBATION || it.state == RuleState.PROMOTED) && d in it.domains
@@ -244,4 +246,8 @@ class AdaptiveRuleEngine(
     }
 
     private fun normalize(host: String) = host.trim().trimEnd('.').lowercase()
+
+    /** An exception for a site also protects its subdomains, with label-boundary matching. */
+    private fun covers(allowed: String, domain: String): Boolean =
+        allowed.isNotBlank() && (domain == allowed || domain.endsWith(".$allowed"))
 }

@@ -35,11 +35,16 @@ object RestorePlanner {
         presentProtectionModes: Set<String>
     ): RestorePlan {
         val version = incoming.version ?: 1
-        if (version > SUPPORTED_VERSION) {
+        if (version !in 1..SUPPORTED_VERSION) {
             return RestorePlan(
                 applicable = false,
-                fatalReason = "Backup version $version is newer than this build supports " +
-                    "($SUPPORTED_VERSION). Update the app, then restore. Nothing was changed."
+                fatalReason = if (version > SUPPORTED_VERSION) {
+                    "Backup version $version is newer than this build supports " +
+                        "($SUPPORTED_VERSION). Update the app, then restore. Nothing was changed."
+                } else {
+                    "Backup version $version is invalid; expected 1 through $SUPPORTED_VERSION. " +
+                        "Nothing was changed."
+                }
             )
         }
 
@@ -82,14 +87,20 @@ object RestorePlanner {
             )
         }
 
-        notes += "This restore REPLACES your custom rules and exception lists with the file's " +
-            "contents (${valid.size} rules, ${incoming.browserSiteExceptions.size} site " +
-            "exceptions, ${incoming.excludedAppPackages.size} excluded apps)."
+        notes += if (incoming.rulesArrayPresent) {
+            "This restore REPLACES your custom rules and exception lists with the file's " +
+                "contents (${valid.size} rules, ${incoming.browserSiteExceptions.size} site " +
+                "exceptions, ${incoming.excludedAppPackages.size} excluded apps)."
+        } else {
+            "This file contains settings but no customRules array. Your existing custom rules " +
+                "will be preserved; its exception lists and settings will be restored."
+        }
 
         return RestorePlan(
             applicable = true,
             protectionMode = mode,
             validRules = valid,
+            replaceCustomRules = incoming.rulesArrayPresent,
             rejectedRules = rejected,
             browserSiteExceptions = incoming.browserSiteExceptions,
             excludedAppPackages = incoming.excludedAppPackages,

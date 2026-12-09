@@ -11,8 +11,17 @@ internal object ConfigurationSettingsValidator {
     const val MAX_BROWSER_EXCEPTIONS = 2_000
 
     data class PortableSettings(
+        val resolverConfig: DnsResolverConfig?,
         val browserSiteExceptions: Set<String>,
         val excludedAppPackages: Set<String>
+    )
+
+    /** The exact values that passed validation; persistence must never use the raw input instead. */
+    fun normalizeResolverConfig(config: DnsResolverConfig): DnsResolverConfig = config.copy(
+        customDohUrl = config.customDohUrl.trim(),
+        customDotHost = config.customDotHost.trim(),
+        customPrimaryIpv4 = config.customPrimaryIpv4.trim(),
+        customSecondaryIpv4 = config.customSecondaryIpv4.trim()
     )
 
     fun validate(
@@ -20,7 +29,8 @@ internal object ConfigurationSettingsValidator {
         browserSiteExceptions: Set<String>,
         excludedAppPackages: Set<String>
     ): Result<PortableSettings> = runCatching {
-        require(resolverConfig == null || ResolverConfigValidator.isValid(resolverConfig)) {
+        val normalizedResolver = resolverConfig?.let(::normalizeResolverConfig)
+        require(normalizedResolver == null || ResolverConfigValidator.isValid(normalizedResolver)) {
             "Invalid DNS resolver configuration"
         }
         require(browserSiteExceptions.size <= MAX_BROWSER_EXCEPTIONS) {
@@ -34,7 +44,7 @@ internal object ConfigurationSettingsValidator {
         val normalizedPackages = excludedAppPackages.mapNotNull { normalizePackageName(it) }.toSet()
         require(normalizedSites.size == browserSiteExceptions.size) { "Invalid browser site exception" }
         require(normalizedPackages.size == excludedAppPackages.size) { "Invalid excluded application package" }
-        PortableSettings(normalizedSites, normalizedPackages)
+        PortableSettings(normalizedResolver, normalizedSites, normalizedPackages)
     }
 
     fun normalizePackageName(raw: String): String? {

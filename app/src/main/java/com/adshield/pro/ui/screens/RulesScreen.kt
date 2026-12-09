@@ -71,8 +71,8 @@ fun RulesScreen(
     onToggleRule: (CustomRule, Boolean) -> Unit,
     onDeleteRule: (Long) -> Unit,
     onDeduplicateRules: () -> Unit,
-    onImportRulesText: (String) -> Unit,
-    onExportRulesText: suspend () -> String,
+    onImportRulesText: suspend (String) -> Result<Int>,
+    onExportRulesText: suspend () -> Result<String>,
     onTestDomainSandbox: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -81,6 +81,8 @@ fun RulesScreen(
     var editingRule by remember { mutableStateOf<CustomRule?>(null) }
     var showImportExportDialog by remember { mutableStateOf(false) }
     var importExportBuffer by remember { mutableStateOf("") }
+    var importExportError by remember { mutableStateOf<String?>(null) }
+    var importExportBusy by remember { mutableStateOf(false) }
     var sandboxDomainInput by remember { mutableStateOf("doubleclick.net") }
 
     val coroutineScope = rememberCoroutineScope()
@@ -301,9 +303,16 @@ fun RulesScreen(
 
                 OutlinedButton(
                     onClick = {
+                        importExportBuffer = ""
+                        importExportError = null
+                        importExportBusy = true
+                        showImportExportDialog = true
                         coroutineScope.launch {
-                            importExportBuffer = onExportRulesText()
-                            showImportExportDialog = true
+                            onExportRulesText().fold(
+                                onSuccess = { importExportBuffer = it },
+                                onFailure = { importExportError = "Export failed: ${it.message ?: "Could not read custom rules"}" }
+                            )
+                            importExportBusy = false
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -507,17 +516,29 @@ fun RulesScreen(
                     OutlinedTextField(
                         value = importExportBuffer,
                         onValueChange = { importExportBuffer = it },
+                        enabled = !importExportBusy,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(200.dp)
                     )
+                    importExportError?.let { error ->
+                        Text(error, color = AlertRed, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = !importExportBusy && importExportBuffer.isNotBlank(),
                     onClick = {
-                        onImportRulesText(importExportBuffer)
-                        showImportExportDialog = false
+                        importExportBusy = true
+                        importExportError = null
+                        coroutineScope.launch {
+                            onImportRulesText(importExportBuffer).fold(
+                                onSuccess = { showImportExportDialog = false },
+                                onFailure = { importExportError = "Import failed: ${it.message ?: "No rules were imported"}" }
+                            )
+                            importExportBusy = false
+                        }
                     }
                 ) {
                     Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))

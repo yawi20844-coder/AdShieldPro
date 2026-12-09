@@ -1,5 +1,7 @@
 package com.adshield.pro.core.intel
 
+import java.net.InetAddress
+
 /**
  * Public-suffix-aware domain helpers.
  *
@@ -38,17 +40,32 @@ object DomainUtils {
         val parts = text.split('.')
         if (parts.size != 4) return false
         return parts.all { p ->
-            p.isNotEmpty() && p.length <= 3 && p.all { it.isDigit() } &&
+            p.isNotEmpty() && p.length <= 3 && p.all { it in '0'..'9' } &&
+                (p.length == 1 || p.first() != '0') &&
                 (p.toIntOrNull() ?: 256) in 0..255
         }
     }
 
+    /**
+     * Strict IP-literal recognition for resolver endpoints.
+     *
+     * A character whitelist alone is not validation: it accepts impossible IPv6 such as `1:2:3`
+     * and `::::`. The platform parser is used only after the input is constrained to numeric IPv6
+     * syntax, so it can never devolve into a hostname/DNS lookup.
+     */
     fun isIpLiteral(text: String): Boolean {
         if (isIpv4Literal(text)) return true
         if (!text.contains(':')) return false
+        val percent = text.indexOf('%')
+        if (percent >= 0) {
+            // A scope is meaningful only on an IPv6 literal and must be non-empty.
+            if (percent == 0 || percent != text.lastIndexOf('%') || percent == text.lastIndex) return false
+            if (text.substring(percent + 1).any { it.isWhitespace() || it == '%' }) return false
+        }
         val addr = text.substringBefore('%')
-        if (addr.isEmpty() || addr.count { it == ':' } < 2) return false
-        return addr.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+        if (addr.isEmpty() || addr.length > 45 || addr.count { it == ':' } < 2) return false
+        if (addr.any { it !in "0123456789abcdefABCDEF:." }) return false
+        return runCatching { InetAddress.getByName(addr) }.isSuccess
     }
 
     /** DNS owner names may contain service-label underscores; public hostnames may not. */
