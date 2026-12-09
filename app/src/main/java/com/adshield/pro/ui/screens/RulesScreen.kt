@@ -55,6 +55,7 @@ import com.adshield.pro.domain.model.FilterEvaluationResult
 import com.adshield.pro.domain.model.RuleConflictReport
 import com.adshield.pro.domain.model.RuleMatchType
 import com.adshield.pro.domain.model.RuleType
+import com.adshield.pro.core.rules.RuleLinter
 import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldPrimary
@@ -417,6 +418,19 @@ fun RulesScreen(
         var selectedRuleType by remember(initialRule) { mutableStateOf(initialRule?.ruleType ?: RuleType.BLOCK) }
         var selectedMatchType by remember(initialRule) { mutableStateOf(initialRule?.matchType ?: RuleMatchType.SUBDOMAIN) }
         var commentInput by remember(initialRule) { mutableStateOf(initialRule?.comment ?: "") }
+        // R3-05: lint the rule as it is typed. Wildcard rules use this app's own syntax, so they
+        // are excluded rather than reported as unrecognised.
+        val lintFindings = remember(patternInput, selectedRuleType) {
+            val trimmed = patternInput.trim()
+            if (trimmed.isEmpty() || trimmed.contains('*')) {
+                emptyList()
+            } else {
+                val prefix = if (selectedRuleType == RuleType.ALLOW) "@@||" else "||"
+                RuleLinter.lint(prefix + trimmed.trimStart('.') + "^")
+                    .findings
+                    .filter { it.severity != RuleLinter.Severity.INFO }
+            }
+        }
 
         AlertDialog(
             onDismissRequest = {
@@ -433,6 +447,13 @@ fun RulesScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    lintFindings.take(2).forEach { finding ->
+                        Text(
+                            text = finding.message,
+                            color = if (finding.severity == RuleLinter.Severity.ERROR) AlertRed else WarningAmber,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
 
                     Text("Action:", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -470,6 +491,7 @@ fun RulesScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = lintFindings.none { it.severity == RuleLinter.Severity.ERROR },
                     onClick = {
                         if (initialRule == null) {
                             onAddRule(patternInput, selectedRuleType, selectedMatchType, commentInput)

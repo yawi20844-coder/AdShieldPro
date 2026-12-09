@@ -77,6 +77,18 @@
                 android:value="local_dns_ad_and_tracker_filtering_vpn" />
         </service>
 
+        <!-- Quick Settings tile (R3-06): a view onto the same runtime state as the app. -->
+        <service
+            android:name=".service.AdShieldTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_shield_logo"
+            android:label="AdShield"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Boot Receiver for restoring VPN protection after device restart -->
         <receiver
             android:name=".service.BootCompletedReceiver"

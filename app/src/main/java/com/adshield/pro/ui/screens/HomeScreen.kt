@@ -100,6 +100,8 @@ import com.adshield.pro.domain.model.TimeBucketStat
 import com.adshield.pro.domain.model.VpnRuntimeState
 import com.adshield.pro.domain.model.VpnStatus
 import com.adshield.pro.engine.optimizer.RuleBasedOptimizationPredictor
+import com.adshield.pro.core.presentation.ProtectionBannerModel
+import com.adshield.pro.ui.components.ProtectionBannerCard
 import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldGlow
@@ -224,6 +226,24 @@ fun HomeScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // R3-01: explain *why* protection is not running instead of showing a bare "off".
+        val diagnosisBanner = remember(vpnState.status, vpnState.lastError) {
+            ProtectionBannerModel.banner(
+                ProtectionBannerModel.Input(
+                    protectionRunning = vpnState.status == VpnStatus.CONNECTED,
+                    paused = vpnState.status == VpnStatus.PAUSED,
+                    lastError = vpnState.lastError
+                )
+            )
+        }
+        ProtectionBannerCard(diagnosisBanner) { action ->
+            when (action) {
+                ProtectionBannerModel.Action.TURN_ON -> onToggleVpn(true)
+                ProtectionBannerModel.Action.RESUME -> onPauseResumeVpn()
+                else -> Unit
+            }
+        }
+
         // Top Header Bar
         Row(
             modifier = Modifier.fillMaxWidth().v5Entrance(0),

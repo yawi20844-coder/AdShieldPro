@@ -37,6 +37,7 @@ if [ -f "$COROUTINES" ]; then CP_EXTRA="$COROUTINES"; else echo "WARNING: corout
   "$ROOT/app/src/main/java/com/adshield/pro/engine/filter/FilterRuleEngine.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/domain/model/RuleAndVpnModels.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ProtectionModels.kt" \
+  "$ROOT/app/src/main/java/com/adshield/pro/domain/model/StatsAndBillingModels.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/domain/model/ResolverConfigValidator.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/data/repository/BundledFilterCatalog.kt" \
   "$ROOT/app/src/main/java/com/adshield/pro/data/repository/ConfigurationImportValidator.kt" \
@@ -108,6 +109,10 @@ echo "[3/4] Compiling verification suite + runner"
   "$ROOT/app/src/test/java/com/adshield/pro/core/TtlAdvisorTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/UpstreamFallbackLadderTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/VpnCoexistenceAdvisorTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/SettingsSearchCatalogTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/DigestPresenterTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/FilterSourceHealthPresenterTest.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/core/ProtectionBannerModelTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/core/RulesCiReplayTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/engine/dns/DnsProtocolHardeningTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/AiReelsFilterProfileTest.kt" \

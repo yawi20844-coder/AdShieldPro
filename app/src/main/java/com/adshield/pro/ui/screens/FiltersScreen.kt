@@ -48,6 +48,9 @@ import androidx.compose.ui.unit.dp
 import com.adshield.pro.data.local.preferences.AppSettingsState
 import com.adshield.pro.domain.model.FilterListSource
 import com.adshield.pro.domain.model.RuleCategory
+import com.adshield.pro.core.lists.FilterSourceValidator
+import com.adshield.pro.core.presentation.FilterSourceHealthPresenter
+import com.adshield.pro.ui.components.FilterHealthChip
 import com.adshield.pro.ui.theme.AlertRed
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldPrimary
@@ -262,6 +265,11 @@ fun FiltersScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            // R3-02: the grade is derived from this source's own counters.
+                            val healthCard = remember(source.id, source.ruleCount, source.duplicateCount, source.lastUpdatedEpochMs, source.lastStatusMessage, source.isEnabled) {
+                                FilterSourceHealthPresenter.scorecard(source, System.currentTimeMillis())
+                            }
+                            FilterHealthChip(healthCard, FilterSourceHealthPresenter.headline(healthCard))
                         }
 
                         Switch(
@@ -314,6 +322,8 @@ fun FiltersScreen(
         var customName by remember { mutableStateOf("") }
         var customUrl by remember { mutableStateOf("https://") }
         var selectedCategory by remember { mutableStateOf(RuleCategory.ADS) }
+        // R3-07: the URL is checked before the source is saved, with a reason when it is refused.
+        val urlCheck = remember(customUrl) { FilterSourceValidator.checkUrl(customUrl) }
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
@@ -334,6 +344,20 @@ fun FiltersScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (customUrl.length > 8 && !urlCheck.accepted) {
+                        Text(
+                            text = urlCheck.reason,
+                            color = AlertRed,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    urlCheck.warnings.forEach { warning ->
+                        Text(
+                            text = warning,
+                            color = WarningAmber,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                     Text(
                         text = "Category:",
                         style = MaterialTheme.typography.labelMedium
@@ -351,8 +375,9 @@ fun FiltersScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = urlCheck.accepted && customName.isNotBlank(),
                     onClick = {
-                        onAddCustomSource(customName, customUrl, selectedCategory)
+                        onAddCustomSource(customName, urlCheck.normalised ?: customUrl, selectedCategory)
                         showAddDialog = false
                     }
                 ) {

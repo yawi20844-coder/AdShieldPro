@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalUriHandler
 import com.adshield.pro.BuildConfig
 import com.adshield.pro.R
+import com.adshield.pro.ui.components.PermissionAuditPanel
+import com.adshield.pro.ui.components.RedactedDiagnosticsButton
 import com.adshield.pro.ui.theme.EmeraldGlow
 import com.adshield.pro.ui.theme.EmeraldPrimary
 
@@ -167,6 +169,11 @@ fun AboutScreen(onBack: () -> Unit) {
                     }
                 }
             }
+
+            // R3-08 / R3-09: what the app is allowed to do, and a safe way to share state.
+            item { PermissionAuditPanel() }
+
+            item { RedactedDiagnosticsButton() }
 
             item {
                 Text(

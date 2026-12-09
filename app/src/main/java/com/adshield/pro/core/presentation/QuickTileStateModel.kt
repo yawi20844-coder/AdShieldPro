@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  */
 object QuickTileStateModel {
 
-    enum class ProtectionState { ACTIVE, PREPARING, PAUSED, ERROR, UNSUPPORTED }
+    enum class ProtectionState { ACTIVE, PREPARING, PAUSED, OFF, ERROR, UNSUPPORTED }
 
     data class Input(
         val state: ProtectionState,
@@ -65,6 +65,14 @@ object QuickTileStateModel {
                 showError = false,
                 tapAction = "open_app",
             )
+            ProtectionState.OFF -> Tile(
+                label = "Off",
+                secondary = "tap to turn on",
+                contentDescription = "AdShield protection is off. Double tap to turn it on.",
+                active = false,
+                showError = false,
+                tapAction = "turn_on",
+            )
             ProtectionState.PAUSED -> {
                 val remaining = remainingMinutes(input.pausedUntilEpochMs, input.nowMs)
                 Tile(
@@ -101,6 +109,7 @@ object QuickTileStateModel {
     fun longPressAction(state: ProtectionState): String = when (state) {
         ProtectionState.ACTIVE -> "pause_for_15_minutes"
         ProtectionState.PAUSED -> "resume"
+        ProtectionState.OFF -> "turn_on"
         ProtectionState.PREPARING -> "noop"
         ProtectionState.ERROR, ProtectionState.UNSUPPORTED -> "open_troubleshooting"
     }

@@ -63,6 +63,7 @@ import com.adshield.pro.domain.model.RuleType
 import com.adshield.pro.domain.model.SourceEffectiveness
 import com.adshield.pro.domain.model.TimeBucketStat
 import com.adshield.pro.ui.components.V5SectionHeader
+import com.adshield.pro.ui.components.WeeklyDigestCard
 import com.adshield.pro.ui.components.BarMeter
 import com.adshield.pro.ui.components.MetricReadout
 import com.adshield.pro.ui.components.RiskGauge
@@ -230,6 +231,11 @@ fun ActivityScreen(
         }
 
         item { LiveTopAppsCard(apps = liveTopApps) }
+
+        // R3-03: a sentence for people who will never read the chart.
+        item {
+            WeeklyDigestCard(buckets = chartBuckets, nowMs = remember { System.currentTimeMillis() })
+        }
 
         // Historical Chart Card (Daily 7D / Weekly 14D / Monthly 30D)
         item {

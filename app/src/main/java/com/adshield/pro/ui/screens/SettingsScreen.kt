@@ -66,6 +66,7 @@ import com.adshield.pro.domain.model.DnsResolverConfig
 import com.adshield.pro.domain.model.ResolverConfigValidator
 import com.adshield.pro.ui.theme.CyberCyan
 import com.adshield.pro.ui.theme.EmeraldPrimary
+import com.adshield.pro.ui.components.SettingsSearchPanel
 import com.adshield.pro.ui.theme.WarningAmber
 import kotlinx.coroutines.launch
 
@@ -186,6 +187,9 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // R3-04: find a control without knowing which screen owns it.
+        item { SettingsSearchPanel() }
 
         // Encrypted DNS Protocol & Resolver Card
         item {
