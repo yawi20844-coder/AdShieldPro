@@ -176,3 +176,17 @@ separates this from the resolver's actual quality, which is good.
 **Where it is weak.** The proposed on-device resolution mode is named as an option without any analysis
 of whether the platform permits it or what it would cost in resolution success. That is the largest
 unexamined assumption in any completed round.
+
+---
+
+## Note on CI reliability
+
+Commit `75e4d9d`, which adds only this file, failed core-verification on its
+"Run unit tests, lint, and debug/release builds" step and passed on a re-run of the
+identical commit with no change. The preceding commit `ba03418` passed the same job.
+
+This is recorded rather than dismissed because a red build that goes green without a
+code change is not evidence that the change was safe, and it is certainly not evidence
+that the tests are stable. The unit test suite has a flaky member. It has not been
+identified, and until it is, a red core-verification run cannot be read as "the change
+broke something" with any confidence.
