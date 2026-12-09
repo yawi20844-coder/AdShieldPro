@@ -71,7 +71,7 @@ class DnsProtocolHardeningTest {
         val state = TcpDnsConnectionState(tcp(100L, 0L, IpPacketFraming.TCP_FLAG_SYN), 500L, 0L)
         state.onPacket(tcp(100L, 0L, IpPacketFraming.TCP_FLAG_SYN), 0L)
         state.onPacket(tcp(101L, 501L, IpPacketFraming.TCP_FLAG_ACK), 1L)
-        assertTrue(state.expireIdle(3_000L, 2_500L).outbound.isEmpty())
+        assertTrue(state.expireIdle(2_500L, 2_500L).outbound.isEmpty())
         val fin = state.expireIdle(2_501L, 2_500L).outbound.single()
         assertTrue((fin.flags and IpPacketFraming.TCP_FLAG_FIN) != 0)
         assertTrue((fin.flags and IpPacketFraming.TCP_FLAG_RST) == 0)
@@ -88,7 +88,7 @@ class DnsProtocolHardeningTest {
         assertTrue(state.enqueueResponse(ByteArray(40) { 1 }))
         state.flush(2L)
         assertTrue(state.expireIdle(20_000L, 2_500L).outbound.isEmpty())
-        assertEquals(40, state.maintain(3_002L).outbound.single().payload.size)
+        assertEquals(42, state.maintain(3_002L).outbound.single().payload.size)
     }
 
     @Test

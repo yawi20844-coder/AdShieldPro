@@ -40,7 +40,7 @@ class FilterRuleEngineTest {
 
     @Test
     fun wildcardDuplicatesDoNotInflateCountsOrSafetyLimits() {
-        val text = (1..1_050).joinToString("\n") { "||ads${it}.example.com^" } +
+        val text = (1..1_050).joinToString("\n") { "||*ads${it}.example.com^" } +
             "\n||ADS1.EXAMPLE.COM^\n*.tracker.example^\n*.TRACKER.example^"
         val batch = FilterRuleEngine().parseFilterListContent(text, RuleCategory.ADS, "duplicates").getOrThrow()
         assertEquals(1_051, batch.totalValidRules)

@@ -90,14 +90,12 @@ object ApkRiskAssessor {
         // reported three, with the duplicate shown as a separate finding. distinct() is on the
         // normalised name so a case difference cannot smuggle a second entry through.
         permissions.map { it.trim() }.distinctBy { it.lowercase(java.util.Locale.ROOT) }.map { perm ->
-            val canonical = if (perm.startsWith("android.permission.", ignoreCase = true)) {
-                perm.lowercase(java.util.Locale.ROOT)
-            } else perm
-            val dangerous = DANGEROUS_PERMISSIONS[canonical]
+            val dangerous = DANGEROUS_PERMISSIONS.entries.firstOrNull { it.key.equals(perm, ignoreCase = true) }?.value
+            val special = SPECIAL_PERMISSIONS.any { it.equals(perm, ignoreCase = true) }
             when {
                 // Android permission names are case-sensitive on the platform, but analysis must
                 // not let casing differences hide a dangerous declaration from classification.
-                canonical in SPECIAL_PERMISSIONS ->
+                special ->
                     PermissionRisk(
                         perm,
                         PermissionRisk.Level.SPECIAL,
@@ -105,7 +103,7 @@ object ApkRiskAssessor {
                         dangerous?.second ?: "Requires special user grant or privileged install."
                     )
                 dangerous != null -> PermissionRisk(perm, PermissionRisk.Level.DANGEROUS, dangerous.first, dangerous.second)
-                canonical.startsWith("android.permission.") -> PermissionRisk(perm, PermissionRisk.Level.NORMAL, "Platform", "Normal platform permission.")
+                perm.startsWith("android.permission.", ignoreCase = true) -> PermissionRisk(perm, PermissionRisk.Level.NORMAL, "Platform", "Normal platform permission.")
                 else -> PermissionRisk(perm, PermissionRisk.Level.SIGNATURE, "Custom", "Custom permission; level depends on declaring app's protectionLevel.")
             }
         }
