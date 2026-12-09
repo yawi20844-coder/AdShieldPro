@@ -78,12 +78,13 @@ class SettingsSearchIndex(entries: List<Entry>) {
         val token = normalise(query)
         if (token.isBlank()) return emptyList()
         return entries
-            .map { it.title }
-            .distinct()
-            .sorted()
-            .map { it to editDistance(token, normalise(it)) }
+            .map { entry ->
+                val candidates = listOf(normalise(entry.title)) + normalise(entry.title).split(' ')
+                entry.title to candidates.minOf { editDistance(token, it) }
+            }
             .filter { it.second <= 2 }
-            .sortedBy { it.second }
+            .distinctBy { it.first }
+            .sortedWith(compareBy({ it.second }, { it.first }))
             .map { it.first }
             .take(limit.coerceAtLeast(1))
     }

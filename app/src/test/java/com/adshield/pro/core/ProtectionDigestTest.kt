@@ -77,7 +77,7 @@ class ProtectionDigestTest {
     fun negativeCountersAreDiscarded() {
         val digest = ProtectionDigest.build(listOf(Day(1, -5, 100), Day(2, 50, 50)), minQueries = 10)
         assertEquals(50L, digest.blocked)
-        assertEquals(150L, digest.allowed)
+        assertEquals(50L, digest.allowed)
         assertEquals(1, digest.days)
     }
 

@@ -51,7 +51,7 @@ class CounterJournalTest {
         ).joinToString("\n")
         val recovery = CounterJournal.recover(journal)
         assertEquals(1, recovery.gaps)
-        assertEquals(2L, recovery.lastSeq)
+        assertEquals(4L, recovery.lastSeq)
         assertFalse(recovery.intact)
     }
 

@@ -1,6 +1,7 @@
 package com.adshield.pro.core.dns
 
 import java.util.Locale
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -99,7 +100,7 @@ object TtlAdvisor {
         if (sorted.isEmpty()) return 0
         if (sorted.size == 1) return sorted[0]
         val clamped = fraction.coerceIn(0.0, 1.0)
-        val index = ((sorted.size - 1) * clamped).roundToInt()
+        val index = floor((sorted.size - 1) * clamped).toInt()
         return sorted[index.coerceIn(0, sorted.size - 1)]
     }
 }

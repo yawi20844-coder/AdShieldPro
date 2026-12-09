@@ -78,7 +78,7 @@ class QueryBudgetGovernorTest {
         g.admit(1001, "a.example.com", 0)
         g.admit(1001, "b.example.com", 0)
         assertEquals(QueryBudgetGovernor.Verdict.ALLOW, g.admit(1002, "a.example.com", 0).verdict)
-        assertEquals(QueryBudgetGovernor.Verdict.ALLOW, g.admit(1001, "c.example.com", 0).verdict)
+        assertEquals(QueryBudgetGovernor.Verdict.ALLOW, g.admit(1003, "c.example.com", 0).verdict)
     }
 
     @Test

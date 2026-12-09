@@ -57,7 +57,7 @@ object DomainRiskGrader {
         var observed = 0
 
         if (signals.onThreatList) {
-            score += 60
+            score += 70
             observed += 1
             reasons += "Appears on a threat/malware list."
         } else {
