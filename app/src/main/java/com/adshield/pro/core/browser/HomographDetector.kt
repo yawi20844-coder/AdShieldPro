@@ -99,16 +99,19 @@ object HomographDetector {
     private fun punycodeDecode(input: String): String? {
         if (input.isEmpty()) return null
         val output = StringBuilder()
-        var cursor = 0
-        var basicCount = 0
-        while (cursor < input.length && input[cursor].code < 0x80) {
-            output.append(input[cursor])
-            cursor++
-            basicCount++
-        }
-        if (basicCount > 0) {
-            if (cursor >= input.length || input[cursor] != '-') return null
-            cursor++
+        var cursor: Int
+        // Basic code points (if any) come before the last '-'; everything after it, or the whole
+        // label when there is no '-', is the encoded extended part.
+        val delimiter = input.lastIndexOf('-')
+        if (delimiter >= 0) {
+            for (index in 0 until delimiter) {
+                val char = input[index]
+                if (char.code >= 0x80) return null
+                output.append(char)
+            }
+            cursor = delimiter + 1
+        } else {
+            cursor = 0
         }
 
         var n = 128

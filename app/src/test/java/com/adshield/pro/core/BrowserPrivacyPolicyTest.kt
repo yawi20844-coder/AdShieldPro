@@ -39,6 +39,14 @@ class BrowserPrivacyPolicyTest {
     }
 
     @Test
+    fun punycodeDecodingHandlesBothEncodedShapes() {
+        // Entirely in the extended part, no basic prefix.
+        assertEquals("\u043F\u0440\u0438\u043C\u0435\u0440.com", HomographDetector.inspect("xn--e1afmkfd.com").displayHost)
+        // Basic prefix before the delimiter.
+        assertEquals("m\u00FCnchen.de", HomographDetector.inspect("xn--mnchen-3ya.de").displayHost)
+    }
+
+    @Test
     fun skeletonMapsConfusablesBackToLatin() {
         assertEquals("apple", HomographDetector.decodeLatinSkeleton("\u0430\u0440\u0440\u04CF\u0435"))
         assertEquals("google", HomographDetector.decodeLatinSkeleton("g\u043E\u043Egle"))
