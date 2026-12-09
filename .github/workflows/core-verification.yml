@@ -70,7 +70,22 @@ jobs:
           echo "/opt/kotlinc/bin" >> "$GITHUB_PATH"
 
       - name: Run core verification suite
-        run: tools/build-standalone.sh | tee /tmp/core-suite.log
+        # stderr is merged so a compile error is captured in the log this workflow can report on.
+        run: tools/build-standalone.sh 2>&1 | tee /tmp/core-suite.log
+
+      - name: Report failure details where they can be read
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "### core-verification failure for ${GITHUB_SHA:0:7}"
+            echo '```'
+            tail -c 6000 /tmp/core-suite.log 2>/dev/null || echo "no log captured"
+            echo '```'
+          } > /tmp/report.md
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
+            -F body=@/tmp/report.md > /dev/null || echo "could not post commit comment"
 
       - name: Assert suite result
         run: |
