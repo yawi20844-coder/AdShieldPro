@@ -815,9 +815,10 @@ class AdShieldRepository @Inject constructor(
                     mergedWildcards.addAll(parsed.wildcardRules)
                     mergedAllow.addAll(parsed.allowSubdomains)
 
-                    if (source.ruleCount == 0) {
-                        // Persist metadata while holding the same mutation lock as toggle/delete.
-                        // An asynchronous write here could re-enable a source the user disabled
+                    if (source.ruleCount != parsed.totalValidRules) {
+                        // Persist the count the parser just proved, not a stale seed value.
+                        // Holds the same mutation lock as toggle/delete: an asynchronous
+                        // write here could re-enable a source the user disabled
                         // immediately after the rebuild started.
                         dao.upsertFilterSource(
                             source.copy(
@@ -998,7 +999,7 @@ class AdShieldRepository @Inject constructor(
                 isBuiltIn = true,
                 isEnabled = true,
                 isPremiumOnly = false,
-                ruleCount = 215,
+                ruleCount = BundledFilterCatalog.CORE_RULE_COUNT,
                 duplicateCount = 0,
                 lastUpdatedEpochMs = now,
                 lastStatusMessage = "Bundled & Active"

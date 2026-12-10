@@ -171,8 +171,10 @@ data class GameSessionRecord(
     val profileUsed: GamingProfile,
     val startedAtEpochMs: Long,
     val startRamAvailableMb: Long,
-    val startBatteryPercent: Int,
-    val startTempCelsius: Float
+    /** Null when the device reported no battery reading at session start. */
+    val startBatteryPercent: Int? = null,
+    /** Null when the device reported no temperature reading at session start. */
+    val startTempCelsius: Float? = null
 )
 
 @Serializable
@@ -208,12 +210,17 @@ enum class BatteryMode(
     )
 }
 
+/**
+ * Live battery/thermal readings. A reading is null when the OS reported none
+ * (e.g. battery-less Android TV boxes or when the sticky battery broadcast is
+ * unavailable) — the app shows "Unavailable" instead of inventing a value.
+ */
 data class BatteryThermalSnapshot(
-    val batteryPercent: Int,
-    val temperatureCelsius: Float,
-    val isCharging: Boolean,
+    val batteryPercent: Int?,
+    val temperatureCelsius: Float?,
+    val isCharging: Boolean?,
     val chargingSourceLabel: String,
-    val voltageMillivolts: Int,
+    val voltageMillivolts: Int?,
     val healthStatusLabel: String,
     val thermalStatusLabel: String,
     val isOverheating: Boolean,

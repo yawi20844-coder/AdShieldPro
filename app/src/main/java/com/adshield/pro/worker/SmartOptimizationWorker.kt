@@ -48,7 +48,7 @@ class SmartOptimizationWorker @AssistedInject constructor(
 
         // 2. Pause nonessential maintenance during low-battery or overheating conditions
         val battery = optimizerEngine.readBatteryThermalSnapshot()
-        if ((battery.isLowBattery && !battery.isCharging) || battery.isOverheating) {
+        if ((battery.isLowBattery && battery.isCharging != true) || battery.isOverheating) {
             optimizerEngine.runAutoBatteryOptimize()
             return Result.success()
         }

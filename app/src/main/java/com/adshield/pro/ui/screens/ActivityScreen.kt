@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,6 +99,7 @@ fun ActivityScreen(
     onQuickRuleFromLog: (String, RuleType) -> Unit
 ) {
     var logFilterIndex by remember { mutableIntStateOf(0) } // 0 = All, 1 = Blocked, 2 = Allowed
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
     val filteredLogs = remember(logs, logFilterIndex) {
         when (logFilterIndex) {
             1 -> logs.filter { it.isBlocked }
@@ -139,7 +142,7 @@ fun ActivityScreen(
                 }
 
                 OutlinedButton(
-                    onClick = onClearHistory,
+                    onClick = { showClearHistoryConfirm = true },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertRed)
                 ) {
                     Icon(
@@ -559,6 +562,35 @@ fun ActivityScreen(
                 }
             }
         }
+    }
+
+    // Destructive and irreversible: always confirm before wiping the local history.
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            title = { Text("Clear all history?") },
+            text = {
+                Text(
+                    "This permanently deletes all local DNS query logs and statistics on this " +
+                        "device. Custom rules and settings are kept. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearHistoryConfirm = false
+                        onClearHistory()
+                    }
+                ) {
+                    Text("Clear history", color = AlertRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

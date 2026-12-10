@@ -86,6 +86,9 @@ fun BrowserScreen(
     var blockedPopups by remember { mutableLongStateOf(browserContentBlocker.getBlockedPopupCount()) }
     var strippedTrackers by remember { mutableLongStateOf(browserContentBlocker.getStrippedTrackerParamCount()) }
     var showBrowserShieldSheet by remember { mutableStateOf(false) }
+    // Real WebView history state so Back/Forward are only enabled when they can do something.
+    var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
 
     val currentHost = remember(currentPageUrl) {
         runCatching { Uri.parse(currentPageUrl).host?.lowercase()?.removePrefix("www.") }.getOrNull() ?: ""
@@ -97,6 +100,11 @@ fun BrowserScreen(
     val latestSettings = rememberUpdatedState(settings)
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
+
+    // The AndroidView update block runs on EVERY recomposition — including each keystroke in the
+    // URL bar. Remember what cosmetic script is already applied so the page's JS is only
+    // re-injected when the filters/host/exceptions actually change.
+    val lastCosmeticKey = remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -116,10 +124,16 @@ fun BrowserScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { webViewRef.value?.goBack() }) {
+                    IconButton(
+                        onClick = { webViewRef.value?.goBack() },
+                        enabled = canGoBack
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                    IconButton(onClick = { webViewRef.value?.goForward() }) {
+                    IconButton(
+                        onClick = { webViewRef.value?.goForward() },
+                        enabled = canGoForward
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
                     }
 
@@ -162,7 +176,8 @@ fun BrowserScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Live Layer-3 Browser Telemetry Strip
+                // Live browser protection stats for this session (counted by the real
+                // request interceptor below — application-layer, not packet filtering)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -170,7 +185,7 @@ fun BrowserScreen(
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Blocked Ads: $blockedSubresources",
+                            text = "Blocked: $blockedSubresources",
                             style = MaterialTheme.typography.labelMedium,
                             color = AlertRed,
                             fontWeight = FontWeight.Bold
@@ -276,6 +291,12 @@ fun BrowserScreen(
                             }
                         }
 
+                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            canGoBack = view?.canGoBack() == true
+                            canGoForward = view?.canGoForward() == true
+                        }
+
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             super.onPageStarted(view, url, favicon)
                             if (url != null) {
@@ -286,6 +307,8 @@ fun BrowserScreen(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
+                            canGoBack = view?.canGoBack() == true
+                            canGoForward = view?.canGoForward() == true
                             if (view != null) {
                                 val currentSettings = latestSettings.value
                                 val host = runCatching { Uri.parse(url).host }.getOrNull()
@@ -336,19 +359,25 @@ fun BrowserScreen(
                     webView,
                     !currentSettings.browserBlockThirdPartyCookies
                 )
-                val cosmeticScript = if (currentSettings.browserCosmeticFilteringEnabled) {
-                    browserContentBlocker.buildCosmeticFilterScript(
-                        pageHost = currentHost,
-                        allowlistedSites = currentSettings.browserSiteExceptions,
-                        customSelectors = currentSettings.customCosmeticSelectors
+                val cosmeticKey =
+                    "${currentSettings.browserCosmeticFilteringEnabled}|$currentHost|" +
+                        "${currentSettings.browserSiteExceptions}|${currentSettings.customCosmeticSelectors}"
+                if (cosmeticKey != lastCosmeticKey.value) {
+                    lastCosmeticKey.value = cosmeticKey
+                    val cosmeticScript = if (currentSettings.browserCosmeticFilteringEnabled) {
+                        browserContentBlocker.buildCosmeticFilterScript(
+                            pageHost = currentHost,
+                            allowlistedSites = currentSettings.browserSiteExceptions,
+                            customSelectors = currentSettings.customCosmeticSelectors
+                        )
+                    } else {
+                        browserContentBlocker.buildCosmeticDisableScript()
+                    }
+                    webView.evaluateJavascript(
+                        cosmeticScript ?: browserContentBlocker.buildCosmeticDisableScript(),
+                        null
                     )
-                } else {
-                    browserContentBlocker.buildCosmeticDisableScript()
                 }
-                webView.evaluateJavascript(
-                    cosmeticScript ?: browserContentBlocker.buildCosmeticDisableScript(),
-                    null
-                )
             }
         )
     }
