@@ -1470,13 +1470,21 @@ private fun BatteryThermalTabContent(
                 }
 
                 Button(
+                    // Deliberately re-applies the mode that is already active, so the label below
+                    // names that mode too. Selecting a *different* profile happens in the list
+                    // under this button; a previous label ("Battery optimization") left it
+                    // ambiguous which mode an unlabelled tap would apply.
                     onClick = { onSelectBatteryMode(settings.batteryMode) },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.Thermostat, contentDescription = null)
+                    Icon(Icons.Default.Refresh, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Battery optimization", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Re-apply ${settings.batteryMode.title} profile",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
                 }
             }
         }

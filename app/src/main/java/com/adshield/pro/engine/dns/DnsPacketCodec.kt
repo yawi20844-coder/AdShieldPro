@@ -340,6 +340,77 @@ object DnsPacketCodec {
     }
 
     /**
+     * Decrements every resource record TTL in a cached answer by [elapsedSeconds].
+     *
+     * A forwarder must hand the client the *remaining* lifetime, not the lifetime the answer had
+     * when it arrived. Serving the original TTL on a cache hit restarts the client's TTL clock on
+     * every hit: a name that is looked up more often than its TTL expires never expires anywhere
+     * downstream, so a moved or re-pointed host keeps being resolved to its old address for as long
+     * as traffic continues. It also makes this app's own [DnsCachePolicy] cap meaningless from the
+     * client's point of view - the resolver forgets the entry after at most 30 minutes, but has
+     * already promised the client up to a week.
+     *
+     * Only the ANSWER section is touched. Authority/ additional records are what the client would
+     * re-fetch anyway, and the OPT pseudo-record's "TTL" field is extended-RCODE/flags, not a
+     * lifetime - aging it would corrupt the RCODE. A negative answer (NXDOMAIN / no answers) has
+     * its SOA in the authority section, so for those the authority section is aged instead; that is
+     * where a negative-cache lifetime lives (RFC 2308).
+     *
+     * Malformed input is returned unchanged rather than partially patched: a packet whose sections
+     * do not walk is not one whose TTLs can be trusted to be where this function thinks they are.
+     *
+     * @return a new array when anything changed, otherwise the same instance
+     */
+    fun ageResponseTtls(dnsResponse: ByteArray, elapsedSeconds: Int): ByteArray {
+        if (dnsResponse.size < 12 || elapsedSeconds <= 0) return dnsResponse
+        val qdCount = u16At(dnsResponse, 4)
+        val anCount = u16At(dnsResponse, 6)
+        val nsCount = u16At(dnsResponse, 8)
+        // A resource-record count in the thousands cannot fit in a 64 KiB message. Refuse instead of
+        // walking crafted counts, so a hostile packet cannot burn CPU here.
+        if (qdCount > 512 || anCount > MAX_TTL_WALK_RECORDS || nsCount + anCount > MAX_TTL_WALK_RECORDS) {
+            return dnsResponse
+        }
+
+        var pos = 12
+        repeat(qdCount) {
+            val q = readNameAt(dnsResponse, pos, 0) ?: return dnsResponse
+            pos = q.nextOffset + 4
+            if (pos > dnsResponse.size) return dnsResponse
+        }
+
+        val ageAnswers = anCount > 0
+        val recordsToWalk = if (ageAnswers) anCount else nsCount
+        if (recordsToWalk == 0) return dnsResponse
+
+        var copy: ByteArray? = null
+        repeat(recordsToWalk) {
+            val owner = readNameAt(dnsResponse, pos, 0) ?: return dnsResponse
+            var p = owner.nextOffset
+            if (p + 10 > dnsResponse.size) return dnsResponse
+            val type = u16At(dnsResponse, p)
+            val ttl = u16At(dnsResponse, p + 4).toLong().shl(16) or u16At(dnsResponse, p + 6).toLong()
+            val rdLen = u16At(dnsResponse, p + 8)
+            val next = p + 10 + rdLen
+            if (next > dnsResponse.size) return dnsResponse
+            // OPT (41) is pseudo-record metadata: its "TTL" carries the extended RCODE and flags.
+            if (type != TYPE_OPT) {
+                val remaining = (ttl - elapsedSeconds.toLong()).coerceAtLeast(0L)
+                if (remaining != ttl) {
+                    val target = copy ?: dnsResponse.copyOf().also { copy = it }
+                    target[p + 4] = ((remaining ushr 24) and 0xFF).toByte()
+                    target[p + 5] = ((remaining ushr 16) and 0xFF).toByte()
+                    target[p + 6] = ((remaining ushr 8) and 0xFF).toByte()
+                    target[p + 7] = (remaining and 0xFF).toByte()
+                }
+            }
+            p = next
+            pos = p
+        }
+        return copy ?: dnsResponse
+    }
+
+    /**
      * Rewrites the 2-byte DNS Transaction ID on a cached DNS response.
      */
     fun rewriteTransactionId(dnsMessage: ByteArray, newTransactionId: Int): ByteArray {
@@ -431,6 +502,15 @@ object DnsPacketCodec {
     private const val TYPE_NSEC = 47
     private const val TYPE_NSEC3 = 50
     private const val TYPE_DS = 43
+
+    /** OPT pseudo-record (RFC 6891): its "TTL" is extended RCODE/flags, never a lifetime. */
+    private const val TYPE_OPT = 41
+
+    /**
+     * Upper bound on records [ageResponseTtls] will walk. A 64 KiB message cannot hold more than a
+     * few thousand minimum-size records, so anything above this is a crafted count.
+     */
+    private const val MAX_TTL_WALK_RECORDS = 4096
 
     /**
      * True when the answer contains DNSSEC records (RRSIG/DNSKEY/NSEC/NSEC3/DS).

@@ -66,7 +66,8 @@ fun AdBlockerHubScreen(
     onToggleSiteException: (String, Boolean) -> Unit,
     onUpdateBrowserPrivacy: (Boolean, Boolean, Boolean, Boolean) -> Unit,
     onAddCustomCosmeticSelector: (String) -> Unit,
-    onShowFeedback: (String) -> Unit
+    onShowFeedback: (String) -> Unit,
+    onRemoveCustomCosmeticSelector: (String) -> Unit = {}
 ) {
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
 
@@ -182,6 +183,7 @@ fun AdBlockerHubScreen(
                     onToggleSiteException = onToggleSiteException,
                     onUpdateBrowserPrivacy = onUpdateBrowserPrivacy,
                     onAddCustomCosmeticSelector = onAddCustomCosmeticSelector,
+                    onRemoveCustomCosmeticSelector = onRemoveCustomCosmeticSelector,
                     onShowFeedback = onShowFeedback
                 )
             }

@@ -350,7 +350,13 @@ fun FiltersScreen(
                 }
             },
             confirmButton = {
+                // An empty name or a bare "https://" is an unfinished form, not a source. It used
+                // to be submitted anyway and the dialog closed, so "Add & Validate" looked like it
+                // did nothing: validation failed and the snackbar appeared behind the dialog.
+                val canSubmit = customName.isNotBlank() &&
+                    customUrl.trim().removePrefix("https://").trim().isNotEmpty()
                 Button(
+                    enabled = canSubmit,
                     onClick = {
                         onAddCustomSource(customName, customUrl, selectedCategory)
                         showAddDialog = false

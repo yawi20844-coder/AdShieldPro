@@ -44,6 +44,7 @@ rm -rf "$OUT"; mkdir -p "$OUT/classes"
   "$ROOT/app/src/test/java/com/adshield/pro/dns/DnsPacketWiringTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/dns/CnameChainExtractorTest.kt" \
   "$ROOT/app/src/test/java/com/adshield/pro/dns/Edns0Test.kt" \
+  "$ROOT/app/src/test/java/com/adshield/pro/dns/CachedTtlAgeingTest.kt" \
   "$ROOT/tools/standalone/DnsTestRunner.kt"
 # The runner is reflection-based, so the Kotlin runtime is only needed at run time. Find it from
 # the compiler installation (kotlinc script -> ../lib) and also probe the common system location,
