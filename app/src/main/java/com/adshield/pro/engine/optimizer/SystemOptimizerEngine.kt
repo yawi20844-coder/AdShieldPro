@@ -134,19 +134,19 @@ class RuleBasedOptimizationPredictor : OptimizationPredictor {
             penaltyPoints += 25
             bottlenecks.add(
                 PerformanceBottleneck(
-                    title = "Elevated Battery Temperature (${String.format(Locale.US, "%.1f°C", battery.temperatureCelsius)})",
+                    title = "Elevated Battery Temperature (${formatTemperatureCelsius(battery.temperatureCelsius)})",
                     detail = "Thermal status: ${battery.thermalStatusLabel}. High heat can trigger CPU/GPU thermal throttling.",
                     severity = BottleneckSeverity.HIGH,
                     recommendedAction = "Switch to Battery Saver mode to pause background syncs and reduce disk writes."
                 )
             )
             recommendations.add("Pause background filter downloads and verbose disk logging until device cools below 39°C.")
-        } else if (battery.isLowBattery && !battery.isCharging) {
+        } else if (battery.isLowBattery && battery.isCharging != true) {
             penaltyPoints += 10
             bottlenecks.add(
                 PerformanceBottleneck(
-                    title = "Low Battery Level (${battery.batteryPercent}%)",
-                    detail = "Device is discharging at ${battery.batteryPercent}%.",
+                    title = "Low Battery Level (${formatPercent(battery.batteryPercent)})",
+                    detail = "Device is discharging at ${formatPercent(battery.batteryPercent)}.",
                     severity = BottleneckSeverity.MODERATE,
                     recommendedAction = "Enable Auto Battery Optimize to defer nonessential maintenance."
                 )
@@ -176,6 +176,12 @@ class RuleBasedOptimizationPredictor : OptimizationPredictor {
     }
 
     companion object {
+        /** Formats a nullable battery/temperature/voltage reading; "—" when the OS reported none. */
+        fun formatPercent(value: Int?): String = value?.let { "$it%" } ?: "—"
+        fun formatTemperatureCelsius(value: Float?): String =
+            value?.let { String.format(Locale.US, "%.1f°C", it) } ?: "—"
+        fun formatMillivolts(value: Int?): String = value?.let { "$it mV" } ?: "—"
+
         fun formatBytes(bytes: Long): String {
             val b = bytes.coerceAtLeast(0L)
             return when {
@@ -262,30 +268,46 @@ class SystemOptimizerEngine @Inject constructor(
 
     fun readBatteryThermalSnapshot(): BatteryThermalSnapshot {
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.coerceAtLeast(1) ?: 100
-        val batteryPct = if (level >= 0) ((level * 100) / scale).coerceIn(0, 100) else 80
+        // Readings the OS does not report are null and displayed as "Unavailable" — never invented.
+        val batteryPct: Int? = intent?.let {
+            val level = it.getIntExtra(BatteryManager.EXTRA_LEVEL, Int.MIN_VALUE)
+            val scale = it.getIntExtra(BatteryManager.EXTRA_SCALE, Int.MIN_VALUE)
+            if (level == Int.MIN_VALUE || scale <= 0) null else ((level * 100f) / scale).toInt().coerceIn(0, 100)
+        }
 
-        val tempTenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 310) ?: 310
-        val tempCelsius = (tempTenths / 10.0f).coerceIn(0f, 80f)
+        val tempTenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        val tempCelsius: Float? =
+            if (tempTenths == Int.MIN_VALUE || tempTenths <= 0) null else (tempTenths / 10.0f).coerceIn(0f, 80f)
 
         val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
             ?: BatteryManager.BATTERY_STATUS_UNKNOWN
-        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-
-        val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
-        val chargingSourceLabel = when (plugged) {
-            BatteryManager.BATTERY_PLUGGED_AC -> "Charging (AC Adapter)"
-            BatteryManager.BATTERY_PLUGGED_USB -> "Charging (USB Port)"
-            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Charging (Wireless)"
-            else -> {
-                if (isCharging) "Charging" else "Discharging (On Battery)"
-            }
+        val isCharging: Boolean? = when {
+            intent == null -> null
+            status == BatteryManager.BATTERY_STATUS_CHARGING -> true
+            status == BatteryManager.BATTERY_STATUS_FULL -> true
+            status == BatteryManager.BATTERY_STATUS_DISCHARGING -> false
+            status == BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
+            else -> null
         }
 
-        val rawVoltage = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
-        val voltageMv = if (rawVoltage in 1..20) rawVoltage * 1000 else rawVoltage
+        val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val chargingSourceLabel = when {
+            intent == null -> "Unavailable"
+            plugged and BatteryManager.BATTERY_PLUGGED_AC != 0 -> "Charging (AC Adapter)"
+            plugged and BatteryManager.BATTERY_PLUGGED_USB != 0 -> "Charging (USB Port)"
+            plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS != 0 -> "Charging (Wireless)"
+            isCharging == true -> "Charging"
+            isCharging == false -> "Discharging (On Battery)"
+            else -> "Unavailable"
+        }
+
+        val rawVoltage = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        val voltageMv: Int? = when {
+            rawVoltage == Int.MIN_VALUE -> null
+            rawVoltage in 1..20 -> rawVoltage * 1000
+            rawVoltage > 0 -> rawVoltage
+            else -> null
+        }
 
         val health = intent?.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)
             ?: BatteryManager.BATTERY_HEALTH_UNKNOWN
@@ -295,7 +317,7 @@ class SystemOptimizerEngine @Inject constructor(
             BatteryManager.BATTERY_HEALTH_DEAD -> "Degraded / Dead"
             BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over Voltage"
             BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
-            else -> "Normal"
+            else -> "Unavailable"
         }
 
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -316,25 +338,31 @@ class SystemOptimizerEngine @Inject constructor(
             else -> "Nominal"
         }
 
-        val isOverheating = tempCelsius >= 41.0f ||
+        val isOverheating = (tempCelsius != null && tempCelsius >= 41.0f) ||
             health == BatteryManager.BATTERY_HEALTH_OVERHEAT ||
             thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
-        val isLowBattery = batteryPct <= 20
+        val isLowBattery = batteryPct != null && batteryPct <= 20 && isCharging == false
 
         synchronized(temperatureTrend) {
-            if (temperatureTrend.size >= 20) temperatureTrend.removeFirst()
-            temperatureTrend.addLast(tempCelsius)
+            if (tempCelsius != null) {
+                if (temperatureTrend.size >= 20) temperatureTrend.removeFirst()
+                temperatureTrend.addLast(tempCelsius)
+            }
         }
 
         val recs = mutableListOf<String>()
         if (isOverheating) {
-            recs.add("High temperature detected (${String.format(Locale.US, "%.1f°C", tempCelsius)}). Avoid heavy 3D gaming while fast-charging and switch AdShield to Battery Saver mode.")
+            recs.add("High temperature detected (${RuleBasedOptimizationPredictor.formatTemperatureCelsius(tempCelsius)}). Avoid heavy 3D gaming while fast-charging and switch AdShield to Battery Saver mode.")
         }
-        if (isLowBattery && !isCharging) {
-            recs.add("Battery is at $batteryPct%. Enable Battery Saver mode to defer background blocklist updates and reduce disk logging.")
+        if (isLowBattery && isCharging != true) {
+            recs.add("Battery is at ${batteryPct}%. Enable Battery Saver mode to defer background blocklist updates and reduce disk logging.")
         }
         if (recs.isEmpty()) {
-            recs.add("Battery temperature (${String.format(Locale.US, "%.1f°C", tempCelsius)}) and voltage (${voltageMv} mV) are within normal operating limits.")
+            if (batteryPct == null && tempCelsius == null) {
+                recs.add("Battery and temperature sensors are unavailable on this device; readings shown as “Unavailable”.")
+            } else {
+                recs.add("Battery temperature (${RuleBasedOptimizationPredictor.formatTemperatureCelsius(tempCelsius)}) and voltage (${voltageMv?.let { "$it mV" } ?: "—"}) are within normal operating limits.")
+            }
         }
 
         val vpnState = repository.vpnRuntimeState.value
@@ -811,9 +839,9 @@ class SystemOptimizerEngine @Inject constructor(
 
         // 4. Check thermal state before game launch
         val battery = readBatteryThermalSnapshot()
-        if (battery.temperatureCelsius >= settings.gameBoosterTempWarningCelsius) {
+        if ((battery.temperatureCelsius ?: 0f) >= settings.gameBoosterTempWarningCelsius) {
             actions.add(
-                "Thermal Warning: Battery is at ${String.format(Locale.US, "%.1f°C", battery.temperatureCelsius)} " +
+                "Thermal Warning: Battery is at ${RuleBasedOptimizationPredictor.formatTemperatureCelsius(battery.temperatureCelsius)} " +
                     "(threshold ${settings.gameBoosterTempWarningCelsius}°C). Lower in-game graphics or unplug charger to reduce thermal throttling."
             )
         }
@@ -868,17 +896,17 @@ class SystemOptimizerEngine @Inject constructor(
                 actions.add("Paused verbose disk logging and optimized in-memory DNS cache for low-latency gaming.")
             }
             BatteryMode.SMART_AUTOMATIC -> {
-                if (battery.isOverheating || (battery.isLowBattery && !battery.isCharging)) {
+                if (battery.isOverheating || (battery.isLowBattery && battery.isCharging != true)) {
                     preferencesRepository.setDetailedDnsLogging(false)
                     preferencesRepository.setAutoUpdateFilters(true, 48)
                     FilterUpdateWorker.scheduleOrCancelPeriodicUpdates(context, true, 48)
                     actions.add(
-                        "Smart Automatic detected ${if (battery.isOverheating) "high temperature (${battery.temperatureCelsius}°C)" else "low battery (${battery.batteryPercent}%)"}: throttled background syncs to 48h and paused verbose disk writes."
+                        "Smart Automatic detected ${if (battery.isOverheating) "high temperature (${RuleBasedOptimizationPredictor.formatTemperatureCelsius(battery.temperatureCelsius)})" else "low battery (${RuleBasedOptimizationPredictor.formatPercent(battery.batteryPercent)})"}: throttled background syncs to 48h and paused verbose disk writes."
                     )
                 } else {
                     preferencesRepository.setAutoUpdateFilters(true, 24)
                     FilterUpdateWorker.scheduleOrCancelPeriodicUpdates(context, true, 24)
-                    actions.add("Smart Automatic verified healthy battery (${battery.batteryPercent}%, ${battery.temperatureCelsius}°C): balanced 24h sync schedule active.")
+                    actions.add("Smart Automatic verified healthy battery (${RuleBasedOptimizationPredictor.formatPercent(battery.batteryPercent)}, ${RuleBasedOptimizationPredictor.formatTemperatureCelsius(battery.temperatureCelsius)}): balanced 24h sync schedule active.")
                 }
             }
             BatteryMode.BALANCED -> {
@@ -961,12 +989,14 @@ class SystemOptimizerEngine @Inject constructor(
         actionsCompleted.addAll(ramResult.actionsTaken)
 
         // Step 3: Check battery & thermal state and apply safe workload adjustments if overheating or low battery
-        if (battery.isOverheating || (battery.isLowBattery && !battery.isCharging)) {
+        if (battery.isOverheating || (battery.isLowBattery && battery.isCharging != true)) {
             val batteryActions = runAutoBatteryOptimize(BatteryMode.SMART_AUTOMATIC)
             actionsCompleted.addAll(batteryActions.take(1))
+        } else if (battery.batteryPercent == null && battery.temperatureCelsius == null) {
+            actionsCompleted.add("Battery and temperature sensors are unavailable on this device; no battery action needed.")
         } else {
             actionsCompleted.add(
-                "Verified battery health (${battery.batteryPercent}%, ${String.format(Locale.US, "%.1f°C", battery.temperatureCelsius)} — ${battery.thermalStatusLabel})."
+                "Verified battery health (${RuleBasedOptimizationPredictor.formatPercent(battery.batteryPercent)}, ${RuleBasedOptimizationPredictor.formatTemperatureCelsius(battery.temperatureCelsius)} — ${battery.thermalStatusLabel})."
             )
         }
 

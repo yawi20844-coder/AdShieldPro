@@ -280,7 +280,7 @@ private fun SmartBoostTabContent(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "AI smart boost",
+                        text = "Smart boost",
                         style = MaterialTheme.typography.labelMedium,
                         color = CyberCyan,
                         fontWeight = FontWeight.Bold
@@ -344,8 +344,8 @@ private fun SmartBoostTabContent(
                     MiniTelemetryPill(
                         modifier = Modifier.weight(1f),
                         label = "Temp & Bat",
-                        value = String.format(Locale.US, "%.1f°C", battery.temperatureCelsius),
-                        sub = "${battery.batteryPercent}% • ${if (battery.isCharging) "CHG" else "BAT"}",
+                        value = RuleBasedOptimizationPredictor.formatTemperatureCelsius(battery.temperatureCelsius),
+                        sub = "${RuleBasedOptimizationPredictor.formatPercent(battery.batteryPercent)} • ${if (battery.isCharging == true) "CHG" else if (battery.isCharging == false) "BAT" else "—"}",
                         accent = if (battery.isOverheating) AlertRed else WarningAmber
                     )
                 }
@@ -1150,15 +1150,15 @@ private fun GameBoosterTabContent(
                         MiniTelemetryPill(
                             modifier = Modifier.weight(1f),
                             label = "Temp",
-                            value = String.format(Locale.US, "%.1f°C", battery.temperatureCelsius),
+                            value = RuleBasedOptimizationPredictor.formatTemperatureCelsius(battery.temperatureCelsius),
                             sub = battery.thermalStatusLabel,
                             accent = if (battery.isOverheating) AlertRed else EmeraldPrimary
                         )
                         MiniTelemetryPill(
                             modifier = Modifier.weight(1f),
                             label = "Battery",
-                            value = "${battery.batteryPercent}%",
-                            sub = if (battery.isCharging) "Charging" else "On Battery",
+                            value = RuleBasedOptimizationPredictor.formatPercent(battery.batteryPercent),
+                            sub = battery.chargingSourceLabel,
                             accent = WarningAmber
                         )
                     }
@@ -1404,7 +1404,7 @@ private fun BatteryThermalTabContent(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "High Temperature Alert (${String.format(Locale.US, "%.1f°C", battery.temperatureCelsius)})",
+                            text = "High Temperature Alert (${RuleBasedOptimizationPredictor.formatTemperatureCelsius(battery.temperatureCelsius)})",
                             style = MaterialTheme.typography.titleMedium,
                             color = AlertRed,
                             fontWeight = FontWeight.Bold
@@ -1449,21 +1449,21 @@ private fun BatteryThermalTabContent(
                     MiniTelemetryPill(
                         modifier = Modifier.weight(1f),
                         label = "Battery Level",
-                        value = "${battery.batteryPercent}%",
-                        sub = if (battery.isCharging) "Charging" else "Discharging",
+                        value = RuleBasedOptimizationPredictor.formatPercent(battery.batteryPercent),
+                        sub = battery.chargingSourceLabel,
                         accent = if (battery.isLowBattery) AlertRed else EmeraldPrimary
                     )
                     MiniTelemetryPill(
                         modifier = Modifier.weight(1f),
                         label = "Temperature",
-                        value = String.format(Locale.US, "%.1f°C", battery.temperatureCelsius),
+                        value = RuleBasedOptimizationPredictor.formatTemperatureCelsius(battery.temperatureCelsius),
                         sub = battery.thermalStatusLabel,
                         accent = if (battery.isOverheating) AlertRed else WarningAmber
                     )
                     MiniTelemetryPill(
                         modifier = Modifier.weight(1f),
                         label = "Voltage",
-                        value = "${battery.voltageMillivolts} mV",
+                        value = RuleBasedOptimizationPredictor.formatMillivolts(battery.voltageMillivolts),
                         sub = "Health: ${battery.healthStatusLabel}",
                         accent = CyberCyan
                     )

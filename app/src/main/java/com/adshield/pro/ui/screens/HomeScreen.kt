@@ -665,12 +665,12 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "AI Smart Boost & Phone Optimizer",
+                                text = "Smart Boost & Phone Optimizer",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "RAM: ${String.format(Locale.US, "%.0f%%", ramSnapshot.usagePercent)} • Free Storage: ${RuleBasedOptimizationPredictor.formatBytes(storageMetrics.availableBytes)} • ${String.format(Locale.US, "%.1f°C", batterySnapshot.temperatureCelsius)}",
+                                text = "RAM: ${String.format(Locale.US, "%.0f%%", ramSnapshot.usagePercent)} • Free Storage: ${RuleBasedOptimizationPredictor.formatBytes(storageMetrics.availableBytes)} • ${RuleBasedOptimizationPredictor.formatTemperatureCelsius(batterySnapshot.temperatureCelsius)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

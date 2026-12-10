@@ -574,7 +574,8 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                                 }
                             )
                         }
-                    }
+                    },
+                    onAdoptProposal = viewModel::adoptProposal
                 )
             }
             }

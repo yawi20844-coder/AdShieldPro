@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,13 +102,11 @@ data class IntelligenceUiState(
     /** Abstract relationship nodes for the constellation. */
     val constellation: List<ConstellationNode> = emptyList(),
     val auditTrail: List<AuditRow> = emptyList(),
-    val researchNotes: List<ResearchNote> = emptyList(),
     val evolutionProposals: List<EvolutionProposalUi> = emptyList(),
     val health: List<AgentHealthUi> = emptyList()
 ) {
     data class AuditRow(val id: String, val agent: String, val outcome: String, val detail: String)
-    data class ResearchNote(val id: String, val title: String, val status: String, val body: String)
-    data class EvolutionProposalUi(val id: String, val title: String, val value: String, val risk: String)
+    data class EvolutionProposalUi(val id: String, val title: String, val value: String, val risk: String, val domain: String)
     data class AgentHealthUi(val name: String, val state: String, val failures: Int)
 }
 
@@ -141,10 +140,10 @@ fun IntelligenceScreen(
     onToggleValidation: (Boolean) -> Unit,
     onToggleQnameCase: (Boolean) -> Unit,
     onRunAnalysis: () -> Unit,
-    onExportReceipts: () -> Unit
+    onExportReceipts: () -> Unit,
+    onAdoptProposal: (String) -> Unit
 ) {
     var showAudit by remember { mutableStateOf(false) }
-    var showResearch by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -605,33 +604,7 @@ fun IntelligenceScreen(
             }
         }
 
-        // ---- research + evolution ------------------------------------------
-        if (state.researchNotes.isNotEmpty()) {
-            item {
-                IntelligenceCard(
-                    icon = Icons.Default.Lock,
-                    tint = PurpleAccent,
-                    title = "Security research",
-                    subtitle = "${state.researchNotes.size} tracked item(s), legally accessible sources only.",
-                    trailingIcon = if (showResearch) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    onClick = { showResearch = !showResearch }
-                ) {
-                    if (showResearch) {
-                        state.researchNotes.forEach { note ->
-                            Column(Modifier.padding(vertical = 4.dp)) {
-                                Text(note.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "${note.status} — ${note.body}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
+        // ---- evolution proposals (real: derived from AetherPlaybook rule tuning) ----
         if (state.evolutionProposals.isNotEmpty()) {
             item {
                 Text("Proposed improvements", style = MaterialTheme.typography.titleMedium)
@@ -654,6 +627,9 @@ fun IntelligenceScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = WarningAmber
                         )
+                        TextButton(onClick = { onAdoptProposal(proposal.domain) }) {
+                            Text("Approve & add block rule", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

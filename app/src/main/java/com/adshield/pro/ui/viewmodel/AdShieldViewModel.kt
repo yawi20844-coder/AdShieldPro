@@ -219,6 +219,13 @@ class AdShieldViewModel @Inject constructor(
     /** Local trust table. In-memory for now; persistence is EV-006 and needs a Room migration. */
     private val trustStates = java.util.concurrent.ConcurrentHashMap<String, TrustCompiler.NameState>()
 
+    /**
+     * The deterministic agent coordinator (core/agents). It accumulates real run health
+     * across analyses and isolates a repeatedly failing module; the "Module health" panel
+     * renders exactly this state.
+     */
+    private val agentCoordinator = com.adshield.pro.core.agents.AgentCoordinator()
+
     private fun refreshIntelligenceState() {
         val current = _intelligenceState.value
         val now = System.currentTimeMillis()
@@ -430,6 +437,92 @@ class AdShieldViewModel @Inject constructor(
             val elapsed = System.currentTimeMillis() - startedAt
             lastFindings = findings
                 .sortedByDescending { it.severity.rank * 1000.0 + it.confidence }
+
+            // Real agent pipeline (core/agents): run the deterministic coordinator over the
+            // threats this analysis produced and derive rule-tuning proposals from the real
+            // AetherPlaybook suggestions. This is what feeds "Module health" and
+            // "Proposed improvements" — live module state produced by this run, never
+            // canned content. Both executors' outputs are consumed (findings merged and
+            // gated; recommendations captured for the consent-gated proposals panel).
+            var playbookRecommendations: List<com.adshield.pro.core.intel.AetherPlaybook.Recommendation> = emptyList()
+            val agentTasks = listOf(
+                com.adshield.pro.core.agents.AgentTask(
+                    agentId = com.adshield.pro.core.agents.AgentId.SENTINEL,
+                    trigger = com.adshield.pro.core.agents.AgentTask.Trigger.USER_REQUEST,
+                    createdAtMs = now
+                ),
+                com.adshield.pro.core.agents.AgentTask(
+                    agentId = com.adshield.pro.core.agents.AgentId.EVOLUTION,
+                    trigger = com.adshield.pro.core.agents.AgentTask.Trigger.USER_REQUEST,
+                    createdAtMs = now
+                )
+            )
+            val agentExecutors:
+                Map<com.adshield.pro.core.agents.AgentId, (com.adshield.pro.core.agents.AgentContext) -> List<com.adshield.pro.core.evidence.Finding>> =
+                mapOf(
+                    com.adshield.pro.core.agents.AgentId.SENTINEL to { _ -> findings.toList() },
+                    com.adshield.pro.core.agents.AgentId.EVOLUTION to { _ ->
+                        playbookRecommendations = com.adshield.pro.core.intel.AetherPlaybook.suggestBlockRules(
+                            observedHosts = domains
+                        )
+                        // Rule tuning's contract output is recommendations (captured above for
+                        // the proposals panel), not threat findings.
+                        emptyList()
+                    }
+                )
+            val agentOutcome = agentCoordinator.run(
+                agentTasks,
+                com.adshield.pro.core.agents.AgentContext(nowMs = now),
+                agentExecutors
+            )
+
+            // Proposals come from the playbook's real classification of real session hosts.
+            // Domains already covered by an enabled block rule are dropped, and nothing is
+            // ever applied without the user pressing "Approve & add block rule".
+            val adoptedPatterns = customRules.value
+                .filter { it.isEnabled && it.ruleType == RuleType.BLOCK }
+                .map { it.normalizedPattern }
+                .toSet()
+            val proposals = playbookRecommendations
+                .filter { it.domain !in adoptedPatterns }
+                .sortedBy { it.breakageRisk }
+                .take(12)
+                .mapIndexed { index, rec ->
+                    IntelligenceUiState.EvolutionProposalUi(
+                        id = "proposal-$index",
+                        title = "Proposed block rule: ${rec.domain}",
+                        value = rec.rationale,
+                        risk = if (rec.breakageRisk > 0.5) {
+                            "high — ${(rec.breakageRisk * 100).toInt()}% breakage risk"
+                        } else {
+                            "low — ${(rec.breakageRisk * 100).toInt()}% breakage risk"
+                        },
+                        domain = rec.domain
+                    )
+                }
+            val healthRows = listOf(
+                com.adshield.pro.core.agents.AgentId.SENTINEL,
+                com.adshield.pro.core.agents.AgentId.EVOLUTION
+            ).map { id ->
+                val health = agentCoordinator.healthOf(id)
+                IntelligenceUiState.AgentHealthUi(
+                    name = "${id.codename} · ${id.domain}",
+                    state = health.statusLabel,
+                    failures = health.consecutiveFailures
+                )
+            }
+            val coordinatorAudit = agentOutcome.audit.mapIndexed { index, entry ->
+                IntelligenceUiState.AuditRow(
+                    id = "agent-$index",
+                    agent = entry.agentId.codename,
+                    outcome = if (entry.outcome == "ok") {
+                        "ok — ${entry.findingCount} finding(s) in ${entry.durationMs} ms"
+                    } else {
+                        entry.outcome
+                    },
+                    detail = "User-requested analysis run"
+                )
+            }
             val risk = com.adshield.pro.core.presentation.RiskIndex.compute(
                 findings = findings.map { it.severity },
                 rejectedAnswers = upstreamDnsResolver.rejectedAnswerCount()
@@ -464,9 +557,33 @@ class AdShieldViewModel @Inject constructor(
                         outcome = "invariant violated",
                         detail = violation
                     )
-                }
+                } + coordinatorAudit,
+                evolutionProposals = proposals,
+                health = healthRows
             )
             refreshIntelligenceState()
+        }
+    }
+
+    /**
+     * Applies an approved evolution proposal: adds a real block rule covering the proposed
+     * domain and its subdomains. Nothing is ever applied without this explicit consent.
+     */
+    fun adoptProposal(domain: String) {
+        val normalized = domain.trim().trimEnd('.').lowercase(Locale.US)
+        if (normalized.isEmpty()) return
+        viewModelScope.launch {
+            val result = repository.addCustomRule(
+                rawInput = normalized,
+                ruleType = RuleType.BLOCK,
+                matchType = RuleMatchType.SUBDOMAIN,
+                comment = "Adopted from Intelligence proposal"
+            )
+            result.onSuccess {
+                showFeedback("Rule added: blocks $normalized and its subdomains.")
+            }.onFailure { error ->
+                showFeedback("Could not add rule: ${error.message ?: "unknown error"}")
+            }
         }
     }
 
