@@ -922,7 +922,7 @@ private fun RamManagerTabContent(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "Smart RAM & Memory Manager",
+                            text = "RAM & Memory Status",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )

@@ -636,19 +636,19 @@ fun SettingsScreen(
                         Icon(Icons.Default.Policy, contentDescription = null, tint = CyberCyan)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Adaptive Privacy (Learned Rules)",
+                            text = "Adaptive Privacy (Proposed Rules)",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
                     Text(
-                        text = "Rules learned from this device's own traffic. Nothing learned ever blocks without your consent, every rule auto-reverts if something breaks, and turning the master switch off rolls everything back immediately.",
+                        text = "Rules are proposed from this device's own traffic by fixed heuristic checks (not machine learning). Nothing proposed ever blocks without your consent, every rule auto-reverts if something breaks, and turning the master switch off rolls everything back immediately.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Adaptive rules (learned)",
+                            text = "Adaptive rules",
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyLarge
                         )
@@ -692,7 +692,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    text = "State: ${rule.state} · learned ${rule.extensions} time(s) · ${rule.provenance}" +
+                                    text = "State: ${rule.state} · probation extended ${rule.extensions} time(s) · ${rule.provenance}" +
                                         if (rule.userReports > 0) " · ${rule.userReports} breakage report(s)" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -268,8 +268,8 @@ class AdShieldViewModel @Inject constructor(
     fun setAdaptiveRulesEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setAdaptiveRulesEnabled(enabled) }
         showFeedback(
-            if (enabled) "Adaptive rules ON. Learned rules run in probation and auto-revert if anything breaks."
-            else "Adaptive rules OFF. Nothing learned will block; curated rules are unaffected."
+            if (enabled) "Adaptive rules ON. Proposed rules run in probation and auto-revert if anything breaks."
+            else "Adaptive rules OFF. Nothing proposed will block; curated rules are unaffected."
         )
     }
 
@@ -352,7 +352,7 @@ class AdShieldViewModel @Inject constructor(
             val anomalyReports = com.adshield.pro.core.intel.DnsAnomalyDetector.analyze(anomalyEvents, now)
 
             // EV-006: strong behavioural leads about endpoints not in any list become
-            // PROPOSED learned rules. Proposals block nothing until the user consents,
+            // PROPOSED rules. Proposals block nothing until the user consents,
             // and duplicates are refused inside the engine.
             if (settingsState.value.adaptiveRulesEnabled) {
                 for (report in anomalyReports) {
