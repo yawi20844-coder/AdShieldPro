@@ -140,7 +140,12 @@ fun HomeScreen(
 ) {
     val isConnected = vpnState.status == VpnStatus.CONNECTED
     val isPaused = vpnState.status == VpnStatus.PAUSED
+    val isStarting = vpnState.status == VpnStatus.STARTING || vpnState.status == VpnStatus.RECONNECTING
     val isActiveOrPaused = isConnected || isPaused
+    // Keep the power switch checked while a tunnel is being established. Showing it as off
+    // during STARTING/RECONNECTING makes repeated taps launch overlapping start requests and
+    // falsely suggests protection was never requested.
+    val isProtectionRequested = isActiveOrPaused || isStarting
 
     val shieldColor by animateColorAsState(
         targetValue = when (vpnState.status) {
@@ -460,8 +465,10 @@ fun HomeScreen(
                     text = when (vpnState.status) {
                         VpnStatus.CONNECTED -> "Filtering ads, trackers, and malware across apps via ${settings.resolverConfig.protocol.label}."
                         VpnStatus.PAUSED -> "Your connection is active, but DNS filtering is paused. Tap Resume to restart filtering."
+                        VpnStatus.STARTING -> "Establishing the local VPN tunnel and loading your active filter rules."
+                        VpnStatus.RECONNECTING -> "Network changed. Reconnecting protection with your current DNS settings."
                         VpnStatus.ERROR -> vpnState.lastError ?: "Unable to establish VPN tunnel."
-                        else -> "Tap the switch below to start device-wide non-root DNS & VPN protection."
+                        VpnStatus.DISCONNECTED -> "Tap the switch below to start device-wide non-root DNS & VPN protection."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -501,7 +508,13 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (isConnected) "${vpnState.loadedRuleCount} rules active" else if (isPaused) "Filtering is paused" else "Device-wide DNS filtering",
+                                text = when {
+                                    isConnected -> "${vpnState.loadedRuleCount} rules active"
+                                    isPaused -> "Filtering is paused"
+                                    isStarting -> "Establishing secure DNS tunnel…"
+                                    vpnState.status == VpnStatus.ERROR -> "Tap to try again"
+                                    else -> "Device-wide DNS filtering"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -511,7 +524,7 @@ fun HomeScreen(
                     }
 
                     Switch(
-                        checked = isActiveOrPaused,
+                        checked = isProtectionRequested,
                         onCheckedChange = { onToggleVpn(it) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
