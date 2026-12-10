@@ -77,6 +77,11 @@ android {
             val ksPath = releaseKeystorePath
             if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
                 storeFile = file(ksPath)
+                // Allow either a traditional JKS or an OpenSSL-generated PKCS#12 store.
+                // The extension selects the format explicitly instead of relying on JDK defaults.
+                storeType = if (ksPath.endsWith(".p12", ignoreCase = true) ||
+                    ksPath.endsWith(".pfx", ignoreCase = true)
+                ) "PKCS12" else "JKS"
                 storePassword = releaseKeystorePassword ?: ""
                 keyAlias = releaseKeyAlias ?: ""
                 keyPassword = releaseKeyPassword ?: ""
@@ -94,8 +99,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             val releaseSign = signingConfigs.getByName("releaseConfig")
-            // With no keystore configured AGP labels the output app-release-unsigned.apk;
-            // the release workflow then signs it locally with the operator's key.
+            // Without signing material AGP labels output app-release-unsigned.apk. Production
+            // releases must use the validated Actions keystore; never publish that unsigned APK.
             if (releaseSign.storeFile != null) {
                 signingConfig = releaseSign
             }

@@ -14,6 +14,12 @@ passes on at least one physical device and one emulator or a second device.
 
 ## 2. Configure GitHub Actions secrets
 
+The replacement PKCS#12 key in the ignored local `signing/` directory was generated only after
+explicit approval. It is a new signing identity: a v3.2.0 APK signed with it will not update the
+currently published v2.3.1 APK in place. Users must uninstall the old package before installing
+this release, and Play Console may require a key reset or a new app listing. Back up the keystore
+securely before publishing; never commit it.
+
 In the repository's **Settings → Secrets and variables → Actions**, add:
 
 | Secret | Value |
@@ -27,9 +33,13 @@ In the repository's **Settings → Secrets and variables → Actions**, add:
 Generate the values locally without committing the keystore:
 
 ```bash
-base64 -w0 release.jks
-keytool -list -v -keystore release.jks -alias YOUR_ALIAS
+base64 -w0 signing/adshield-release.p12
+keytool -list -v -storetype PKCS12 -keystore signing/adshield-release.p12 -alias adshield-release
 ```
+
+The generated `signing/github-actions-secrets.txt` contains the values (including the Base64 keystore)
+needed for the five secrets. It is private and gitignored; copy values directly into GitHub Settings,
+never into source files or chat.
 
 Copy the certificate `SHA256` value into `ADSHIELD_RELEASE_CERT_SHA256`. The workflow rejects an
 APK signed by any certificate that does not match this digest.

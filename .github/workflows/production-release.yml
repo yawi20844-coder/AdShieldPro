@@ -111,7 +111,7 @@ jobs:
           : "${ADSHIELD_KEY_ALIAS:?Missing ADSHIELD_KEY_ALIAS secret}"
           : "${ADSHIELD_KEY_PASSWORD:?Missing ADSHIELD_KEY_PASSWORD secret}"
           : "${ADSHIELD_RELEASE_CERT_SHA256:?Missing ADSHIELD_RELEASE_CERT_SHA256 secret}"
-          KEYSTORE="$RUNNER_TEMP/adshield-release.jks"
+          KEYSTORE="$RUNNER_TEMP/adshield-release.p12"
           printf '%s' "$ADSHIELD_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
           echo "ADSHIELD_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
