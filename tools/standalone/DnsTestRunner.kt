@@ -6,6 +6,7 @@ fun main() {
         "com.adshield.pro.dns.DnsPacketWiringTest",
         "com.adshield.pro.dns.CnameChainExtractorTest",
         "com.adshield.pro.dns.Edns0Test",
+        "com.adshield.pro.dns.CachedTtlAgeingTest",
         "com.adshield.pro.dns.DnssecObservationTest"
     )
     var passed = 0

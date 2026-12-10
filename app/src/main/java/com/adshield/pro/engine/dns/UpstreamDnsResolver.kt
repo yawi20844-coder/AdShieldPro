@@ -139,7 +139,9 @@ class UpstreamDnsResolver @Inject constructor(
     private data class CachedDnsEntry(
         val wireResponse: ByteArray,
         val expiresAtEpochMs: Long,
-        val protocolOrigin: String
+        val protocolOrigin: String,
+        /** When these bytes were stored, so a cache hit can be served with the REMAINING TTL. */
+        val storedAtEpochMs: Long
     )
 
     private val dnsCache = object : LruCache<String, CachedDnsEntry>(1024) {}
@@ -429,7 +431,16 @@ class UpstreamDnsResolver @Inject constructor(
         val cached = synchronized(dnsCache) { dnsCache.get(cacheKey) }
         if (cached != null) {
             if (cached.expiresAtEpochMs > now) {
-                val rewritten = DnsPacketCodec.rewriteTransactionId(cached.wireResponse, query.transactionId)
+                // The client must be told the REMAINING lifetime, not the lifetime this answer had
+                // when it was fetched. Serving the original TTL restarts the client's TTL clock on
+                // every hit, so a popular name never expires downstream - a moved host keeps
+                // resolving to its old address and this app's own cache cap is invisible to the
+                // client. Elapsed whole seconds are subtracted, floored at 0 (RFC 2181: a zero TTL
+                // means "use for this transaction only", which is exactly right at the end of life).
+                val elapsedSeconds = ((now - cached.storedAtEpochMs) / 1000L).coerceAtLeast(0L)
+                    .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val aged = DnsPacketCodec.ageResponseTtls(cached.wireResponse, elapsedSeconds)
+                val rewritten = DnsPacketCodec.rewriteTransactionId(aged, query.transactionId)
                 // The cached bytes carry whatever QNAME case was in play when they were stored -
                 // our own 0x20 randomisation, most likely. This client asked in its own case, so
                 // restore it here too; the fresh-answer path does the same. Without this, a cache
@@ -697,7 +708,8 @@ class UpstreamDnsResolver @Inject constructor(
                             expiresAtEpochMs = System.currentTimeMillis() + (decision.ttlSeconds * 1000L),
                             // Report the transport that actually answered, not just the user's
                             // initial preference (a cached DoT failover must not claim DoH).
-                            protocolOrigin = usedProtocol
+                            protocolOrigin = usedProtocol,
+                            storedAtEpochMs = System.currentTimeMillis()
                         )
                     )
                 }

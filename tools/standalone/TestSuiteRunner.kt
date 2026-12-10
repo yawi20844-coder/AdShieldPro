@@ -62,6 +62,7 @@ fun main(args: Array<String>) {
             "com.adshield.pro.core.VpnStartFailureTest",
             "com.adshield.pro.core.DnsFailureDiagnosticsTest",
             "com.adshield.pro.engine.dns.DnsProtocolHardeningTest",
+            "com.adshield.pro.dns.CachedTtlAgeingTest",
             "com.adshield.pro.AiReelsFilterProfileTest",
             "com.adshield.pro.SocialVideoFilterProfileTest",
             "com.adshield.pro.VideoPlaybackGuardTest",
