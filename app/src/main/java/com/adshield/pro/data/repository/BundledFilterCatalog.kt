@@ -10,6 +10,14 @@ object BundledFilterCatalog {
     const val CORE_SOURCE_ID = "bundled_adshield_core"
     const val CORE_ASSET_NAME = "default_blocklist.txt"
 
+    /**
+     * First-launch display counts for the bundled lists. Must match the number of
+     * valid rules the filter parser extracts from each asset; the engine's rebuild
+     * also re-persists the true parsed count on every launch, so a mismatch is
+     * corrected automatically rather than shown as live data.
+     */
+    const val CORE_RULE_COUNT = 248
+
     const val AI_REELS_SOURCE_ID = "ai_reels_short_drama_ads"
     const val AI_REELS_ASSET_NAME = "ai_reels_ads.txt"
     const val AI_REELS_RULE_COUNT = 94

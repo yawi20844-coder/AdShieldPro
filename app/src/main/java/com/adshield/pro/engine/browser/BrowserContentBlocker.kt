@@ -68,7 +68,7 @@ class BrowserContentBlocker @Inject constructor(
             return InterceptionDecision(false, "Page allowlisted by user ($normalizedPageHost)")
         }
 
-        // Evaluate request host against Layer 4 FilterRuleEngine
+        // Evaluate request host against the DNS filter rule engine (ad/tracker/malware lists)
         val eval = filterRuleEngine.evaluate(requestHost)
         if (eval.isBlocked) {
             sessionBlockedSubresources.incrementAndGet()

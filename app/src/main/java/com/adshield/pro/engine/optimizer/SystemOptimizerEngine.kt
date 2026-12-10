@@ -154,7 +154,7 @@ class RuleBasedOptimizationPredictor : OptimizationPredictor {
             recommendations.add("Extend background blocklist sync interval to conserve battery.")
         }
 
-        val score = (100 - penaltyPoints).coerceIn(35, 100)
+        val score = (100 - penaltyPoints).coerceIn(0, 100)
         val headline = when {
             score >= 90 -> "Optimal Condition — System Running Smoothly"
             score >= 75 -> "Good Condition — Minor Cache & Memory Optimization Available"

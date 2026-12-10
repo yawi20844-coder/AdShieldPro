@@ -176,7 +176,8 @@ fun BrowserScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Live Layer-3 Browser Telemetry Strip
+                // Live browser protection stats for this session (counted by the real
+                // request interceptor below — application-layer, not packet filtering)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -184,7 +185,7 @@ fun BrowserScreen(
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Blocked Ads: $blockedSubresources",
+                            text = "Blocked: $blockedSubresources",
                             style = MaterialTheme.typography.labelMedium,
                             color = AlertRed,
                             fontWeight = FontWeight.Bold

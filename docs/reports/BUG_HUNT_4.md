@@ -121,3 +121,60 @@ claim about AdShield's technology; kept.)
 - Seeded `Random` in eval labs (correct test practice).
 - EWMA latency smoothing (documented math, not fabrication).
 - "Smart Boost" name kept (the feature is real; only the "AI" claim was removed).
+
+---
+
+# Pass 2 — "find more"
+
+Method: traced the remaining un-audited surfaces end-to-end — browser toggles vs.
+real WebView actions, boot restore, filter sync/counts, scheduling settings, log
+retention, notification text, update download/verify, decorative visuals, and every
+maintenance button. Ground truth for rule counts came from executing the real
+`FilterRuleEngine.parseFilterListContent` on the bundled assets.
+
+## 6. Pass 2 findings and fixes
+
+### F5 — Filters screen showed a stale, wrong rule count (FIXED)
+
+The seed hardcoded `ruleCount = 215` for the bundled core baseline, but the real
+parser extracts **248** valid rules from `default_blocklist.txt` (verified by running
+`parseFilterListContent` — 239 subdomain + 3 wildcard + 6 allow rules, 0 duplicates).
+The count feeds the "compiled rules" headline and the per-source line — a fake
+metric. Fix: `BundledFilterCatalog.CORE_RULE_COUNT = 248` (matching the three other
+constants, all verified exact: 94/48/32), and `rebuildActiveFilterListsLocked` now
+persists the freshly parsed count whenever it differs from stored metadata
+(was: only when 0), so a future asset edit self-heals instead of drifting.
+
+### F6 — Browser telemetry labels overclaimed (FIXED)
+
+"Live Layer-3 Browser Telemetry Strip" / "Blocked Ads: N" / "Layer 4 FilterRuleEngine":
+the interceptor works at the application layer (WebView `shouldInterceptRequest` +
+hostname rules), and the counter includes tracker/malware list matches, not only ads.
+Fixed to "Blocked: N" and accurate comments.
+
+### F7 — `readinessScore` floor hid severity (FIXED)
+
+Model documents "0..100 based on real measured metrics" but the computation clamped
+`coerceIn(35, 100)` — a critically degraded device still showed ≥ 35/100. Tests pin
+only 100 (healthy) and <50 (stressed), so the floor is removed: `(100 - penalty).coerceIn(0, 100)`.
+
+## 7. Pass 2 verified real (no action)
+
+| Item | Evidence |
+| --- | --- |
+| Browser request blocking | real `shouldInterceptRequest` → rule engine + third-party ad-path heuristics → empty blocked response; counter from real blocks |
+| Browser toggles (cosmetic/popup/cookies/JS) | each drives a real WebView/`CookieManager` setting; cosmetic script injects only when enabled |
+| "Clear Cookies & Cache" | actually clears cookies, WebStorage, cache, history |
+| Browser scope disclosure | sheet states non-root apps cannot inject CSS into external browsers |
+| Boot auto-restore | consent-checked (`VpnService.prepare`), gated on prior-active + opt-in, honestly defers on background-start restrictions; toggle labelled "Auto-Restore" |
+| Filter sync | real OkHttp HTTPS downloads, insecure-redirect rejection, counts from `parsed.totalValidRules`, honest "Tap Sync Now" initial status |
+| Bundled constants 94/48/32 | match assets exactly (real parser) |
+| Game boost | DNS cache trim (measured count), disk-logging pause, DND with honest permission fallback, thermal check, session record, real launch |
+| Smart auto-optimize | real `WorkManager` periodic work with battery constraint; scheduled at startup and on toggle |
+| Log retention | real DAO pruning by cutoff (logs + app stats) |
+| Notification | "Blocked X of Y DNS queries • PROTOCOL" from live session state |
+| Update check/download | real GitHub API, version-code compare, SHA-256 verified (constant-time `MessageDigest.isEqual`), trusted-URL + redirect checks before install prompt |
+| "Score N/100" | penalty-derived from real RAM/storage/junk/thermal readings (floor removed — F7) |
+| FuturisticKit gauges | self-documented decorative; gauge values bound to real metrics |
+| "Clear Statistics and Logs" | clears DNS logs + daily stats tables and resets live counters |
+| DND grant, protection-mode select, DNS presets | wired to real system/resolver APIs (prior audits; re-confirmed wiring points) |
