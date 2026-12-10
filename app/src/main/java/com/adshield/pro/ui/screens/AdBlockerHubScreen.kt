@@ -1,5 +1,6 @@
 package com.adshield.pro.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,10 @@ fun AdBlockerHubScreen(
     onShowFeedback: (String) -> Unit
 ) {
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
+
+    // Pop back from Rules/Browser to the hub's default Blocklists tab before the activity's
+    // top-level handler returns all the way to Home.
+    BackHandler(enabled = selectedSubTab != 0) { selectedSubTab = 0 }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column {

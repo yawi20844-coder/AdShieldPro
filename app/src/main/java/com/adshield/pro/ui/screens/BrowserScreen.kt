@@ -11,6 +11,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -97,10 +98,26 @@ fun BrowserScreen(
     val latestSettings = rememberUpdatedState(settings)
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
+
+    // Let Android Back navigate the page history first. When there is no page history, the
+    // browser subtab's parent handler returns to Blocklists instead of exiting the app.
+    BackHandler(enabled = canGoBack) {
+        webViewRef.value?.goBack()
+    }
 
     DisposableEffect(Unit) {
         onDispose {
-            webViewRef.value?.stopLoading()
+            webViewRef.value?.let { webView ->
+                webView.stopLoading()
+                webView.webChromeClient = null
+                webView.webViewClient = WebViewClient()
+                webView.destroy()
+            }
+            webViewRef.value = null
+            canGoBack = false
+            canGoForward = false
         }
     }
 
@@ -116,10 +133,16 @@ fun BrowserScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { webViewRef.value?.goBack() }) {
+                    IconButton(
+                        enabled = canGoBack,
+                        onClick = { webViewRef.value?.goBack() }
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                    IconButton(onClick = { webViewRef.value?.goForward() }) {
+                    IconButton(
+                        enabled = canGoForward,
+                        onClick = { webViewRef.value?.goForward() }
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
                     }
 
@@ -282,10 +305,14 @@ fun BrowserScreen(
                                 currentPageUrl = url
                                 urlInput = url
                             }
+                            canGoBack = view?.canGoBack() == true
+                            canGoForward = view?.canGoForward() == true
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
+                            canGoBack = view?.canGoBack() == true
+                            canGoForward = view?.canGoForward() == true
                             if (view != null) {
                                 val currentSettings = latestSettings.value
                                 val host = runCatching { Uri.parse(url).host }.getOrNull()
