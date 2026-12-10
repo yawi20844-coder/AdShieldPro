@@ -17,6 +17,14 @@ before a fix was written.
 | `FuzzTtl.kt` (new, on the fix) | **80 078 checks, 0 throwables, 0 violations** |
 | `Fuzz2.kt` (carried over) | 129 780 checks, 0 throwables, 3 low-severity findings (triaged below) |
 
+**CI on `e157f14`** — all three workflows green on the push:
+
+| Workflow | Result | Run |
+|---|---|---|
+| `core-verification` | **PASS** — the job's own `Assert suite result` gate rejects anything but `failed=0` | [`48469551594`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48469551594) |
+| `android-build` | **PASS** — DNS wire suite, Room migration vs real SQLite, JVM unit tests, debug + release APK, APK inspection | [`48469551547`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48469551547) |
+| `android-verification` | **PASS** — unit tests, lint, `assembleDebug`, `assembleRelease` | [`48469551588`](https://github.com/yawi20844-coder/AdShieldPro/actions/runs/48469551588) |
+
 ---
 
 ## 1. High — a cache hit hands the client the *original* TTL, so a popular name never expires
