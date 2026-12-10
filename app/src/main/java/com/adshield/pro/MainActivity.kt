@@ -27,7 +27,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -130,6 +131,11 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     BackHandler(enabled = showAboutScreen) { showAboutScreen = false }
+    // Treat the bottom destinations as a simple navigation stack: Back returns to Home rather
+    // than unexpectedly closing the app from Statistics, Settings, or the Intelligence surface.
+    BackHandler(enabled = !showAboutScreen && currentTab != MainNavDestination.HOME) {
+        currentTab = MainNavDestination.HOME
+    }
 
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
@@ -325,7 +331,11 @@ fun AdShieldMainApp(viewModel: AdShieldViewModel) {
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .clip(RoundedCornerShape(20.dp))
-                                                .clickable { currentTab = dest }
+                                                .selectable(
+                                                    selected = selected,
+                                                    role = Role.Tab,
+                                                    onClick = { currentTab = dest }
+                                                )
                                                 .padding(vertical = 5.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
